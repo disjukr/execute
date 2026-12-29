@@ -733,6 +733,7 @@ pub fn emit(
   fold_region~ : Bool = false,
   prune_stores~ : Bool = false,
   array_walks~ : Bool = false,
+  frame_cells~ : Bool = false,
   cache~ : @baseline.WorkerCache? = None,
   measure~ : ((Int32, Int32) -> Unit)? = None,
   epoch_address~ : UInt64 = 0UL,
@@ -1036,6 +1037,8 @@ pub fn emit(
         !mapped &&
         parameters == 0,
       fold_region~,
+      frame_cells=frame_cells && parameters == 0,
+      x87~,
       field_sites=if c.low_index() && c.stack_fields is Some(_) && !batch {
         paired_fields(blocks)
       } else {
@@ -1212,6 +1215,13 @@ pub fn emit(
   let mut failed_guards = 0
   let mut avoided_paths = 0
   // Integer loops need neither a recovery mask nor ST inputs.
+  let cells = match region {
+    Some(plan) => plan.cells
+    None => None
+  }
+  if cells is Some(_) {
+    c.cells = Some({ height: 0, inputs: 0, written: 0UL, })
+  }
   let float_states = if traced &&
     blocks.any(b => b.steps.any(s => s.x87 is Some(_))) {
     Some(
@@ -1735,7 +1745,9 @@ pub fn emit(
       }
       // Only retry on matching live Tier 1 evidence. Keep blocks which
       // already hold their stores across instructions on that path.
+      let sites = cells.map(groups => groups[index])
       let record = if combined is None &&
+        !(sites is Some(groups) && !groups.is_empty()) &&
         retry_mixed &&
         !c.batch &&
         !cycle &&
@@ -1846,13 +1858,21 @@ pub fn emit(
             motion is None &&
             known is None &&
             block.steps[fragment.start].x87 is Some(_) &&
-            @optimize.single_x87(
-              block.steps,
-              parts,
-              i,
-              x87~,
-              comparison_tail=traced || c.short_access,
-            )
+            (match (c.cells, sites) {
+              (Some(homes), Some(groups)) =>
+                groups.get(i).map(site => {
+                  homes.height = site.height
+                  (site.until, site.plan)
+                })
+              _ =>
+                @optimize.single_x87(
+                  block.steps,
+                  parts,
+                  i,
+                  x87~,
+                  comparison_tail=traced || c.short_access,
+                )
+            })
             is Some((until, plan)) {
             c.stack_fields = fp_stack
             let (saved_reads, removed) = c.fp_expression(
@@ -2328,7 +2348,9 @@ pub fn emit(
   // Faults and short budgets can leave the loop without taking an edge.
   c.batch = batch
   c.publish_word()
-  if float_states is Some(_) {
+  if c.cells is Some(homes) {
+    c.save_cells(homes)
+  } else if float_states is Some(_) {
     c.fp_materialize()
   }
   if measure is Some(mark) && field_copies is Some(saved) {
@@ -2353,6 +2375,9 @@ pub fn emit(
   c.recover_flags()
   let mut outputs = 0
   for slot, changed in dirty {
+    if c.cells is Some(_) && slot >= @ir.ST && slot < @ir.ST + 16 {
+      continue
+    }
     if untouched && slot == @ir.CF {
       // An early budget cut or fault can precede the first definition.
       // Until then the frame already contains the exact output.

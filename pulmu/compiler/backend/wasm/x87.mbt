@@ -488,19 +488,20 @@ fn Code::fp_double_input(c : Code, i : Int32) -> Unit {
 /// outside the selected normal range before testing the sign.
 fn Code::fp_source(c : Code, i : Int32, double : Bool) -> Unit {
   guard c.float_facts is Some(facts) && facts.may_defer else {
-    return c.fp_extended_source(i, double, 0)
+    return c.fp_extended_source(c.cell(i), double, 0)
   }
   // A join or backedge can carry either encoding. A proven word
   // on the unique predecessor needs no dynamic representation test.
   let known = (facts.words & (1 << (2 * i))) != 0
+  let cell = c.cell(i)
   if !known {
     c.get(FP_PENDING)
-    c.lit(1UL << (i * 8))
+    c.lit(1UL << (cell * 8))
     c.raw(b"\x83\x50\x04\x7e")
-    c.fp_extended_source(i, double, 1)
+    c.fp_extended_source(cell, double, 1)
     c.op(0x05)
   }
-  c.value(@ir.ST + 2 * i)
+  c.value(@ir.ST + 2 * cell)
   if double {
     c.raw(b"\xa7\xbe\xbb\xbd")
   }
@@ -516,6 +517,9 @@ fn Code::fp_extended_source(
   double : Bool,
   depth : Int32,
 ) -> Unit {
+  if c.cells is Some(homes) {
+    homes.inputs = homes.inputs | (1 << i)
+  }
   let sig = @ir.ST + 2 * i
   c.value(sig + 1)
   c.lit(32767UL)
@@ -784,7 +788,7 @@ fn Code::fp_image(
   live : Bool,
   double : Bool,
 ) -> Unit {
-  let slot = VALUE + @ir.ST + i * 2
+  let slot = VALUE + @ir.ST + c.cell(i) * 2
   if c.float_facts is Some(_) && !double {
     c.value(FP_VALUE + id)
     c.set(slot)
@@ -993,13 +997,14 @@ fn Code::fp_commit(
     c.lit(if nearest_up { sig - 1UL } else { sig })
     c.fp_constant_up(nearest_up)
     c.op(0x7c)
-    c.set(VALUE + @ir.ST + 14)
+    let slot = VALUE + @ir.ST + c.cell(7) * 2
+    c.set(slot)
     c.lit(exp)
-    c.set(VALUE + @ir.ST + 15)
+    c.set(slot + 1)
   }
   let mut pending = 0UL
   let mut filled = if stage.exit is WriteConstant(_, _, _) {
-    1UL << 56
+    1UL << (8 * c.cell(7))
   } else {
     0UL
   }
@@ -1007,15 +1012,20 @@ fn Code::fp_commit(
     if id >= 0 {
       let live = (stage.vacant & (1 << (2 * i))) == 0
       c.fp_image(i, id, live, double)
+      let bit = 1UL << (8 * c.cell(i))
       if double {
-        filled = filled | (1UL << (i * 8))
+        filled = filled | bit
       } else {
-        pending = pending | (1UL << (i * 8))
+        pending = pending | bit
       }
     }
   }
   let rotation = (stage.height & 7) * 8
-  if c.float_facts is Some(_) &&
+  if c.cells is Some(homes) {
+    if pending != 0UL || filled != 0UL || rotation != 0 {
+      c.commit_cells(homes, stage.height, pending, filled)
+    }
+  } else if c.float_facts is Some(_) &&
     (pending != 0UL || filled != 0UL || rotation != 0) {
     // One bit per byte permits the same modulo-eight permutation as
     // the logical stack with a single i64.rotl for either direction.
@@ -1050,10 +1060,12 @@ fn Code::fp_commit(
   if (stage.height & 7) != 0 {
     // Update the physical tags before changing TOP. Include all empty
     // cells in the logical rotation just as an individual push would.
-    let rotate = Array::makei(16, i => {
-      (@ir.ST + i, @ir.ST + ((i - 2 * stage.height) & 15))
-    })
-    c.assign(rotate)
+    if c.cells is None {
+      let rotate = Array::makei(16, i => {
+        (@ir.ST + i, @ir.ST + ((i - 2 * stage.height) & 15))
+      })
+      c.assign(rotate)
+    }
     c.fp_status_at(stage.height)
     c.set(VALUE + @ir.FSW)
   }

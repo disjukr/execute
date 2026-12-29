@@ -44,6 +44,7 @@ priv struct Code {
   mut after_set : Int32
   mut fp : Bool
   mut float_facts : FloatFacts?
+  mut cells : Cells?
   mut recipes : Array[@optimize.FlagRecovery]?
   assists : Array[Int32]
   lock_calls : Array[Int32]
@@ -125,6 +126,7 @@ fn Code::new(
     after_set: -1,
     fp: false,
     float_facts: None,
+    cells: None,
     recipes: None,
     assists: [],
     lock_calls: [],

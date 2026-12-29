@@ -38,6 +38,7 @@ pub(all) struct RegionPlan {
   cursor : RegionRange?
   schedule : RegionSchedule?
   input_flags : Bool
+  cells : Array[Map[Int32, FloatSite]]?
 }
 
 ///|
@@ -260,6 +261,8 @@ pub fn optimize_region(
   field_sites~ : Map[UInt64, Bool]? = None,
   fold_region~ : Bool = false,
   scan_range~ : Bool = false,
+  frame_cells~ : Bool = false,
+  x87~ : Map[UInt64, Int32]? = None,
 ) -> RegionPlan? {
   guard guards.length() == blocks.length() &&
     guards.all(row => row.all(slot => slot >= 0 && slot < @ir.SLOTS)) &&
@@ -331,5 +334,12 @@ pub fn optimize_region(
   } else {
     None
   }
-  Some({ flags, branches, stack, fields, spans, schedule, cursor, input_flags, })
+  let cells = if frame_cells &&
+    blocks.any(b => b.steps.any(s => s.x87 is Some(_))) &&
+    !guards.any(slots => slots.any(id => id >= @ir.ST && id < @ir.ST + 16)) {
+    graph.float_frame(blocks, parts, x87)
+  } else {
+    None
+  }
+  Some({ flags, branches, stack, fields, spans, schedule, cursor, input_flags, cells, })
 }

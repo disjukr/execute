@@ -532,6 +532,7 @@ pub fn compile(
       fold_region=private_path && (path_kind & 1024) != 0,
       prune_stores=private_path && (path_kind & 2048) != 0,
       array_walks=(path_kind & 4096) != 0,
+      frame_cells=private_path,
       cache~,
       optimize=tier >= 2,
       measure~,

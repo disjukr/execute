@@ -322,11 +322,14 @@ pub fn single_x87(
   first : Int32,
   x87~ : Map[UInt64, Int32]? = None,
   comparison_tail~ : Bool = false,
+  fixed_cells~ : Bool = false,
 ) -> (Int32, SingleExpression)? {
   guard first >= 0 && first < parts.length() else { return None }
   let start = parts[first].start
   guard steps[start].x87 is Some((initial, _)) else { return None }
-  let entry = start == 0 || steps[start - 1].x87 is None
+  // A private, fully planned stack can start a fresh group right
+  // after a cut for a store limit or the expression size bound.
+  let entry = fixed_cells || start == 0 || steps[start - 1].x87 is None
   guard initial is (Load(_) | Sign(_) | Exchange(_) | Arithmetic(_, _, _, _, _)) ||
     (entry && initial is (Store(_, _, _) | Compare(_, _, _, _))) else {
     return None
@@ -514,7 +517,9 @@ pub fn single_x87(
   let last = stages[stages.length() - 1]
   // Keep an unsupported or profiled-out run together for masked_x87.
   // An isolated operation still publishes its own C1 or comparison.
-  if last.count == 1 {
+  // FLDPI and the other extended constants need their special
+  // WriteConstant stage, even when an isolated load is otherwise safe.
+  if last.count == 1 && (!fixed_cells || constant is Some(_)) {
     guard entry &&
       (start + 1 == steps.length() || steps[start + 1].x87 is None) &&
       single_candidate(steps[start]) else {
