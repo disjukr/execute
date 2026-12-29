@@ -551,7 +551,7 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
       pulmuCyclePasses.indexOf(inlineBaseline)<pulmuCyclePasses.indexOf(pass),
     "Select an earlier caller pass as a baseline");
   check(!fpFunctions || (compare && !frameCells && !deferTags && !floatArms &&
-    (cycle ? groups || (nestedEntry && pass==="regions") : inline ? !groups && pageCall===undefined && pageLoop===undefined : pageCall)),
+    (cycle ? groups || (nestedEntry && pulmuCyclePasses.indexOf(pass)>=pulmuCyclePasses.indexOf("regions")) : inline ? !groups && pageCall===undefined && pageLoop===undefined : pageCall)),
     "Compare whole x87 functions on a page call or a profiled caller loop");
   check((!String(fpFunctions).startsWith("count")) || (!rounds && !warmup),
     "Count function commits separately from timing");

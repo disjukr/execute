@@ -114,8 +114,29 @@ fn Code::span_start(
   i : Int32,
 ) -> Unit {
   c.get(ptr)
-  if definitions is Some((plan, _)) && plan.field_bias(i) != 0 {
-    c.lit(plan.field_bias(i).to_uint64())
-    c.op(0x7c)
+  if definitions is Some((plan, _)) {
+    let low = match plan.written {
+      Some((index, bias, _)) if index == i => bias
+      _ => 0
+    }
+    let bias = low + plan.field_bias(i)
+    if bias != 0 {
+      c.lit(bias.to_uint64())
+      c.op(0x7c)
+    }
+  }
+}
+
+///|
+fn overlap_length(
+  definitions : (@optimize.FloatLeaf, FixedArray[Bool])?,
+  i : Int32,
+  width : Int32,
+) -> UInt64 {
+  if definitions is Some(({ written: Some((writer, _, size)), .. }, _)) &&
+    i == writer {
+    size.to_uint64()
+  } else {
+    width.to_uint64()
   }
 }

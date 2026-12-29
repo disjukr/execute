@@ -518,12 +518,24 @@ pub fn compile(
     }
   }
   let cache = if keep && series is None { worker } else { None }
-  let call_state = if private_path { (path_kind >> 27) & 3 } else { 0 }
-  // A closed component already supplies its pages. In state 2 the
-  // page bit extends the cycle pass index.
-  let cycle_limit = 1 +
-    ((path_kind >> 29) & 7) +
+  // Non-cycle modes never use bits 29..31. With both state and
+  // page clear, reserve the nonzero high codes for more cycle passes.
+  let high = (path_kind >> 29) & 7
+  let extended = private_path && ((path_kind >> 26) & 7) == 0 && high != 0
+  let call_state = if extended {
+    2
+  } else if private_path {
+    (path_kind >> 27) & 3
+  } else {
+    0
+  }
+  let cycle_limit = if extended {
+    16 + high
+  } else {
+    1 +
+    high +
     (if call_state == 2 && (path_kind & 67108864) != 0 { 8 } else { 0 })
+  }
   product.bytes = if blocks.is_empty() {
     b""
   } else {
@@ -546,7 +558,7 @@ pub fn compile(
         (
           call_state != 2 ||
           layout is Ready(_) ||
-          (cycle_limit == 16 && route is Some(_))
+          (cycle_limit >= 16 && route is Some(_))
         ) {
         (path_kind >> 24) & 3
       } else {

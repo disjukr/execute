@@ -156,6 +156,7 @@ fn LeafBuilder::cycle_path(
   pos : Int32,
   state : LeafState,
   guards : Array[(Int32, Bool)],
+  prune : Bool,
 ) -> LeafFlow? {
   let route = paths[0]
   for i in pos..<route.length() {
@@ -179,6 +180,24 @@ fn LeafBuilder::cycle_path(
     } else if @cfg.two_targets(b) {
       guard b.successors.contains(next) else { return None }
       guard g.condition(state) is Some(flag) else {
+        // An inlined return can decide a later test in the caller.
+        // Filter only on a proven PC, never on the branch samples.
+        // A dead continuation need not reject this entire path set.
+        if prune && paths.length() > 1 {
+          let actual = state.regs[@ir.PC]
+          guard actual >= @ir.SLOTS &&
+            g.v.nodes[actual - @ir.SLOTS] is CodeAddress(target) &&
+            b.successors.contains(target) else {
+            return None
+          }
+          let active = paths.filter(path => {
+            i + 1 < path.length() && blocks[path[i + 1]].pc == target
+          })
+          guard !active.is_empty() else { return None }
+          if active.length() != paths.length() {
+            return g.cycle_path(blocks, active, i + 1, state, guards, prune)
+          }
+        }
         // A known return value may have folded the caller's branch.
         guard state.regs[@ir.PC] == g.v.add(CodeAddress(next)) &&
           paths.all(path => {
@@ -205,8 +224,9 @@ fn LeafBuilder::cycle_path(
         if !yes.is_empty() && !no.is_empty() {
           let y = []
           let n = []
-          guard g.cycle_path(blocks, yes, i + 1, state.fork(), y) is Some(a) &&
-            g.cycle_path(blocks, no, i + 1, state, n) is Some(z) else {
+          guard g.cycle_path(blocks, yes, i + 1, state.fork(), y, prune)
+            is Some(a) &&
+            g.cycle_path(blocks, no, i + 1, state, n, prune) is Some(z) else {
             return None
           }
           return Some(Fork(flag, Guarded(y, a), Guarded(n, z)))
@@ -238,7 +258,8 @@ pub fn float_cycle(
   edges : Array[@ir.LoopEdge],
   limit~ : Int32 = 1,
 ) -> FloatLeaf? {
-  if limit == 16 &&
+  let policy = if limit == 16 { 13 } else { limit }
+  if limit >= 16 &&
     !blocks.is_empty() &&
     blocks[0].root &&
     blocks.length() <= 48 &&
@@ -246,10 +267,11 @@ pub fn float_cycle(
     blocks.any(b => b.steps.any(s => s.x87 is Some(_))) &&
     blocks.any(b => b.steps.last() is Some(s) && @cfg.call(s)) &&
     blocks.any(b => b.steps.last() is Some(s) && @cfg.returns(s)) {
-    // At most eight complete alternatives and one pass over a
-    // bounded set of private labels. The precise graph is unchanged.
-    let choices = cycle_routes(blocks, [], 8)
-    return lift_cycles(blocks, choices, 13)
+    // Search up to the normal call-loop limit when the inlined
+    // return can eliminate impossible continuations. Use only eight
+    // alternatives for the original bounded comparison.
+    let choices = cycle_routes(blocks, [], if limit >= 18 { 20 } else { 8 })
+    return lift_cycles(blocks, choices, policy)
   }
   guard !edges.is_empty() &&
     edges.length() <= blocks.length() &&
@@ -298,11 +320,11 @@ pub fn float_cycle(
   let count = match limit {
     4 => 3
     5 => 7
-    6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 => 20
+    6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 => 20
     _ => limit.min(3)
   }
   let paths = cycle_routes(blocks, primary, count)
-  lift_cycles(blocks, paths, if limit == 16 { 13 } else { limit })
+  lift_cycles(blocks, paths, policy)
 }
 
 ///|
@@ -321,7 +343,7 @@ fn lift_cycles(
       track_inputs=limit == 15,
     )
     let guards = []
-    if g.cycle_path(blocks, paths, 0, state, guards) is Some(flow) &&
+    if g.cycle_path(blocks, paths, 0, state, guards, limit >= 18) is Some(flow) &&
       g.comparisons > 0 &&
       g.finish_leaf(
         flow,

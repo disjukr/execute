@@ -39,6 +39,7 @@ pub(all) struct FloatLeaf {
   pinned_spans : UInt64
   share_stamps : Bool
   hold_stack : Bool
+  written : (Int32, Int32, Int32)?
   arithmetic_inputs : FixedArray[Bool]?
   outputs : Array[LeafOutput]
   forwarded : Int32
@@ -982,6 +983,11 @@ fn LeafBuilder::finish_leaf(
     resident_pages: reuse >= 4,
     share_stamps: reuse >= 6,
     hold_stack: reuse == 8,
+    written: if reuse >= 11 {
+      leaf_writes(g.spans, outputs)
+    } else {
+      None
+    },
     arithmetic_inputs: if reuse >= 5 {
       Some(leaf_operands(g.v.nodes))
     } else {

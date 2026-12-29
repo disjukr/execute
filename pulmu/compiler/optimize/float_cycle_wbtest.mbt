@@ -64,6 +64,28 @@ test "full-cycle graph guards the stack return and all observed branches" {
     ssa_block(27UL, b"\x5e\xc3", [0x105UL]),
   ])
   assert_eq(float_cycle(known, edges, limit=3).unwrap().counts, [20, 18])
+  let both = known.copy()
+  both.push(ssa_block(31UL, b"\x47\x5e\xc3", [0x105UL]))
+  assert_eq(float_cycle(both, edges, limit=18).unwrap().counts, [20, 18])
+  both[6] = ssa_block(23UL, b"\x31\xc0\x74\x04", [31UL, 27UL])
+  assert_eq(float_cycle(both, edges, limit=18).unwrap().counts, [21, 18])
+  // One old return and two nested stores form a single write
+  // interval. Only the reads above the return are outside it.
+  let observed = blocks.copy()
+  observed[1] = ssa_block(
+    64UL,
+    b"\x8b\x6c\x24\x10\x8b\x44\x24\x04\xd9\x00\xc3",
+    [6UL],
+  )
+  let steps = edges.copy()
+  for i in 1..<steps.length() {
+    steps[i] = { ..steps[i], retired: steps[i].retired + 1, }
+  }
+  let clipped = float_cycle(observed, steps, limit=17).unwrap()
+  let (slot, shift, width) = clipped.written.unwrap()
+  assert_eq(clipped.spans[slot].low + shift, -8)
+  assert_eq(width, 12)
+  assert_eq(clipped.spans[slot].high, 12)
   known[6] = ssa_block(23UL, b"\x31\xc0\x74\x04", [31UL, 27UL])
   assert_eq(float_cycle(known, edges, limit=3).unwrap().counts, [18])
   // A nested callee with two return sites occurs twice on one arm.

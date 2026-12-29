@@ -73,6 +73,43 @@ fn leaf_pages(
 }
 
 ///|
+/// Check aliases against the interval covering every store that could commit.
+/// The mapping, permission and stripe guards still cover the entire
+/// span. A late store replaces an earlier one only at the exact same
+/// word, so the output list covers even intermediate writes.
+/// Keep full intervals when both sides could be writers.
+fn leaf_writes(
+  spans : Array[ArraySpan],
+  outputs : Array[LeafOutput],
+) -> (Int32, Int32, Int32)? {
+  let mut writer = -1
+  for i, s in spans {
+    if (s.rights & 2) != 0 {
+      guard writer < 0 && s.pointer == @ir.SP else { return None }
+      writer = i
+    }
+  }
+  guard writer >= 0 else { return None }
+  let s = spans[writer]
+  let mut first = s.high
+  let mut last = s.low
+  for out in outputs {
+    if out.target is Word(i, delta) {
+      guard i == writer && delta >= s.low && delta <= s.high - 4 else {
+        return None
+      }
+      first = first.min(delta)
+      last = last.max(delta + 4)
+    }
+  }
+  if first >= last || (first == s.low && last == s.high) {
+    None
+  } else {
+    Some((writer, first - s.low, last - first))
+  }
+}
+
+///|
 pub fn FloatLeaf::field_bias(plan : FloatLeaf, i : Int32) -> Int32 {
   if !plan.pages.is_empty() && plan.pages[i] is Some(page) {
     page.bias

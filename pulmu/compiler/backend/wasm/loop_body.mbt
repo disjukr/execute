@@ -189,11 +189,11 @@ fn Code::loop_spans(
         }
         c.span_start(pointer, definitions, i)
         c.span_start(other, definitions, j)
-        c.lit((old.high - old.low).to_uint64())
+        c.lit(overlap_length(definitions, j, old.high - old.low))
         c.raw(b"\x7c\x54")
         c.span_start(other, definitions, j)
         c.span_start(pointer, definitions, i)
-        c.lit(width.to_uint64())
+        c.lit(overlap_length(definitions, i, width))
         c.raw(b"\x7c\x54\x71")
         c.trip_abort(TRIP_OVERLAP, fail)
       }
