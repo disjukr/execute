@@ -534,6 +534,7 @@ pub fn compile(
       prune_stores=private_path && (path_kind & 2048) != 0,
       array_walks=(path_kind & 4096) != 0,
       loop_bodies=if tier == 2 { (path_kind >> 17) & 127 } else { 0 },
+      float_functions=if tier == 2 { (path_kind >> 24) & 3 } else { 0 },
       frame_cells=private_path && (path_kind & 16384) != 0,
       defer_tags=private_path && (path_kind & 65536) != 0,
       cache~,

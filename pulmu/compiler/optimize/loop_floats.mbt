@@ -82,23 +82,48 @@ fn LoopFloats::lower(
       self.operand(v, b) is Some((y, right)) else {
       return None
     }
-    let range : Binary32 = if op == @fp.MUL {
-      { unit: left.unit + right.unit, top: left.top + right.top, }
-    } else {
-      { unit: left.unit.min(right.unit), top: left.top.max(right.top) + 1, }
-    }
-    let action : @x86.FloatOp = if op == @fp.MUL {
-      FMul
-    } else if op == @fp.ADD {
-      FAdd
-    } else {
-      FSub
-    }
-    (FloatBinary(action, 32, x, y), range)
+    return left.operation(v, self.ranges, op, x, y, right)
   }
+  range.insert_value(v, self.ranges, node)
+}
+
+///|
+/// Operands already satisfy their respective SSE or x87 entry
+/// contracts. Both require the same per-operation binary32 proof.
+fn Binary32::operation(
+  left : Binary32,
+  v : Values,
+  ranges : Map[Int32, Binary32],
+  op : Int32,
+  x : Int32,
+  y : Int32,
+  right : Binary32,
+) -> Int32? {
+  let range : Binary32 = if op == @fp.MUL {
+    { unit: left.unit + right.unit, top: left.top + right.top, }
+  } else {
+    { unit: left.unit.min(right.unit), top: left.top.max(right.top) + 1, }
+  }
+  let action : @x86.FloatOp = if op == @fp.MUL {
+    FMul
+  } else if op == @fp.ADD {
+    FAdd
+  } else {
+    FSub
+  }
+  range.insert_value(v, ranges, FloatBinary(action, 32, x, y))
+}
+
+///|
+fn Binary32::insert_value(
+  range : Binary32,
+  v : Values,
+  ranges : Map[Int32, Binary32],
+  node : @ir.Node,
+) -> Int32? {
   guard range.unit >= -126 && range.top <= 127 else { return None }
   let id = v.add(node)
-  self.ranges[id] = range
+  ranges[id] = range
   v.facts[id - @ir.SLOTS] = { must: 0UL, may: 0xffffffffUL, }
   Some(id)
 }

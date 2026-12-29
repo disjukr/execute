@@ -109,11 +109,17 @@ fn Code::loop_spans(
   spans : Array[@optimize.ArraySpan],
   snapshot : LoopSnapshot?,
   window : LoopWindow?,
+  anchors~ : Map[Int32, (Int32, Int32)]? = None,
 ) -> Unit {
   for i, span in spans {
     c.lit(span.low.to_int64().reinterpret_as_uint64())
     for (reg, scale) in span.terms {
-      c.value(reg)
+      if anchors is Some(inputs) && inputs.get(reg) is Some((parent, d)) {
+        c.get(c.slot(@ir.SLOTS + parent))
+        c.mem(0x35, 0, d - spans[parent].low)
+      } else {
+        c.value(reg)
+      }
       if scale != 1UL {
         c.lit(scale)
         c.op(0x7e)
@@ -126,7 +132,18 @@ fn Code::loop_spans(
     c.set(MOVE_ADDRESS)
     let width = span.high - span.low
     if snapshot is Some(s) {
-      c.array_probe(width, span.rights, s.words[i].0)
+      if c.low_index() && span.narrow {
+        // A private PE32 move can skip the small translation cache.
+        // The low index covers only resident RW pages. On a miss
+        // try the checked tag for this exact access, including RO.
+        c.raw(b"\x02\x7e\x02\x40")
+        c.indexed_span(width, TARGET)
+        c.raw(b"\x0c\x01\x0b")
+        c.array_probe(width, span.rights, s.words[i].0, fail=1)
+        c.op(0x0b)
+      } else {
+        c.array_probe(width, span.rights, s.words[i].0)
+      }
     } else {
       c.range_pointer(width, span.rights)
     }
@@ -134,6 +151,11 @@ fn Code::loop_spans(
     c.set(pointer)
     if window is Some(w) {
       c.loop_room(w, span)
+    }
+    // Function inputs can contain pointers into subsequent spans.
+    // Sample this stripe before dereferencing any of them.
+    if anchors is Some(_) && snapshot is Some(s) {
+      c.loop_sample(s, i, i + 1)
     }
     for j in 0..<i {
       let old = spans[j]
@@ -234,7 +256,7 @@ fn Code::loop_body(
   let mut lifted = 0
   let snapshot = if (flags & 4) != 0 {
     c.publish_word()
-    Some(c.loop_snapshot(plan))
+    Some(c.loop_snapshot(plan.spans))
   } else {
     None
   }

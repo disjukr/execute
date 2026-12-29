@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-/// At most three fixed spans and one indexed input page. Each fixed
+/// Fixed spans and an optional indexed input page. Each fixed
 /// pointer is paired with its physical stripe. The indexed tag and
 /// host page occupy a pair of their own. Stamps are not node homes.
 priv struct LoopSnapshot {
@@ -10,12 +10,15 @@ priv struct LoopSnapshot {
 }
 
 ///|
-fn Code::loop_snapshot(c : Code, plan : @optimize.LoopBody) -> LoopSnapshot {
-  let n = plan.spans.length()
+fn Code::loop_snapshot(
+  c : Code,
+  spans : Array[@optimize.ArraySpan],
+) -> LoopSnapshot {
+  let n = spans.length()
   let base = c.slot(@ir.SLOTS + n + 2)
   let words = []
   let writers = []
-  for i, s in plan.spans {
+  for i, s in spans {
     words.push((c.slot(@ir.SLOTS + i) + 1, base + i))
     if (s.rights & 2) != 0 {
       writers.push(i)

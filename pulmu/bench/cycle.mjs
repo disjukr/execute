@@ -271,6 +271,8 @@ function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret,arrayW
     return {name,wasm,prepare,bindings,leafPath,
       info:{...(leafPath && {leafPath}),blocks:metrics.blocks,bytes:size,sha256:digest(wasm),compileMs,emitMs:metrics.emitMs,wasmMs:metrics.browserMs,
         ...(arrayWalks && {arrayLoops:metrics.arrayLoops}),
+        ...(passes.fpFunctions && {floatLeaves:metrics.floatLeaves,leafExits:metrics.leafExits,leafChecks:metrics.leafChecks,
+          forwardedLoads:metrics.forwardedLoads,reusedLoads:metrics.reusedLoads}),
         ...(passes.loopBodies && {loopBodies:metrics.loopBodies,forwardedLoads:metrics.forwardedLoads,deadStores:metrics.deadStores,
           reusedLoads:metrics.reusedLoads,hoisted:metrics.hoisted,loopPacks:metrics.loopPacks})}};
   }
@@ -470,11 +472,13 @@ export function compareCycles(rows,windows,{rounds,repeats,warmup}) {
 }
 
 export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode="exclusive",limit=128,rounds=12,repeats=32,warmup=16,
-  extra,costs,save,inspect,probe,compare,arrayWalks=false,frameCells=false,deferTags=false,loopBodies=false,loopBaseline=false,fixedLengths,pageProfile,leafProfile,leafSite,floatArms=false,checkpoints=false}={}) {
+  extra,costs,save,inspect,probe,compare,arrayWalks=false,frameCells=false,deferTags=false,loopBodies=false,loopBaseline=false,fixedLengths,pageProfile,leafProfile,leafSite,floatArms=false,fpFunctions=false,checkpoints=false}={}) {
   check(fixedLengths===undefined || (groups && Array.isArray(fixedLengths) && fixedLengths.length>0 &&
     fixedLengths.every(n=>Number.isSafeInteger(n) && n>=1 && n<=512)),"Expected fixed lengths on a call loop");
   check(!(frameCells || deferTags) || (compare && pageLoop===undefined && (!pageCall || leafProfile)),
     "Compare x87 cells on a private path");
+  check(!fpFunctions || (pageCall && compare && !frameCells && !deferTags && !floatArms),"Compare whole x87 functions on a page call");
+  check(fpFunctions!=="count" || (!rounds && !warmup),"Count function commits separately from timing");
   check(!String(loopBodies).startsWith("count") || (!rounds && !warmup),"Count loop commits separately from timing");
   check(!loopBaseline || (loopBodies && [true,"shared","window","fields","carry","slp","slp-carry"].includes(loopBaseline)),"Unknown baseline loop body");
   check(!loopBodies || (compare && pageLoop!==undefined && !arrayWalks),"Compare loop bodies on a single page loop");
@@ -511,6 +515,7 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
   // With both switches, isolate the tag proof on top of fixed cells.
   const passes=candidate=>({
     loopBodies:candidate ? loopBodies : loopBaseline,
+    fpFunctions:candidate && fpFunctions,
     floatArms:floatArms && (candidate || frameCells || deferTags),
     frameCells:candidate && deferTags?"transient":frameCells && (candidate || deferTags),
   });

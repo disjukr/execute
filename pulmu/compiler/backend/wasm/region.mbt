@@ -753,6 +753,7 @@ pub fn emit(
   prune_stores~ : Bool = false,
   array_walks~ : Bool = false,
   loop_bodies~ : Int32 = 0,
+  float_functions~ : Int32 = 0,
   frame_cells~ : Bool = false,
   defer_tags~ : Bool = false,
   cache~ : @baseline.WorkerCache? = None,
@@ -818,9 +819,23 @@ pub fn emit(
     !traced &&
     series is None &&
     parameters == 0
+  let try_leaf = float_functions != 0 &&
+    optimize &&
+    paged &&
+    versioned &&
+    shared &&
+    deopt &&
+    !traced &&
+    relocate is Some((_, false)) &&
+    parameters == 0 &&
+    series is None &&
+    blocks.length() > 1 &&
+    blocks[0].root &&
+    blocks[0].steps.any(s => s.x87 is Some(_))
   let (blocks, segments, reuse) = if image is Some(source) &&
     (
       short_access ||
+      try_leaf ||
       (
         try_arrays &&
         optimize &&
@@ -1171,6 +1186,22 @@ pub fn emit(
       }
     }
   }
+  // A checked return is available only after the segment pass.
+  // Share leases and the original block's precise failure route.
+  let leaf = if try_leaf &&
+    !mapped &&
+    !batch &&
+    !across &&
+    (segments & @optimize.CS_LIMIT_GUARD) != 0 &&
+    c.recipes is None &&
+    !(plans is Some(flow) && !flow[0].guards.is_empty()) {
+    @optimize.float_leaf(blocks, blocks[0].pc)
+  } else {
+    None
+  }
+  if leaf is Some(_) {
+    c.leased = true
+  }
   let order = match loop_edges {
     Some(edges) => forward_loop(blocks, edges.length())
     None => None
@@ -1514,6 +1545,11 @@ pub fn emit(
       c.raw(b"\x03\x40")
     }
     let depth = count - pos + 1 + cycle.to_int()
+    if index == 0 && leaf is Some(plan) {
+      c.float_leaf(plan, depth, traced || across, float_functions == 2)
+      forwarded_loads += plan.forwarded
+      reused_loads += plan.reused
+    }
     let mut branch = None
     // At an interior self edge the regular cycle emitter supplies
     // the backedge, local budget guard and loop-invariant motion.
@@ -2565,6 +2601,11 @@ pub fn emit(
     mark(74, array_loops)
     mark(111, bodies.length())
     mark(112, loop_packs)
+    if leaf is Some(plan) {
+      mark(113, 1)
+      mark(114, plan.counts.length())
+      mark(115, plan.comparisons)
+    }
     mark(75, aligned_arrays)
     mark(76, sampled_arrays)
     mark(77, skipped_arrays)
@@ -2606,7 +2647,8 @@ pub fn emit(
       None
     },
     summary~,
-    trip_counter=(loop_bodies & 2) != 0 && !bodies.is_empty(),
+    trip_counter=((loop_bodies & 2) != 0 && !bodies.is_empty()) ||
+      (float_functions == 2 && leaf is Some(_)),
     route=if entry_layout &&
       loop_edges is Some(edges) &&
       region_order is Some(roots) {
