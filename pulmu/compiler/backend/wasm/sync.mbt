@@ -533,8 +533,11 @@ fn Code::sample_load(
   ptr : Int32,
   offset : Int32,
   bytes : Int32,
+  single~ : Bool = false,
 ) -> Unit {
-  if self.short_access {
+  // Array proofs also supply a precomputed stripe when the other
+  // blocks in the same module keep two host pointers for splits.
+  if self.short_access || single {
     // The guard proved a single physical page. Keep the complete value
     // on the stack until the second generation check passes.
     fn read() -> Unit {

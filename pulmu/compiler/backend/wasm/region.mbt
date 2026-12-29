@@ -41,6 +41,7 @@ fn Code::step(
   grouped_stores~ : Bool = false,
   private_group~ : Bool = false,
   array_pointer~ : Int32 = -1,
+  array_cache~ : Int32 = -1,
   saved~ : Int32 = -1,
   cycle~ : @optimize.Cycle? = None,
   flags~ : @optimize.ExitFlags? = None,
@@ -181,6 +182,18 @@ fn Code::step(
     }
     if early is Some(live) && !live[@ir.SLOTS + i] {
       i += 1
+      continue
+    }
+    if array_cache >= 0 && node is Check(a, bytes, false, false) {
+      self.array_read(
+        a,
+        bytes,
+        @ir.SLOTS + i,
+        array_pointer,
+        array_cache,
+        depth,
+      )
+      i += 2
       continue
     }
     if array_pointer >= 0 && node is Check(a, bytes, false, write) {
@@ -430,7 +443,13 @@ fn Code::step(
       self.op(0x05)
       self.get(self.slot(array_pointer))
       self.set(self.slot(store.address))
+      if array_cache >= 0 {
+        self.array_lock(array_pointer)
+      }
       self.store(store)
+      if array_cache >= 0 {
+        self.array_unlock(array_pointer)
+      }
       self.lit(0UL)
       self.set(ALIAS)
       self.op(0x0b)

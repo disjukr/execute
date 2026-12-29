@@ -2,16 +2,15 @@
 
 ///|
 /// Translate the ranges of a self loop without touching guest data.
-/// A miss leaves zero room and uses the ordinary move adapters, with
-/// callbacks and faults in original instruction order. The local
-/// limit is the minimum number of bytes left including this trip.
+/// A miss leaves zero room for direct accesses. The local limit
+/// is the minimum number of bytes left including this trip.
 fn Code::open_array_walk(
   c : Code,
   walk : @optimize.ArrayWalk,
   count : Int32,
 ) -> Unit {
-  // Drop any predecessor's stripes before either arm. The ordinary
-  // adapter owns each shared access from here through the latch.
+  // Drop any predecessor's stripes before either arm. Each shared
+  // access now acquires its own stripe or validates a generation.
   c.publish_word()
   let tags = c.epoch_global.to_int()
   c.lit(0UL)
@@ -20,7 +19,10 @@ fn Code::open_array_walk(
   c.get(FUEL)
   c.lit(count.to_uint64())
   c.raw(b"\x54\x0d\x00")
-  if c.low_index() {
+  if walk.partial {
+    c.lit(0UL)
+    c.set(c.array_cache(walk))
+  } else if c.low_index() {
     c.indexed_guard()
   } else {
     c.with_index(0x23, tags)
@@ -42,7 +44,9 @@ fn Code::open_array_walk(
       c.raw(b"\xa7\xad")
     }
     c.set(MOVE_ADDRESS)
-    if c.low_index() {
+    if walk.partial {
+      c.array_probe(width, span.rights, c.slot(span.pointer) + 1)
+    } else if c.low_index() {
       c.indexed_pointer(width, TARGET)
     } else {
       c.range_pointer(width, span.rights)
@@ -67,47 +71,158 @@ fn Code::open_array_walk(
 }
 
 ///|
-/// A section or library mapping may release the lease from inside a
-/// move. A dropped lease cannot be acquired again until dispatch.
-fn Code::validate_array_lease(c : Code) -> Unit {
+/// Resolve metadata only, with the same frame tag and permission mask
+/// used by the scalar adapter. The mapping reader pins the translation.
+/// It does not grant exclusive data access. A miss must invalidate the
+/// active prefix before the page service is allowed to run.
+fn Code::array_probe(
+  c : Code,
+  width : Int32,
+  rights : Int32,
+  word : Int32,
+  cache~ : Int32 = -1,
+) -> Unit {
+  c.get(MOVE_ADDRESS)
+  c.lit(4095UL)
+  c.op(0x83)
+  c.lit((4096 - width).to_uint64())
+  c.raw(b"\x56\x0d\x00")
+  let frame = if cache < 0 { TARGET } else { cache + 1 }
+  c.get(MOVE_ADDRESS)
+  c.lit(0xfffffffffffff000UL)
+  c.op(0x83)
+  c.lit(rights.to_uint64())
+  c.op(0x84)
+  if cache >= 0 {
+    // A nonzero read tag uniquely identifies the full virtual page.
+    // Check the current offset even on hits, including the final byte.
+    c.tee(TARGET)
+    c.get(cache)
+    c.raw(b"\x52\x04\x40")
+    c.get(TARGET)
+    c.set(cache)
+  } else {
+    c.set(TARGET)
+  }
+  c.get(FRAME)
+  c.get(TARGET)
+  c.op(0x10)
+  c.probe_calls.push(c.bytes.length())
+  c.op(0)
+  c.tee(frame)
+  c.lit(4095UL)
+  c.raw(b"\x83\x50\x45")
+  c.with_index(0x0d, (cache >= 0).to_int())
+  c.stripe(FRAME, frame)
+  c.set(word)
+  if cache >= 0 {
+    c.op(0x0b)
+  }
+  c.get(frame)
+  c.get(MOVE_ADDRESS)
+  c.lit(4095UL)
+  c.raw(b"\x83\x7c")
+}
+
+///|
+/// A private pointer can bypass synchronization. A shared pointer must
+/// still sample a stable generation and retry under the same lock as
+/// the ordinary adapter. No value crosses a guest store.
+fn Code::array_read(
+  c : Code,
+  a : Int32,
+  bytes : Int32,
+  ptr : Int32,
+  source : Int32,
+  cache : Int32,
+  depth : Int32,
+) -> Unit {
+  c.raw(b"\x02\x40\x02\x40")
+  c.get(RANGE_ROOM)
+  c.raw(b"\x50\x0d\x00")
+  if source < 0 {
+    // Compute an input-dependent address only at its original read.
+    c.value(a)
+    c.set(MOVE_ADDRESS)
+    c.array_probe(bytes, 1, cache + 2, cache~)
+  } else {
+    c.get(c.slot(source))
+  }
+  c.set(c.slot(ptr))
   c.with_index(0x23, c.epoch_global.to_int())
-  c.raw(b"\x45\x04\x40")
-  c.lit(0UL)
-  c.set(RANGE_ROOM)
+  c.raw(b"\x45\x04\x7e")
+  c.get(if source < 0 { cache + 2 } else { c.slot(source) + 1 })
+  c.set(c.slot(ptr) + 1)
+  c.sample_load(ptr, 0, bytes, single=true)
+  c.op(0x05)
+  c.scalar_load(ptr, 0, bytes)
+  c.op(0x0b)
+  c.set(c.slot(ptr + 1))
+  c.raw(b"\x0c\x01\x0b")
+  if source < 0 {
+    // No address survives the first call that may change mappings.
+    c.lit(0UL)
+    c.set(RANGE_ROOM)
+  }
+  c.move_call(a, bytes, None, ptr + 1, depth + 1, retry_lease=false)
   c.op(0x0b)
 }
 
 ///|
-/// Keep the original order, including indirect accesses, overlapping
-/// mappings and SSE traps. The page proof never forwards guest data.
-/// Check for revocation after a run of unproved reads, before the first
-/// subsequent use of a private pointer or the next trip.
+fn Code::array_lock(c : Code, pointer : Int32) -> Unit {
+  c.with_index(0x23, c.epoch_global.to_int())
+  c.raw(b"\x45\x04\x40")
+  c.spin(c.slot(pointer) + 1)
+  c.op(0x0b)
+}
+
+///|
+fn Code::array_unlock(c : Code, pointer : Int32) -> Unit {
+  // Nothing in a certified store or update can enter a service, call
+  // a memory adapter, trap or change the lease while holding the word.
+  c.with_index(0x23, c.epoch_global.to_int())
+  c.raw(b"\x45\x04\x40")
+  c.unlock(c.slot(pointer) + 1)
+  c.op(0x0b)
+}
+
+///|
+/// Keep one scratch pointer for a displaced field. A separate tag,
+/// host page and physical stripe follow the last indexed read page.
+fn Code::array_cache(c : Code, walk : @optimize.ArrayWalk) -> Int32 {
+  c.slot(walk.spans[0].pointer + walk.spans.length() + 1)
+}
+
+///|
+/// No write moves across any access. A failed translation or a split
+/// sends this access and every remaining trip to the scalar adapters.
 fn Code::array_trip(
   c : Code,
   walk : @optimize.ArrayWalk,
   depth : Int32,
 ) -> Unit {
-  c.validate_array_lease()
+  let cache = if walk.partial {
+    c.array_cache(walk)
+  } else {
+    c.with_index(0x23, c.epoch_global.to_int())
+    c.raw(b"\x45\x04\x40")
+    c.lit(0UL)
+    c.set(RANGE_ROOM)
+    c.op(0x0b)
+    -1
+  }
   let batch = c.batch
   let outline = c.outline
   c.batch = false
   if walk.partial {
     c.outline = true
   }
-  let mut pending = false
   for i, part in walk.parts {
     let count = part.end - part.start
     let s = part.step
     guard walk.fields[i] is Some((at, d)) else {
-      c.step(s, depth, count)
-      if walk.partial && s.nodes.any(n => n is Check(_, _, _, _)) {
-        pending = true
-      }
+      c.step(s, depth, count, array_cache=cache)
       continue
-    }
-    if pending {
-      c.validate_array_lease()
-      pending = false
     }
     let span = walk.spans[at]
     let pointer = if d == span.low {
@@ -119,6 +234,10 @@ fn Code::array_trip(
       c.lit((d - span.low).to_uint64())
       c.op(0x7c)
       c.set(c.slot(scratch))
+      if walk.partial {
+        c.get(c.slot(span.pointer) + 1)
+        c.set(c.slot(scratch) + 1)
+      }
       scratch
     }
     if s.single_update() {
@@ -128,10 +247,31 @@ fn Code::array_trip(
       c.raw(b"\x50\x04\x40")
       c.step(s, depth + 1, count)
       c.op(0x05)
-      c.step(s, depth + 1, count, saved=pointer, owned=true, private_group=true)
+      if walk.partial {
+        c.array_lock(pointer)
+      }
+      c.step(
+        s,
+        depth + 1,
+        count,
+        saved=pointer,
+        owned=true,
+        private_group=true,
+        single=Some([s.stores[0].address]),
+      )
+      if walk.partial {
+        c.array_unlock(pointer)
+      }
       c.op(0x0b)
     } else {
-      c.step(s, depth, count, array_pointer=pointer)
+      c.step(
+        s,
+        depth,
+        count,
+        array_pointer=pointer,
+        array_cache=cache,
+        single=if s.stores is [word] { Some([word.address]) } else { None },
+      )
     }
   }
   c.outline = outline
