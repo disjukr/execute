@@ -20,7 +20,9 @@ function loopBodyFlags(mode) {
   }
 }
 
-function functionFlags(mode,hotPath) {
+function functionFlags(mode,hotPath,callLoop) {
+  if (mode==="spine" || mode==="count-spine")
+    return callLoop ? 16 | (mode==="spine"?1:2) : 0;
   if (mode===true) return 1;
   if (mode==="count") return 2;
   if (!hotPath) return 0;
@@ -214,7 +216,7 @@ export class Compiler {
       (extendExit === true ? 8192 : 0) | (frameCells === true ? 16384 : 0) |
       (floatArms === true ? 32768 : 0) | (frameCells === "transient" ? 65536 : 0) |
       (tier === 2 ? loopBodyFlags(loopBodies) << 17 : 0) |
-      (tier === 2 ? functionFlags(fpFunctions,hotPath) << 24 : 0);
+      (tier === 2 ? functionFlags(fpFunctions,hotPath,callLoop) << 24 : 0);
     const initial = hotPath && Number.isInteger(pairCount) && pairCount >= 2 &&
       pairCount < entries.length && pairCount < 128 ? pairCount : 0;
     const size = vm.compile(Number(!!follow), maximum, tier, Number(shared), Number(paged), Number(relocate),

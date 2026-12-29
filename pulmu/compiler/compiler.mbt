@@ -534,7 +534,14 @@ pub fn compile(
       prune_stores=private_path && (path_kind & 2048) != 0,
       array_walks=(path_kind & 4096) != 0,
       loop_bodies=if tier == 2 { (path_kind >> 17) & 127 } else { 0 },
-      float_functions=if tier == 2 { (path_kind >> 24) & 3 } else { 0 },
+      // State 2 consumes only the primary edges of a verified call
+      // loop. A request can also select a different observed path.
+      float_functions=if tier == 2 &&
+        (((path_kind >> 27) & 3) != 2 || layout is Ready(_)) {
+        (path_kind >> 24) & 3
+      } else {
+        0
+      },
       call_state=if private_path { (path_kind >> 27) & 3 } else { 0 },
       function_pages=if private_path && (path_kind & 67108864) != 0 {
         Some(region_pages)

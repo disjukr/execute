@@ -61,7 +61,8 @@ export function createPulmuOptimizer(module, {foldRegion = false, pruneStores = 
       const pages = windows.map(({delta,length}) => ({base:at(delta),length}));
       wasm = compiler.compileRegion(bytes, pages, edges.map(at), entries.map(at), maximum,
         {shared,longMode,atomicEpoch,tier,installed:installed?.map(at),advice,weights,callLoop,hotPath,pairCount,foldRegion,pruneStores,arrayWalks,extendExit,frameCells,floatArms,loopBodies:loopBody || loopBodies,
-          fpFunctions:hotPath && (requestedFunctions ?? fpFunctions)});
+          fpFunctions:(hotPath || callLoop && ["spine","count-spine"].includes(requestedFunctions ?? fpFunctions)) &&
+            (requestedFunctions ?? fpFunctions)});
     } else {
       cachedSteps=compiler.load(bytes, base, longMode, inputHash);
       wasm = compiler.compile(entries.map(at), maximum, {

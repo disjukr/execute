@@ -629,6 +629,98 @@ fn LeafBuilder::floating(
 }
 
 ///|
+/// Functions and call loops use the same value table, stack and
+/// physical memory versions. Only their verified boundaries differ.
+fn begin_leaf(
+  by_pc : Map[UInt64, @cfg.Block],
+  pointers : Bool,
+) -> (LeafBuilder, LeafState) {
+  let g : LeafBuilder = {
+    v: {
+      nodes: [],
+      seen: Map([]),
+      facts: [],
+      inputs: FixedArray::make(@ir.SLOTS, any_bits),
+    },
+    original: Map([]),
+    bases: if pointers {
+      Some(Map([]))
+    } else {
+      None
+    },
+    blocks: by_pc,
+    spans: [],
+    reads: Map([]),
+    reals: Map([]),
+    ranges: Map([]),
+    exits: [],
+    visits: 0,
+    forwarded: 0,
+    reused: 0,
+    comparisons: 0,
+  }
+  let state : LeafState = {
+    regs: FixedArray::makei(@ir.SLOTS, i => i),
+    origins: FixedArray::makei(@ir.PC, i => Some((i, 0))),
+    stack: {
+      values: [],
+      slots: FixedArray::make(8, -1),
+      inputs: FixedArray::make(8, -1),
+      height: 0,
+      empty: 0,
+      occupied: 0,
+      live: 0,
+      vacant: 0x5555,
+      arithmetic: false,
+    },
+    stores: [],
+    count: 0,
+    rounded: false,
+  }
+  (g, state)
+}
+
+///|
+fn LeafBuilder::finish_path(g : LeafBuilder, state : LeafState) -> LeafFlow {
+  let writes = []
+  for slot, value in state.regs {
+    if slot != value {
+      writes.push((slot, value))
+    }
+  }
+  let index = g.exits.length()
+  g.exits.push({
+    count: state.count,
+    writes,
+    stores: state.stores,
+    cells: state.stack.slots,
+  })
+  Return(index)
+}
+
+///|
+fn LeafBuilder::finish_leaf(
+  g : LeafBuilder,
+  flow : LeafFlow,
+  prefix : LeafPrefix?,
+) -> FloatLeaf? {
+  guard leaf_outputs(g.exits) is Some(outputs) else { return None }
+  Some({
+    nodes: g.v.nodes,
+    spans: g.spans,
+    reads: g.reads,
+    reals: g.reals,
+    flow,
+    prefix,
+    counts: g.exits.map(e => e.count),
+    outputs,
+    forwarded: g.forwarded,
+    reused: g.reused,
+    comparisons: g.comparisons,
+  })
+}
+
+///|
 /// Expand only a bounded, closed acyclic subgraph. Joining paths
 /// share the value table, not the reaching stack or memory version.
 /// Every return supplies the complete state of its selected path.
@@ -659,20 +751,7 @@ fn LeafBuilder::path(
     guard state.stack.height == 0 && !state.rounded && g.exits.length() < 12 else {
       return None
     }
-    let writes = []
-    for slot, value in state.regs {
-      if slot != value {
-        writes.push((slot, value))
-      }
-    }
-    let index = g.exits.length()
-    g.exits.push({
-      count: state.count,
-      writes,
-      stores: state.stores,
-      cells: state.stack.slots,
-    })
-    return Some(Return(index))
+    return Some(g.finish_path(state))
   }
   if @cfg.fixed_target(last) is Some(next) {
     return g.path(next, state, depth + 1)
@@ -714,48 +793,7 @@ pub fn float_leaf(
     first.steps.any(step => step.x87 is Some(_)) else {
     return None
   }
-  let g : LeafBuilder = {
-    v: {
-      nodes: [],
-      seen: Map([]),
-      facts: [],
-      inputs: FixedArray::make(@ir.SLOTS, any_bits),
-    },
-    original: Map([]),
-    bases: if caller is Some(_) {
-      Some(Map([]))
-    } else {
-      None
-    },
-    blocks: by_pc,
-    spans: [],
-    reads: Map([]),
-    reals: Map([]),
-    ranges: Map([]),
-    exits: [],
-    visits: 0,
-    forwarded: 0,
-    reused: 0,
-    comparisons: 0,
-  }
-  let state : LeafState = {
-    regs: FixedArray::makei(@ir.SLOTS, i => i),
-    origins: FixedArray::makei(@ir.PC, i => Some((i, 0))),
-    stack: {
-      values: [],
-      slots: FixedArray::make(8, -1),
-      inputs: FixedArray::make(8, -1),
-      height: 0,
-      empty: 0,
-      occupied: 0,
-      live: 0,
-      vacant: 0x5555,
-      arithmetic: false,
-    },
-    stores: [],
-    count: 0,
-    rounded: false,
-  }
+  let (g, state) = begin_leaf(by_pc, caller is Some(_))
   let prefix = if caller is Some(loop_blocks) {
     guard g.prefix(state, loop_blocks, entry) is Some(p) else { return None }
     Some(p)
@@ -768,18 +806,5 @@ pub fn float_leaf(
     g.exits.all(e => !e.stores.is_empty()) else {
     return None
   }
-  guard leaf_outputs(g.exits) is Some(outputs) else { return None }
-  Some({
-    nodes: g.v.nodes,
-    spans: g.spans,
-    reads: g.reads,
-    reals: g.reals,
-    flow,
-    prefix,
-    counts: g.exits.map(e => e.count),
-    outputs,
-    forwarded: g.forwarded,
-    reused: g.reused,
-    comparisons: g.comparisons,
-  })
+  g.finish_leaf(flow, prefix)
 }

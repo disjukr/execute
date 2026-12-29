@@ -920,7 +920,26 @@ pub fn emit(
   // The checked footprint and the x87 graph come from exactly the
   // same function. A traced path can include the caller and omit
   // some interior labels. Only its verified entry page may fill them.
-  let (leaf, segments) = if try_leaf &&
+  let (leaf, segments) = if call_state == 2 &&
+    float_functions != 0 &&
+    optimize &&
+    paged &&
+    pe32 &&
+    shared &&
+    versioned &&
+    deopt &&
+    epoch_global &&
+    short_access &&
+    !mapped &&
+    !batch &&
+    !frame_cells &&
+    !defer_tags &&
+    parameters == 0 &&
+    series is None &&
+    (segments & @optimize.CS_LIMIT_GUARD) != 0 &&
+    loop_edges is Some(edges) {
+    (@optimize.float_cycle(blocks, edges), segments)
+  } else if try_leaf &&
     !mapped &&
     !batch &&
     !across &&
@@ -1125,7 +1144,7 @@ pub fn emit(
   let local_body = if call_state != 0 &&
     !frame_cells &&
     !defer_tags &&
-    loop_edges is Some([]) &&
+    (call_state == 2 || loop_edges is Some([])) &&
     leaf is Some(plan) &&
     plan.prefix is Some(_) {
     Some((plan, float_functions == 2, (call_state & 2) != 0))
