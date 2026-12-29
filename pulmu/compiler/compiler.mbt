@@ -543,8 +543,14 @@ pub fn compile(
         0
       },
       call_state=if private_path { (path_kind >> 27) & 3 } else { 0 },
-      cycle_limit=1 + ((path_kind >> 29) & 7),
-      function_pages=if private_path && (path_kind & 67108864) != 0 {
+      // A verified call loop already supplies its pages. Only for
+      // this layout does bit 26 extend the cycle pass index.
+      cycle_limit=1 +
+        ((path_kind >> 29) & 7) +
+        (if ((path_kind >> 26) & 7) == 5 { 8 } else { 0 }),
+      function_pages=if private_path &&
+        (path_kind & 67108864) != 0 &&
+        ((path_kind >> 27) & 3) != 2 {
         Some(region_pages)
       } else {
         None

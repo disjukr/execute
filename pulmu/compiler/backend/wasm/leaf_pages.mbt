@@ -8,16 +8,17 @@ fn Code::span_probe(
   span : @optimize.ArraySpan,
   word : Int32,
   fail : Int32,
+  cache~ : Int32 = -1,
 ) -> Unit {
   let width = span.high - span.low
   if c.low_index() && span.narrow {
     c.raw(b"\x02\x7e\x02\x40")
     c.indexed_span(width, TARGET)
     c.raw(b"\x0c\x01\x0b")
-    c.array_probe(width, span.rights, word, fail=1 + fail)
+    c.array_probe(width, span.rights, word, cache~, fail=1 + fail)
     c.op(0x0b)
   } else {
-    c.array_probe(width, span.rights, word, fail~)
+    c.array_probe(width, span.rights, word, cache~, fail~)
   }
 }
 
@@ -25,7 +26,8 @@ fn Code::span_probe(
 /// Within a speculative leaf the mapping reader stays pinned until
 /// commitment or bailout. The only slow operation here is a metadata
 /// probe. No page service, reentry or release can intervene. The
-/// initial spans are rebuilt on *each* backedge.
+/// bounds and data stamps are rebuilt on each backedge. A cached
+/// frame is valid only for the same tag within the pinned reader.
 fn Code::span_reuse(
   c : Code,
   plan : @optimize.FloatLeaf,

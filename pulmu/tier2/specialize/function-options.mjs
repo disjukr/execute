@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 // A larger graph can reuse each preceding version when proof fails.
-export const pulmuCyclePasses = Object.freeze(["spine", "fork", "checked", "deferred", "deep", "complete", "reuse", "offset"]);
+export const pulmuCyclePasses = Object.freeze(["spine", "fork", "checked", "deferred", "deep", "complete", "reuse", "offset", "translations"]);
 
 // Bits 24..31 of the compiler request. The broker, caller and code
 // generator must agree on which graph is valid for the selected layout.
@@ -19,7 +19,9 @@ export function pulmuFunctionBits(mode, hotPath, callLoop, page=false) {
       // Verified calls have cumulative edge budgets even before
       // branch samples justify selecting a weighted path.
       const i=pulmuCyclePasses.indexOf(count ? mode.slice(6) : mode);
-      return callLoop && i>=0 ? (i << 5) | 16 | emit : 0;
+      // State 2 consumes the loop's own pages. Its unused page bit
+      // extends the pass index above the three high request bits.
+      return callLoop && i>=0 ? ((i & 7) << 5) | ((i & 8) >> 1) | 16 | emit : 0;
     }
   }
 }

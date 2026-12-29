@@ -150,7 +150,8 @@ fn Code::loop_spans(
         plan.pages[i] is Some(page) {
         c.span_reuse(plan, page, s, i, fail)
       } else {
-        c.span_probe(span, s.words[i].0, fail)
+        let cache = if s.pages < 0 { -1 } else { s.pages + 2 * i }
+        c.span_probe(span, s.words[i].0, fail, cache~)
       }
     } else {
       c.range_pointer(width, span.rights)

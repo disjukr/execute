@@ -230,6 +230,27 @@ fn Code::float_leaf(
   c.value(@ir.PC)
   c.address(entry)
   c.raw(b"\x52\x0d\x00")
+  let n = plan.spans.length()
+  let first = (@ir.SLOTS + n + 2 + (n + 2) / 2).max(FP_TEMP + 1)
+  let output = c.slot(first + plan.nodes.length())
+  let homes : LeafHomes = {
+    count: output,
+    mask: output + 1,
+    first: output + 2,
+    active: output + 2 + plan.outputs.length(),
+  }
+  // Only this inner loop has an uninterrupted mapping reader.
+  // Re-entry after a precision miss, service or budget stop can
+  // reuse Wasm locals but must start with invalid translation tags.
+  let pages = if plan.cache_pages { homes.active + 2 } else { -1 }
+  if pages >= 0 {
+    for i, source in plan.pages {
+      if source is None {
+        c.lit(0UL)
+        c.set(pages + 2 * i)
+      }
+    }
+  }
   if plan.prefix is Some(_) {
     c.raw(b"\x03\x40\x02\x40")
   }
@@ -258,21 +279,12 @@ fn Code::float_leaf(
   c.value(@ir.FTW)
   c.lit(0xffffUL)
   c.raw(b"\x52\x0d\x00")
-  let snapshot = c.loop_snapshot(plan.spans)
+  let snapshot = c.loop_snapshot(plan.spans, pages~)
   if plan.prefix is None {
     c.loop_spans(plan.spans, Some(snapshot), None, anchors=Some(plan.reads))
   }
-  let n = plan.spans.length()
-  let first = (@ir.SLOTS + n + 2 + (n + 2) / 2).max(FP_TEMP + 1)
   c.constants = Some(plan.nodes)
   c.aliases = Some(FixedArray::makei(plan.nodes.length(), i => first + i))
-  let output = c.slot(first + plan.nodes.length())
-  let homes : LeafHomes = {
-    count: output,
-    mask: output + 1,
-    first: output + 2,
-    active: output + 2 + plan.outputs.length(),
-  }
   let initial = if plan.span_masks.is_empty() {
     None
   } else {
