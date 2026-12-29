@@ -196,6 +196,12 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [분기 검사](compiler/optimize/float_cycle_wbtest.mbt)는 두 방향의 서로 다른 명령 수, 복원한 32비트 주소와 별도 포인터, x87 스택이 남는 잘못된 경로를 검사한다. [실행 검사](../lib/tests/pulmu-replay.mjs)는 두 반환 모두에서 명령별 중단과 재개, 세대 변경, 예상과 다른 RET와 스택 별칭을 검사한다. [요청 분류](tier2/specialize/function-options.mjs)는 메인 실행기와 컴파일 워커에 공유한다.
 - 위 37블록 입력의 `--spine-functions`를 `--cycle-pass fork`로 바꾸고 첫 경로와 직접 비교하려면 `--cycle-baseline spine`을 추가한다. [녹화별 계수와 비교표](PROGRESS.md#triangle-fork-262)에서 58·79명령 47회와 117명령 이상의 나머지 25회를 구분했다.
 
+### 삼각형 거리 상한의 수치 가드와 복귀
+
+- [x87 값 그래프](compiler/optimize/float_leaf.mbt)에서 단정도 나눗셈과 범위를 정적으로 증명하지 못한 덧셈·뺄셈·곱셈을 결과의 지수·영 여부로 검사한다. 최근접 24비트와 이미 설정된 정밀도 비트, 비어 있는 물리 스택 등 공통 가정이 필요하다. 0으로 나누기, 오버플로, 0으로 반올림된 비영 곱과 곱셈·나눗셈의 최소 정규값 경계는 기존 경로에서 실행한다. 검증된 입력의 부호 있는 0은 유지한다.
+- [합성 실행 검사](../lib/tests/pulmu-replay.mjs)의 `call loop inlining checks rounded`는 서로 다른 세 경로와 짧은 예산을 단독·공유 매핑에서 검사한다. 부분 커밋에서는 같은 위치에서 기존 Tier 2의 PC, 이탈 사유, 오류 정보, 레지스터와 메모리까지 일치해야 한다. Tier 0 재개 후에는 참조 실행기와 비교한다.
+- [37블록 녹화](PROGRESS.md#triangle-checked-263)에서는 `--cycle-pass checked --cycle-baseline fork`로 두 평면 분기와 비교한다. `--count-functions --rounds 0 --warmup 0`으로 전체 순환과 평면만 고른 부분집합의 완료 수를 따로 확인한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
