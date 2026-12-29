@@ -208,7 +208,9 @@ function projectionLayout(part,head) {
 
 function compute(context,name,layout,file,exposure) {
   const {module,part,wide,mode,head,site,windows,save}=context;
-  if (layout.wide!==wide || !windows.every(w=>w.lengths.every(n=>layout.lengths.includes(n))))
+  const atCall=!!context.caller && name==="sweep";
+  if (layout.wide!==wide || !windows.every(w=>w.lengths.every((n,i)=>
+      atCall && !i ? vectorSteps.includes(n-5) : layout.lengths.includes(n))))
     throw Error("Unexpected architecture or cycle length for "+name);
   const data=directMemory(module,part,wide,mode);
   const {env,pages,maximum,frame}=data;
@@ -231,16 +233,20 @@ function compute(context,name,layout,file,exposure) {
         for (const {entry,lengths} of windows) {
           let at=entry;
           for (const n of lengths) {
-            const setup=part.pcs[at+2]===head+4n?17:16;
-            if (part.pcs[at]!==head || (setup===16 && part.pcs[at+2]!==head-0x35n) ||
-                part.pcs[at+setup-1]!==head-5n ||
+            const pc=context.caller?.afterReturn ?? head;
+            const first=atCall && at===entry;
+            const setup=first?5:part.pcs[at+2]===pc+4n?17:16;
+            if (part.pcs[at] !== (first?head:pc) || (setup===16 && part.pcs[at+2]!==pc-0x35n) ||
+                part.pcs[at+setup-1]!==pc-5n ||
                 part.pcs[at+setup]!==site || !exits.includes(part.pcs[at+n-1]) ||
                 !vectorSteps.includes(n-setup))
               throw Error("Expected one traversal through the box test");
             at+=n;
           }
         }
-        spec.push("(global $head i32 (i32.const "+head+"))","(global $callee i64 (i64.const "+site+"))");
+        spec.push("(global $head i32 (i32.const "+(context.caller?.afterReturn ?? head)+"))",
+          "(global $callee i64 (i64.const "+site+"))","(global $atCall i32 (i32.const "+Number(atCall)+"))",
+          "(global $firstPC i64 (i64.const "+head+"))");
       } else if (!exits.includes(site) || !windows.every(w=>w.lengths.length===1 &&
           exits.includes(part.pcs[w.entry+w.lengths[0]-1])))
         throw Error("Expected one vector call and return");

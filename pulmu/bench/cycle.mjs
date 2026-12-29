@@ -131,7 +131,23 @@ function specialize(data,head,pcs) {
     weights:weights.filter(filter).map((v,i)=>(v&~4095n)|BigInt(i))};
 }
 
-function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit,fixedLengths,options) {
+// A path can be installed at the block containing CALL instead of
+// its continuation. Use the same selected trips. Only the initial
+// prefix has already executed. End at the last actual return.
+function startAtCall(part,ranges,head,site) {
+  return ranges.map(({entry,end,lengths})=>{
+    const after=entry+lengths[0];
+    let at=entry;
+    while(at<after && part.pcs[at]!==head) at++;
+    let call=at;
+    while(call<after && part.pcs[call]!==site) call++;
+    check(at>entry && call>at && call<after && (part.pcs[end]??part.after[PC])===part.pcs[entry],
+      "Missing caller prefix or return");
+    return {entry:at,end,lengths:[after-at,...lengths.slice(1)]};
+  });
+}
+
+function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit,fixedLengths,options,caller) {
   const optimize=createPulmuOptimizer(module,options);
   const bodies=new WeakMap();
   let job,original;
@@ -150,17 +166,19 @@ function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit,fixedLe
     plans=ids.map(id=>id.prepare(part,maximum));
     route=ids[0];
   } else {
-    route=trainPath(module,part,wide,desc,mode,undefined,compile);
+    route=trainPath(module,part,wide,desc,mode,undefined,compile,caller);
     plans=route?.plans;
   }
   check(plans && original,"No measured Tier 2 path");
   const {head,site}=route,base=baseOf(head);
-  const {ranges,counts}=cycleRanges(part,route,lengths,limit);
+  const origin=caller ? {head:caller.afterReturn,site} : route;
+  const {ranges:full,counts}=cycleRanges(part,origin,lengths,limit);
+  const ranges=caller ? startAtCall(part,full,head,site) : full;
   check(ranges.length,"No complete cycles for these lengths");
   // Hold the compiled graph constant while measuring one branch.
   // Count instructions only in the selected ranges. Additional paths
   // for the fixed compiler must themselves be complete recorded trips.
-  const training=fixedLengths?cycleRanges(part,route,fixedLengths,limit).ranges:ranges;
+  const training=fixedLengths?cycleRanges(part,route,fixedLengths,limit).ranges:full;
   if (fixedLengths) {
     const observed=new Set(training.flatMap(r=>r.lengths));
     check(fixedLengths.every(n=>observed.has(n)) &&
@@ -169,7 +187,8 @@ function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit,fixedLe
   const visited=new Set();
   for (const {entry,end} of training) for (let i=entry;i<end;i++) visited.add(part.pcs[i]);
   const request=specialize(job,head,visited);
-  const fixed=optimize({...request,measure:true});
+  // Keep the recorded-path control independent of the caller pass.
+  const fixed=optimize({...request,measure:true,fpFunctions:false});
   check(fixed.module && fixed.starts.length===1 && fixed.starts[0]===head-base,"Lost specialized entry");
   const variants=[];
   for (const [name,pages] of [["tier1",plans[0]],["tier2",plans[1]],["fixed",plans[1]]]) {
@@ -187,7 +206,12 @@ function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit,fixedLe
     for (const pc of name==="tier1"?[head,site]:[head]) {
       const at=baseOf(pc);
       channel.observe(fetchWindow(part,at),wide,maximum,body=>{
-        if (body.starts.includes(Number(pc-at))) bindings.push({pc,base:at,module:body.module,bytes:body.wasmBytes});
+        if (body.starts.includes(Number(pc-at))) {
+          const afterReturn=caller && name==="tier1" && pc===head ? caller.afterReturn : undefined;
+          check(afterReturn===undefined || body.starts.includes(Number(afterReturn-at)),
+            "Expected the continuation on the same baseline page");
+          bindings.push({pc,afterReturn,base:at,module:body.module,bytes:body.wasmBytes});
+        }
       },VERSIONED_LOCKS,at);
     }
     check(bindings.length===(name==="tier1"?2:1),"Missing or ambiguous entry");
@@ -197,7 +221,9 @@ function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit,fixedLe
     const path=pathShape(result.module,data.entries.map(offset=>BigInt.asUintN(wide?64:32,base+offset)));
     check(path?.closed,"Expected a closed Tier 2 loop");
     return {blocks:path.blocks.length,spine:path.spine,bytes:result.wasmBytes,sha256:digest(result.wasm),compileMs:result.compileMs,
-      emitMs:result.metrics.emitMs,wasmMs:result.metrics.browserMs};
+      emitMs:result.metrics.emitMs,wasmMs:result.metrics.browserMs,
+      ...(options.fpFunctions && {floatLeaves:result.metrics.floatLeaves,leafExits:result.metrics.leafExits,
+        leafChecks:result.metrics.leafChecks,forwardedLoads:result.metrics.forwardedLoads,reusedLoads:result.metrics.reusedLoads})};
   }
   const tier1=variants[0].bindings.map(({module})=>{
     const {wasmBytes:bytes,compileMs,metrics,wasm}=bodies.get(module);
@@ -293,8 +319,13 @@ export function assemble(wat) {
 // entry lookup checks the PC and the audit checks the actual owner.
 function pairDriver(maximum,bindings,leaf) {
   const [first,second]=bindings;
-  const guard=b=>b.pc===undefined?"":`(if (i64.ne (i64.load offset=${8*PC} (i64.const 0))
-      (i64.const ${b.pc})) (then unreachable))`;
+  const guard=b=>{
+    if(b.pc===undefined) return "";
+    const start="(i64.const "+b.pc+")";
+    const expected=b.afterReturn===undefined ? start :
+      "(select "+start+" (i64.const "+b.afterReturn+") (i64.eqz (local.get $done)))";
+    return "(if (i64.ne (i64.load offset="+(8*PC)+" (i64.const 0)) "+expected+") (then unreachable))";
+  };
   const call=(name,b)=>`${guard(b)}
     (local.set $n (call $${name} (i64.const 0) (i64.const ${b.base}) (local.get $epoch)
       (i64.const 0) (i64.sub (local.get $budget) (local.get $done))))
@@ -489,13 +520,17 @@ export function compareCycles(rows,windows,{rounds,repeats,warmup}) {
 }
 
 export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode="exclusive",limit=128,rounds=12,repeats=32,warmup=16,
-  extra,costs,save,inspect,probe,compare,arrayWalks=false,frameCells=false,deferTags=false,loopBodies=false,loopBaseline=false,fixedLengths,pageProfile,leafProfile,leafSite,floatArms=false,fpFunctions=false,checkpoints=false}={}) {
+  extra,costs,save,inspect,probe,compare,arrayWalks=false,frameCells=false,deferTags=false,loopBodies=false,loopBaseline=false,fixedLengths,pageProfile,leafProfile,leafSite,floatArms=false,fpFunctions=false,callerEntry,checkpoints=false}={}) {
   check(fixedLengths===undefined || (groups && Array.isArray(fixedLengths) && fixedLengths.length>0 &&
     fixedLengths.every(n=>Number.isSafeInteger(n) && n>=1 && n<=512)),"Expected fixed lengths on a call loop");
   check(!(frameCells || deferTags) || (compare && pageLoop===undefined && (!pageCall || leafProfile)),
     "Compare x87 cells on a private path");
-  check(!fpFunctions || (pageCall && compare && !frameCells && !deferTags && !floatArms),"Compare whole x87 functions on a page call");
-  check(fpFunctions!=="count" || (!rounds && !warmup),"Count function commits separately from timing");
+  const inline=fpFunctions==="loop" || fpFunctions==="count-loop";
+  check(!fpFunctions || (compare && !frameCells && !deferTags && !floatArms &&
+    (inline ? pageCall===undefined && pageLoop===undefined : pageCall)),
+    "Compare whole x87 functions on a page call or a profiled caller loop");
+  check((fpFunctions!=="count" && fpFunctions!=="count-loop") || (!rounds && !warmup),
+    "Count function commits separately from timing");
   check(!String(loopBodies).startsWith("count") || (!rounds && !warmup),"Count loop commits separately from timing");
   check(!loopBaseline || (loopBodies && [true,"shared","window","fields","carry","slp","slp-carry"].includes(loopBaseline)),"Unknown baseline loop body");
   check(!loopBodies || (compare && pageLoop!==undefined && !arrayWalks),"Compare loop bodies on a single page loop");
@@ -521,6 +556,11 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
     "Supply one valid page call");
   check(pageLoop===undefined || (!groups && valid(pageLoop)),"Supply one valid page loop");
   check(pageProfile===undefined || pageLoop!==undefined,"A page profile needs a page loop");
+  check(callerEntry===undefined || (!groups && pageCall===undefined && pageLoop===undefined &&
+    Array.isArray(callerEntry) && callerEntry.length===3 && callerEntry.every(valid) &&
+    baseOf(callerEntry[0])===baseOf(callerEntry[2]) && baseOf(callerEntry[0])!==baseOf(callerEntry[1]) &&
+    callerEntry[0]!==callerEntry[2]),"Expected CALL block, callee and distinct local return");
+  const caller=callerEntry && {head:callerEntry[0],site:callerEntry[1],afterReturn:callerEntry[2]};
   const observed=pageProfile===undefined?undefined:recordedPageLoop(pageProfile,pageLoop);
   check(!observed || lengths.every(n=>n===observed.size),"Unexpected observed loop length");
   const entry=pageCall?.[0]??pageLoop;
@@ -537,14 +577,14 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
     frameCells:candidate && deferTags?"transient":frameCells && (candidate || deferTags),
   });
   const build=(compiler,candidate=false)=>entry===undefined?
-    prepare(compiler,part,wide,desc,mode,reference.maximum,groups,lengths,limit,fixedLengths,passes(candidate)):
+    prepare(compiler,part,wide,desc,mode,reference.maximum,groups,lengths,limit,fixedLengths,passes(candidate),caller):
     preparePage(compiler,part,wide,desc,reference.maximum,entry,lengths,limit,pageCall?.slice(1),candidate && arrayWalks,observed,leaf,passes(candidate));
   const plan=build(module);
   const {head,site,ranges,counts,variants,tier1,tier2,fixed,identical}=plan;
-  const windows=snapshots(reference,part,ranges,!!pageCall);
+  const windows=snapshots(reference,part,ranges,!!pageCall || !!caller);
   check(mode!=="exclusive" || windows.every(w=>w.budget<=50000n),"Window exceeds exclusive lease budget");
   for (const id of variants) id.seed=windows[0];
-  const context={module,part,wide,mode,desc,head,site,windows,save,plan};
+  const context={module,part,wide,mode,desc,head,site,windows,save,plan,caller};
   const additional=extra?.(context)??[];
   save?.(plan.wasm);
   const comparison=costs?.(context,additional);
@@ -599,6 +639,7 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
   verify(module,variants,key=>key);
   if (other) verify(compare,other.variants,identify);
   return {mode,wide,candidate,costs:comparison?.stats,head:head.toString(16),site:site.toString(16),observed,
+    ...(caller && {afterReturn:caller.afterReturn.toString(16)}),
     ...(leaf && {leaf:{...leaf.evidence,site:leafSite.toString(16)}}),
     ...(pageCall && {returnSites:pageCall.slice(1).map(pc=>pc.toString(16))}),counts,ranges,tier1,tier2,fixed,identical,
     instructions:ranges.reduce((n,r)=>n+r.end-r.entry,0),total:part.retired,

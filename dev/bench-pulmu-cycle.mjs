@@ -14,15 +14,15 @@ import {decompose} from "../pulmu/bench/costs.mjs";
 import {probeSlots} from "../pulmu/bench/slots.mjs";
 
 const {values,positionals}=parseArgs({allowPositionals:true,options:{
-  ...Object.fromEntries(["runtime","compare-runtime","loop-baseline","loop-pass","loop-profile","call-loop","page-loop","page-call","leaf-site","lengths","fixed-lengths","limit","memory","rounds",
+  ...Object.fromEntries(["runtime","compare-runtime","loop-baseline","loop-pass","loop-profile","call-loop","page-loop","page-call","leaf-site","caller-entry","lengths","fixed-lengths","limit","memory","rounds",
     "repeats","warmup","out","save-wasm","calculation","native","profile-v8","v8-ms"].map(key=>[key,{type:"string"}])),costs:{type:"boolean"},
   widths:{type:"boolean"},boundaries:{type:"boolean"},"array-walks":{type:"boolean"},"loop-bodies":{type:"boolean"},"shared-loop":{type:"boolean"},"loop-window":{type:"boolean"},"count-loops":{type:"boolean"},"frame-cells":{type:"boolean"},
   "defer-tags":{type:"boolean"},"check-cuts":{type:"boolean"},"float-arms":{type:"boolean"},
-  "float-functions":{type:"boolean"},"count-functions":{type:"boolean"},slots:{type:"boolean"},help:{type:"boolean"},
+  "float-functions":{type:"boolean"},"count-functions":{type:"boolean"},"inline-functions":{type:"boolean"},slots:{type:"boolean"},help:{type:"boolean"},
 }});
 if (values.help) {
-  console.log("node dev/bench-pulmu-cycle.mjs --runtime DIR [--compare-runtime DIR] [--array-walks | --loop-bodies | --count-loops] [--shared-loop | --loop-window] [--loop-pass fields|carry|slp|slp-carry] [--loop-baseline private|shared|window|fields|carry|slp|slp-carry] [--float-arms | --float-functions | --count-functions] [--frame-cells] [--defer-tags] [--check-cuts] --lengths N[,N...] [--fixed-lengths N[,N...]] "+
-    "[--loop-profile FILE --call-loop HEAD,SITE | --page-loop HEAD [--loop-profile FILE] | --page-call HEAD,RET[,RET...] [--loop-profile FILE --leaf-site PC]] [--calculation plane|triangle|vector|sweep|scan|stereo] [--native EXE] [--costs | --boundaries | --widths] [--limit TRIPS] [--memory exclusive|shared|checked] "+
+  console.log("node dev/bench-pulmu-cycle.mjs --runtime DIR [--compare-runtime DIR] [--array-walks | --loop-bodies | --count-loops] [--shared-loop | --loop-window] [--loop-pass fields|carry|slp|slp-carry] [--loop-baseline private|shared|window|fields|carry|slp|slp-carry] [--float-arms | --float-functions | --inline-functions] [--count-functions] [--frame-cells] [--defer-tags] [--check-cuts] --lengths N[,N...] [--fixed-lengths N[,N...]] "+
+    "[--loop-profile FILE --call-loop HEAD,SITE | --caller-entry BLOCK,CALLEE,RETURN | --page-loop HEAD [--loop-profile FILE] | --page-call HEAD,RET[,RET...] [--loop-profile FILE --leaf-site PC]] [--calculation plane|triangle|vector|sweep|scan|stereo] [--native EXE] [--costs | --boundaries | --widths] [--limit TRIPS] [--memory exclusive|shared|checked] "+
     "[--rounds N] [--warmup N] [--repeats N] [--out FILE] [--slots] [--save-wasm NEW_DIR] RECORDING\n"+
     "With neither loop option, train the path on one Tier 1 pass. Times are ns per complete cycle or leaf call.\n"+
     "For x87 cells, --float-arms fixes the same leaf in both runs. Add --defer-tags to --frame-cells to compare tag handling.\n"+
@@ -45,13 +45,17 @@ if (values.help) {
     groups=recordedLoop(read(values["loop-profile"]),...pcs.map(BigInt));
   }
   const candidate=values["compare-runtime"] ? recordingCompiler(values["compare-runtime"]) :
-    values["float-functions"] || values["count-functions"] || values["loop-pass"] || values["loop-window"] || values["shared-loop"] || values["count-loops"] || values["loop-bodies"] || values["array-walks"] || values["frame-cells"] || values["float-arms"] || values["defer-tags"] ? {module,sha256} : undefined;
+    values["float-functions"] || values["inline-functions"] || values["count-functions"] || values["loop-pass"] || values["loop-window"] || values["shared-loop"] || values["count-loops"] || values["loop-bodies"] || values["array-walks"] || values["frame-cells"] || values["float-arms"] || values["defer-tags"] ? {module,sha256} : undefined;
   const options={groups,pageProfile,leafProfile,leafSite,compare:candidate?.module,lengths:values.lengths?.split(",").map(Number),mode:values.memory};
   if (values["fixed-lengths"]!==undefined) options.fixedLengths=values["fixed-lengths"].split(",").map(Number);
   if (values["loop-baseline"]!==undefined)
     options.loopBaseline=values["loop-baseline"]==="private"?true:values["loop-baseline"];
   if (values["float-functions"]) options.fpFunctions=true;
   if (values["count-functions"]) options.fpFunctions="count";
+  if (values["inline-functions"]) {
+    if (values["float-functions"]) throw Error("Select a function or a caller loop");
+    options.fpFunctions=values["count-functions"]?"count-loop":"loop";
+  }
   if (values["loop-bodies"]) options.loopBodies=true;
   if (values["count-loops"]) options.loopBodies="count";
   if (values["shared-loop"]) options.loopBodies=values["count-loops"]?"count-shared":"shared";
@@ -69,6 +73,13 @@ if (values.help) {
   for (const key of ["rounds","repeats","warmup","limit"]) if (values[key]!==undefined)
     options[key]=Number(values[key]);
   if (values["page-loop"]!==undefined) options.pageLoop=BigInt(values["page-loop"]);
+  if (values["caller-entry"]!==undefined) {
+    if (values.calculation && values.calculation!=="sweep" || values.boundaries || values.costs || values.widths)
+      throw Error("Use caller-entry for whole caller comparisons");
+    const labels=values["caller-entry"].split(",");
+    if (labels.length!==3 || labels.some(s=>!s.trim())) throw Error("Expected CALL block, callee and return");
+    options.callerEntry=labels.map(BigInt);
+  }
   if (values["page-call"]!==undefined) {
     if ((values.calculation && values.calculation!=="vector") || values.boundaries)
       throw Error("The selected comparison requires a cycle");
@@ -106,7 +117,7 @@ if (values.help) {
   const result=benchCycles(module,JSON.parse(recording.toString("utf8")),options);
   const json=JSON.stringify({sha256,candidateSha256:candidate?.sha256,inputSha256,groupsSha256,
     engine:process.versions.v8,arch:process.arch,
-    options:{...options,pageProfile:undefined,leafProfile:undefined,leafSite:values["leaf-site"],compare:undefined,costs:values.costs,boundaries:values.boundaries,widths:values.widths,groups:undefined,pageLoop:values["page-loop"],pageCall:values["page-call"],calculation:values.calculation},...result},null,2)+"\n";
+    options:{...options,pageProfile:undefined,leafProfile:undefined,leafSite:values["leaf-site"],compare:undefined,costs:values.costs,boundaries:values.boundaries,widths:values.widths,groups:undefined,pageLoop:values["page-loop"],pageCall:values["page-call"],callerEntry:values["caller-entry"],calculation:values.calculation},...result},null,2)+"\n";
   if (values.out) writeFileSync(values.out,json);
   else process.stdout.write(json);
 }

@@ -1,6 +1,8 @@
 ;; SPDX-License-Identifier: MIT
 ;; From one vector return to the next. A hit advances one node, a
 ;; miss skips a subtree. The measured cycles all test another box.
+;; An entry on the CALL block has already advanced the first node.
+;; The first vector still consumes the recorded node and stack values.
 ;; The pointer table, node fields, stack and lookup pages were checked
 ;; separately on every recorded access. Keep all three PUSH/CALL words
 ;; visible to the test and keep the next motion vector input dynamic.
@@ -12,21 +14,24 @@
   (local.set $index (i32.load (i64.const 56)))
   (local.set $node (i32.load (i64.const 48)))
   (loop $again
-    (if (i32.load (i64.const 0))
-      (then
-        (local.set $index (i32.add (local.get $index) (i32.const 1)))
-        (local.set $steps (i64.const 16)))
+    (if (i32.and (global.get $atCall) (i64.eq (i64.load (i64.const 128)) (global.get $firstPC)))
+      (then (local.set $steps (i64.const 5)))
       (else
-        (local.set $index (i32.add (local.get $index)
-          (i32.load (call $skip (i64.extend_i32_u (local.get $node))))))
-        (local.set $steps (i64.const 17))))
-    (if (i32.ge_u (local.get $index)
-        (i32.load (call $count (i64.extend_i32_u (i32.add (local.get $sp) (i32.const 36))))))
-      (then unreachable))
-    (local.set $node (i32.add (i32.shl (local.get $index) (i32.const 5))
-      (i32.load (call $nodes (i64.extend_i32_u (i32.add (i32.load (i64.const 24)) (i32.const 36)))))))
-    (if (i32.ne (i32.load (call $kind (i64.extend_i32_u (i32.add (local.get $node) (i32.const 28)))))
-                (i32.const -1)) (then unreachable))
+        (if (i32.load (i64.const 0))
+          (then
+            (local.set $index (i32.add (local.get $index) (i32.const 1)))
+            (local.set $steps (i64.const 16)))
+          (else
+            (local.set $index (i32.add (local.get $index)
+              (i32.load (call $skip (i64.extend_i32_u (local.get $node))))))
+            (local.set $steps (i64.const 17))))
+        (if (i32.ge_u (local.get $index)
+            (i32.load (call $count (i64.extend_i32_u (i32.add (local.get $sp) (i32.const 36))))))
+          (then unreachable))
+        (local.set $node (i32.add (i32.shl (local.get $index) (i32.const 5))
+          (i32.load (call $nodes (i64.extend_i32_u (i32.add (i32.load (i64.const 24)) (i32.const 36)))))))
+        (if (i32.ne (i32.load (call $kind (i64.extend_i32_u (i32.add (local.get $node) (i32.const 28)))))
+                    (i32.const -1)) (then unreachable))))
     (i32.store offset=24 (local.get $s) (i32.load (i64.const 40)))
     (i32.store offset=20 (local.get $s) (i32.add (local.get $sp) (i32.const 16)))
     (i32.store offset=16 (local.get $s) (global.get $head))
