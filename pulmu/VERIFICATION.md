@@ -129,6 +129,13 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [단위 검사](../lib/tests/pulmu-moonbit.mjs) `a private self loop`는 활성·비활성, 증명 실패, 대기 중 매핑 회수, 요청·설치·첫 호출 시각, T1의 실제 전이 수와 재개 결과를 확인한다. [작업 구분 검사](../lib/tests/pulmu-workers.mjs) `single-loop proofs`는 서로 다른 입력과 불완전한 요청을 다룬다.
 - 상세 추적의 `cache: "loop"` 및 [pathTiming](../lib/browser/launch.ts)에서 요청·설치·첫 완료와 승급 전 횟수를 읽는다. 이 값은 설치한 모듈 전체에 해당한다. 상세 추적은 단독 매핑의 빠른 경로를 끈다. 정상 반복을 따로 세려면 계수 빌드에서 Wasm 인스턴스의 `q.value`를 커밋 후 읽는다. [실제 설치 결과](PROGRESS.md#self-loop-248).
 
+### 공유 매핑의 단일 반복 커밋
+
+- [Wasm 본문](compiler/backend/wasm/loop_body.mbt)의 `loopBodies: "shared"`는 매핑을 고정한 상태에서 기존 페이지 태그와 권한을 검사한다. [세대 검증](compiler/backend/wasm/loop_snapshot.mbt)은 각 페이지에서 첫 값을 읽기 전 짝수 세대를 기록한다. 홀수나 포화된 세대는 거절한다. 쓰기 직전에 서로 다른 쓰기 잠금을 관측한 세대에서 한 번씩만 비교·교환하고 모든 읽기 세대를 재검사한다. 같은 잠금을 공유하는 페이지도 구분한다.
+- 경합하면 기다리지 않고 확보한 잠금을 역순으로 원래 세대에 돌린다. 커밋 성공 시에만 변경된 세대를 게시한다. 일반 경로가 처음부터 다시 수행할 때 이전 쓰기나 잠금이 남지 않는다. 단독 매핑 중에는 데이터 동기화를 생략한다.
+- [Region SSA loop commits](../lib/tests/pulmu-moonbit.mjs)에서 잠금 마스크 0·64·128·448, 포화, 입력 중 변경, 첫째·둘째 잠금 실패, 쓰기와 무관한 읽기 세대 불일치, 중복 잠금과 실제 페이지 별칭을 검사한다. 계수기와 별도로 게스트 메모리, 프레임, 남은 예산, 세대와 잠금 해제를 검사한다.
+- [단일 헤더 재생](#단일-헤더의-region-ssa-본문과-정밀-재개)에서 `--loop-bodies` 대신 `--shared-loop`를 주고 두 매핑에서 확인한다. `--loop-baseline private`를 더하면 단독 조건만 지원하는 본문과 비교한다. `--count-loops`는 예열과 라운드 수를 0으로 지정하고 따로 사용한다. [재생과 설치 결과](PROGRESS.md#shared-loop-249).
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
