@@ -3,7 +3,7 @@
 // installs code on a guest or accepts live mappings or callbacks.
 import {execFileSync} from "node:child_process";
 import {readFileSync} from "node:fs";
-import {FCW, FSW, FTW, MXCSR, XMM} from "../runtime/js/flat.mjs";
+import {FCW, FSW, FTW, MXCSR, PC, XMM} from "../runtime/js/flat.mjs";
 import {sameState} from "./replay.mjs";
 import {fetchWindow} from "./interval.mjs";
 import {assemble, directMemory, summary} from "./cycle.mjs";
@@ -257,9 +257,11 @@ function boundsLayout({part,windows,nested}) {
 
 function compute(context,name,layout,file,exposure) {
   const {module,part,wide,mode,head,site,windows,save}=context;
-  const atCall=!!context.caller && name==="sweep";
+  const atCallee=!!context.caller?.atCallee && name==="sweep";
+  const atCall=!!context.caller && !atCallee && name==="sweep";
+  const callee=atCallee?head:site;
   if (layout.wide!==wide || !windows.every(w=>w.lengths.every((n,i)=>
-      atCall && !i ? vectorSteps.includes(n-5) : layout.lengths.includes(n))))
+      (atCall || atCallee) && !i ? vectorSteps.includes(n-(atCall?5:0)) : layout.lengths.includes(n))))
     throw Error("Unexpected architecture or cycle length for "+name);
   const data=directMemory(module,part,wide,mode);
   const {env,pages,maximum,frame}=data;
@@ -277,25 +279,26 @@ function compute(context,name,layout,file,exposure) {
     }
     if (bounds) spec.push(...boundsLayout(context));
     else if (vector || sweep) {
-      const fn=sweep?site:head;
+      const fn=sweep?callee:head;
       const exits=[fn+0xdcn,fn+0x1aen];
       if (sweep) {
         for (const {entry,lengths} of windows) {
           let at=entry;
           for (const n of lengths) {
             const pc=context.caller?.afterReturn ?? head;
-            const first=atCall && at===entry;
-            const setup=first?5:part.pcs[at+2]===pc+4n?17:16;
+            const first=(atCall || atCallee) && at===entry;
+            const setup=first?(atCallee?0:5):part.pcs[at+2]===pc+4n?17:16;
             if (part.pcs[at] !== (first?head:pc) || (setup===16 && part.pcs[at+2]!==pc-0x35n) ||
                 part.pcs[at+setup-1]!==pc-5n ||
-                part.pcs[at+setup]!==site || !exits.includes(part.pcs[at+n-1]) ||
+                part.pcs[at+setup]!==callee || !exits.includes(part.pcs[at+n-1]) ||
                 !vectorSteps.includes(n-setup))
               throw Error("Expected one traversal through the box test");
             at+=n;
           }
         }
         spec.push("(global $head i32 (i32.const "+(context.caller?.afterReturn ?? head)+"))",
-          "(global $callee i64 (i64.const "+site+"))","(global $atCall i32 (i32.const "+Number(atCall)+"))",
+          "(global $callee i64 (i64.const "+callee+"))","(global $atCallee i32 (i32.const "+Number(atCallee)+"))",
+          "(global $atCall i32 (i32.const "+Number(atCall)+"))",
           "(global $firstPC i64 (i64.const "+head+"))");
       } else if (!exits.includes(site) || !windows.every(w=>w.lengths.length===1 &&
           exits.includes(part.pcs[w.entry+w.lengths[0]-1])))
@@ -334,8 +337,10 @@ function compute(context,name,layout,file,exposure) {
         if (done!==n) throw Error("Unexpected "+name+" path length");
         retired+=done;
         if (sweep) {
+          if (frame[PC] !== (context.caller?.afterReturn ?? head))
+            throw Error("Unexpected box return address");
           const ret=part.pcs[w.entry+Number(retired)-1];
-          if (frame[0]!==BigInt(ret===site+0x1aen))
+          if (frame[0]!==BigInt(ret===callee+0x1aen))
             throw Error("Unexpected box test result at "+ret.toString(16));
         }
       }

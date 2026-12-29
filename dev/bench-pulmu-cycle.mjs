@@ -16,7 +16,7 @@ import {probeSlots} from "../pulmu/bench/slots.mjs";
 import {countCycleMappings} from "../pulmu/bench/mapping-probes.mjs";
 
 const {values,positionals}=parseArgs({allowPositionals:true,options:{
-  ...Object.fromEntries(["runtime","compare-runtime","loop-baseline","loop-pass","loop-profile","call-loop","page-loop","page-call","leaf-site","caller-entry","nested-entry","lengths","fixed-lengths","limit","memory","rounds",
+  ...Object.fromEntries(["runtime","compare-runtime","loop-baseline","loop-pass","loop-profile","call-loop","page-loop","page-call","leaf-site","caller-entry","callee-entry","nested-entry","lengths","fixed-lengths","limit","memory","rounds",
     "repeats","warmup","out","save-wasm","calculation","native","profile-v8","v8-ms"].map(key=>[key,{type:"string"}])),costs:{type:"boolean"},
   widths:{type:"boolean"},boundaries:{type:"boolean"},"array-walks":{type:"boolean"},"loop-bodies":{type:"boolean"},"shared-loop":{type:"boolean"},"loop-window":{type:"boolean"},"count-loops":{type:"boolean"},"frame-cells":{type:"boolean"},
   "defer-tags":{type:"boolean"},"check-cuts":{type:"boolean"},"float-arms":{type:"boolean"},
@@ -27,8 +27,9 @@ const {values,positionals}=parseArgs({allowPositionals:true,options:{
 }});
 if (values.help) {
   console.log("node dev/bench-pulmu-cycle.mjs --runtime DIR [--compare-runtime DIR] [--array-walks | --loop-bodies | --count-loops] [--shared-loop | --loop-window] [--loop-pass fields|carry|slp|slp-carry] [--loop-baseline private|shared|window|fields|carry|slp|slp-carry] [--float-arms | --float-functions | --inline-functions | --local-functions | --retry-functions | --spine-functions | --cycle-pass "+pulmuCyclePasses.join("|")+"] [--inline-baseline | --local-baseline | --cycle-baseline MODE] [--count-functions] [--frame-cells] [--defer-tags] [--check-cuts] --lengths N[,N...] [--fixed-lengths N[,N...]] "+
-    "[--loop-profile FILE --call-loop HEAD,SITE | --caller-entry BLOCK,CALLEE,RETURN | --nested-entry HEAD,INNER,RETURN,LATCH|LATCH,HEAD,INNER,RETURN | --page-loop HEAD [--loop-profile FILE] | --page-call HEAD,RET[,RET...] [--loop-profile FILE --leaf-site PC]] [--calculation plane|triangle|vector|sweep|bounds|scan|stereo] [--native EXE] [--costs | --boundaries | --widths] [--limit TRIPS] [--memory exclusive|shared|checked] "+
+    "[--loop-profile FILE --call-loop HEAD,SITE | --caller-entry BLOCK,CALLEE,RETURN | --callee-entry CALLEE,RETURN | --nested-entry HEAD,INNER,RETURN,LATCH|LATCH,HEAD,INNER,RETURN | --page-loop HEAD [--loop-profile FILE] | --page-call HEAD,RET[,RET...] [--loop-profile FILE --leaf-site PC]] [--calculation plane|triangle|vector|sweep|bounds|scan|stereo] [--native EXE] [--costs | --boundaries | --widths] [--limit TRIPS] [--memory exclusive|shared|checked] "+
     "[--rounds N] [--warmup N] [--repeats N] [--out FILE] [--slots] [--count-mappings] [--save-wasm NEW_DIR] RECORDING\n"+
+    "Use --cycle-baseline retry with a weighted caller or match --cycle-pass when comparing two runtimes.\n"+
     "With neither loop option, train the path on one Tier 1 pass. Times are ns per complete cycle or leaf call.\n"+
     "For x87 cells, --float-arms fixes the same leaf in both runs. Add --defer-tags to --frame-cells to compare tag handling.\n"+
     "Keep recordings and generated modules private.");
@@ -68,7 +69,7 @@ if (values.help) {
   }
   const baselines=["inline","local"].filter(name=>values[name+"-baseline"]);
   if (values["cycle-baseline"]!==undefined) {
-    if (!pulmuCyclePasses.includes(values["cycle-baseline"])) throw Error("Unknown call loop baseline");
+    if (values["cycle-baseline"]!=="retry" && !pulmuCyclePasses.includes(values["cycle-baseline"])) throw Error("Unknown call loop baseline");
     baselines.push(values["cycle-baseline"]);
   }
   if (baselines.length>1) throw Error("Select one caller baseline");
@@ -103,6 +104,13 @@ if (values.help) {
     const labels=values["nested-entry"].split(",");
     if (labels.length!==4 || labels.some(s=>!s.trim())) throw Error("Expected the four nested labels in execution order");
     options.nestedEntry=labels.map(BigInt);
+  }
+  if (values["callee-entry"]!==undefined) {
+    if (values.calculation && values.calculation!=="sweep" || values.boundaries || values.costs || values.widths)
+      throw Error("Use callee-entry for whole caller comparisons");
+    const labels=values["callee-entry"].split(",");
+    if (labels.length!==2 || labels.some(s=>!s.trim())) throw Error("Expected a callee and return");
+    options.calleeEntry=labels.map(BigInt);
   }
   if (values["page-call"]!==undefined) {
     if ((values.calculation && values.calculation!=="vector") || values.boundaries)
@@ -154,7 +162,7 @@ if (values.help) {
   const result=benchCycles(module,JSON.parse(recording.toString("utf8")),options);
   const json=JSON.stringify({sha256,candidateSha256:candidate?.sha256,inputSha256,groupsSha256,
     engine:process.versions.v8,arch:process.arch,
-    options:{...options,pageProfile:undefined,leafProfile:undefined,leafSite:values["leaf-site"],compare:undefined,costs:values.costs,boundaries:values.boundaries,widths:values.widths,groups:undefined,pageLoop:values["page-loop"],pageCall:values["page-call"],callerEntry:values["caller-entry"],nestedEntry:values["nested-entry"],calculation:values.calculation},...result},null,2)+"\n";
+    options:{...options,pageProfile:undefined,leafProfile:undefined,leafSite:values["leaf-site"],compare:undefined,costs:values.costs,boundaries:values.boundaries,widths:values.widths,groups:undefined,pageLoop:values["page-loop"],pageCall:values["page-call"],callerEntry:values["caller-entry"],calleeEntry:values["callee-entry"],nestedEntry:values["nested-entry"],calculation:values.calculation},...result},null,2)+"\n";
   if (values.out) writeFileSync(values.out,json);
   else process.stdout.write(json);
 }

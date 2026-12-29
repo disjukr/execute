@@ -9,6 +9,12 @@
 (func (export "f") (param i64 i64 i64 i64) (param $budget i64) (result i64)
   (local $sp i32) (local $s i64) (local $index i32) (local $node i32)
   (local $done i64) (local $steps i64)
+  ;; An in-flight CALL already has a verified return address in memory.
+  (if (i32.and (global.get $atCallee) (i64.eq (i64.load (i64.const 128)) (global.get $callee)))
+    (then
+      (local.set $done
+        (call $vector (i64.const 0) (i64.const 0) (i64.const 0) (i64.const 0) (i64.const 0)))
+      (if (i64.ge_u (local.get $done) (local.get $budget)) (then (return (local.get $done))))))
   (local.set $sp (i32.load (i64.const 32)))
   (local.set $s (call $args (i64.extend_i32_u (i32.sub (local.get $sp) (i32.const 28)))))
   (local.set $index (i32.load (i64.const 56)))

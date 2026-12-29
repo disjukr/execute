@@ -252,7 +252,9 @@ export function trainPath(module,part,wide,desc,memory,earlier,compare,seed) {
   const {training,choose}=pathTraining(module,part,wide,desc,compare);
   const run=bind(module,part,wide,training,desc,true,memory);
   const before=run.votes();
-  run.pass();
+  if (seed?.training) {
+    for (const w of seed.training) run.window(w,w.budget,w.expected,1);
+  } else run.pass();
   const rows=run.votes();
   for(const [pc,row] of rows) {
     const prior=before.get(pc);

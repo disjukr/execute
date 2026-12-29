@@ -54,7 +54,7 @@ function selectedRanges(part,trips,lengths,limit) {
   let current;
   for (const {entry,length} of trips) {
     counts[length]=(counts[length]??0)+1;
-    if (!lengths.includes(length) || inputs.some(at=>entry<at && at<=entry+length)) continue;
+    if ((lengths!==null && !lengths.includes(length)) || inputs.some(at=>entry<at && at<=entry+length)) continue;
     if (current?.end!==entry || current.lengths.length===limit) {
       current={entry,end:entry,lengths:[]};
       ranges.push(current);
@@ -132,17 +132,17 @@ function specialize(data,head,pcs) {
     weights:weights.filter(filter).map((v,i)=>(v&~4095n)|BigInt(i))};
 }
 
-// A path can be installed at the block containing CALL instead of
-// its continuation. Use the same selected trips. Only the initial
-// prefix has already executed. End at the last actual return.
-function startAtCall(part,ranges,head,site) {
+// Compare the same vector calls starting at the caller's CALL block
+// or at a callee with its arguments already on the stack. Drop only
+// the completed prefix and end at the last actual return in both cases.
+function startAtCall(part,ranges,head,site,atCallee) {
   return ranges.map(({entry,end,lengths})=>{
     const after=entry+lengths[0];
     let at=entry;
     while(at<after && part.pcs[at]!==head) at++;
     let call=at;
-    while(call<after && part.pcs[call]!==site) call++;
-    check(at>entry && call>at && call<after && (part.pcs[end]??part.after[PC])===part.pcs[entry],
+    if (!atCallee) while(call<after && part.pcs[call]!==site) call++;
+    check(at>entry && (atCallee || call>at) && call<after && (part.pcs[end]??part.after[PC])===part.pcs[entry],
       "Missing caller prefix or return");
     return {entry:at,end,lengths:[after-at,...lengths.slice(1)]};
   });
@@ -181,9 +181,9 @@ function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit,fixedLe
   }
   check(plans && original,"No measured Tier 2 path");
   const {head,site}=route,base=baseOf(head);
-  const origin=caller ? {head:caller.afterReturn,site} : route;
+  const origin=caller ? {head:caller.afterReturn,site:caller.atCallee?head:site} : route;
   const {ranges:full,counts}=cycleRanges(part,origin,lengths,limit);
-  const ranges=caller ? startAtCall(part,full,head,site) : full;
+  const ranges=caller ? startAtCall(part,full,head,site,caller.atCallee) : full;
   check(ranges.length,"No complete cycles for these lengths");
   // Hold the compiled graph constant while measuring one branch.
   // Count instructions only in the selected ranges. Additional paths
@@ -218,13 +218,13 @@ function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit,fixedLe
       const at=baseOf(pc);
       channel.observe(fetchWindow(part,at),wide,maximum,body=>{
         if (body.starts.includes(Number(pc-at))) {
-          const afterReturn=caller && name==="tier1" && pc===head ? caller.afterReturn : undefined;
+          const afterReturn=caller && !caller.atCallee && name==="tier1" && pc===head ? caller.afterReturn : undefined;
           check(afterReturn===undefined || body.starts.includes(Number(afterReturn-at)),
             "Expected the continuation on the same baseline page");
           const back=nested && name==="tier1" && pc===nested.head ? nested.back : undefined;
           check(back===undefined || body.starts.includes(Number(back-at)),
             "Missing baseline continuation after nested call");
-          bindings.push({pc,afterReturn,back,base:at,module:body.module,bytes:body.wasmBytes});
+          bindings.push({pc,afterReturn,back,lastAtFirst:caller?.atCallee && pc===head,base:at,module:body.module,bytes:body.wasmBytes});
         }
       },VERSIONED_LOCKS,at);
     }
@@ -358,7 +358,7 @@ function pairDriver(maximum,bindings,leaf) {
       (loop $again
         ${call("first",first)}
         ${inner && first.back!==undefined?call("inner",inner)+call("first",{...first,pc:first.back}):""}
-        ${leaf?`(if (i64.lt_u (local.get $done) (local.get $budget)) (then ${call("second",second)}))`:call("second",second)}
+        ${leaf || first.lastAtFirst?`(if (i64.lt_u (local.get $done) (local.get $budget)) (then ${call("second",second)}))`:call("second",second)}
         ${inner && second.back!==undefined?call("inner",inner)+call("second",{...second,pc:second.back}):""}
         ${leaf?"":"(br_if $again (i64.lt_u (local.get $done) (local.get $budget)))"})
       (local.get $done)))`));
@@ -537,7 +537,7 @@ export function compareCycles(rows,windows,{rounds,repeats,warmup}) {
 }
 
 export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode="exclusive",limit=128,rounds=12,repeats=32,warmup=16,
-  extra,costs,save,inspect,probe,compare,arrayWalks=false,frameCells=false,deferTags=false,loopBodies=false,loopBaseline=false,fixedLengths,pageProfile,leafProfile,leafSite,floatArms=false,fpFunctions=false,inlineBaseline=false,callerEntry,nestedEntry,checkpoints=false}={}) {
+  extra,costs,save,inspect,probe,compare,arrayWalks=false,frameCells=false,deferTags=false,loopBodies=false,loopBaseline=false,fixedLengths,pageProfile,leafProfile,leafSite,floatArms=false,fpFunctions=false,inlineBaseline=false,callerEntry,calleeEntry,nestedEntry,checkpoints=false}={}) {
   check(fixedLengths===undefined || (groups && Array.isArray(fixedLengths) && fixedLengths.length>0 &&
     fixedLengths.every(n=>Number.isSafeInteger(n) && n>=1 && n<=512)),"Expected fixed lengths on a call loop");
   check(!(frameCells || deferTags) || (compare && pageLoop===undefined && (!pageCall || leafProfile)),
@@ -545,13 +545,20 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
   const pass=String(fpFunctions).replace(/^count-/,"");
   const inline=["loop","local","retry"].includes(pass);
   const cycle=pulmuCyclePasses.includes(pass);
+  // The regular two-page training pass selects a weighted component
+  // too. Replay its original RET entry and the rotated CALL with the
+  // same function policies available to a live optimizer.
+  const privateCaller=!groups && pageCall===undefined && pageLoop===undefined;
+  const weighted=cycle && pulmuCyclePasses.indexOf(pass)>=pulmuCyclePasses.indexOf("regions");
   check(!inlineBaseline ||
+    cycle && compare && compare!==module && inlineBaseline===pass ||
     inline && (inlineBaseline==="loop" && pass!=="loop" || inlineBaseline==="local" && pass==="retry") ||
+    weighted && privateCaller && !nestedEntry && inlineBaseline==="retry" ||
     cycle && pulmuCyclePasses.includes(inlineBaseline) &&
       pulmuCyclePasses.indexOf(inlineBaseline)<pulmuCyclePasses.indexOf(pass),
     "Select an earlier caller pass as a baseline");
   check(!fpFunctions || (compare && !frameCells && !deferTags && !floatArms &&
-    (cycle ? groups || (nestedEntry && pulmuCyclePasses.indexOf(pass)>=pulmuCyclePasses.indexOf("regions")) : inline ? !groups && pageCall===undefined && pageLoop===undefined : pageCall)),
+    (cycle ? groups || (weighted && privateCaller) : inline ? privateCaller : pageCall)),
     "Compare whole x87 functions on a page call or a profiled caller loop");
   check((!String(fpFunctions).startsWith("count")) || (!rounds && !warmup),
     "Count function commits separately from timing");
@@ -572,6 +579,7 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
     "Supply recorded instruction lengths");
   const {parts,wide}=decodeRecording(sample);
   check(parts.length===1 && (!groups || !wide),"Expected one uninterrupted interval");
+  check(!cycle || !wide,"Expected PE32 for a cycle pass");
   const [part]=parts,desc=describePart(part,wide);
   const reference=bind(module,part,wide,-1,desc,false,mode);
   const valid=pc=>typeof pc==="bigint" && pc===BigInt.asUintN(wide?64:32,pc);
@@ -596,7 +604,20 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
   const nested=nestedEntry && (baseOf(nestedEntry[0])===baseOf(nestedEntry[2]) ?
     {head:nestedEntry[0],inner:nestedEntry[1],back:nestedEntry[2],latch:nestedEntry[3]} :
     {head:nestedEntry[1],inner:nestedEntry[2],back:nestedEntry[3],latch:nestedEntry[0],atLatch:true});
-  const caller=callerEntry && {head:callerEntry[0],site:callerEntry[1],afterReturn:callerEntry[2]};
+  check(calleeEntry===undefined || (!wide && privateCaller && !callerEntry && !nestedEntry && !costs &&
+    Array.isArray(calleeEntry) && calleeEntry.length===2 && calleeEntry.every(valid) &&
+    baseOf(calleeEntry[0])!==baseOf(calleeEntry[1])),"Expected callee and return on different pages");
+  const caller=calleeEntry ? {head:calleeEntry[0],site:calleeEntry[1],afterReturn:calleeEntry[1],atCallee:true,handoff:true} :
+    callerEntry && {head:callerEntry[0],site:callerEntry[1],afterReturn:callerEntry[2]};
+  if (caller?.atCallee) {
+    // Sample all recorded crossings from this continuation. A shared
+    // callee can return to unrelated callers elsewhere in the same
+    // recording. Use real Tier 1 votes, independent of timed lengths.
+    const origin={head:caller.afterReturn,site:caller.head};
+    const {ranges}=cycleRanges(part,origin,null);
+    check(ranges.length,"Missing observed callee and return");
+    caller.training=snapshots(reference,part,ranges,false);
+  }
   const observed=pageProfile===undefined?undefined:recordedPageLoop(pageProfile,pageLoop);
   check(!observed || lengths.every(n=>n===observed.size),"Unexpected observed loop length");
   const entry=pageCall?.[0]??pageLoop;
@@ -676,6 +697,8 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
   if (other) verify(compare,other.variants,identify);
   return {mode,wide,candidate,costs:comparison?.stats,head:head.toString(16),site:site.toString(16),observed,
     ...(caller && {afterReturn:caller.afterReturn.toString(16)}),
+    ...(calleeEntry && {calleeEntry:calleeEntry.map(pc=>pc.toString(16)),
+      trainingTrips:caller.training.reduce((n,w)=>n+w.lengths.length,0)}),
     ...(nested && {nestedEntry:nestedEntry.map(pc=>pc.toString(16))}),
     ...(leaf && {leaf:{...leaf.evidence,site:leafSite.toString(16)}}),
     ...(pageCall && {returnSites:pageCall.slice(1).map(pc=>pc.toString(16))}),counts,ranges,tier1,tier2,fixed,identical,
