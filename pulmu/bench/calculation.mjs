@@ -166,7 +166,7 @@ function compute(context,name,layout,file,exposure) {
   save?.({[label]:bytes});
   const start=performance.now();
   const f=new WebAssembly.Instance(new WebAssembly.Module(bytes),{env}).exports.f;
-  return {...data,name:label,image:bytes,native:file && (options=>nativeControl(file,name,context,proof,options)),
+  return {...data,name:label,reference:!exposure,image:bytes,native:file && (options=>nativeControl(file,name,context,proof,options)),
     installMs:performance.now()-start,bytes:bytes.length,
     run:budget=>f(0n,0n,0n,0n,budget)};
 }

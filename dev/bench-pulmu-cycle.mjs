@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 import {readFileSync,writeFileSync,mkdirSync} from "node:fs";
 import {parseArgs} from "node:util";
+import {createHash} from "node:crypto";
 import {join} from "node:path";
 import {sampleV8} from "./sample-pulmu-v8.mjs";
 import {recordingCompiler} from "./replay-pulmu.mjs";
-import {loopEntries} from "../pulmu/bench/call-loop.mjs";
+import {recordedLoop} from "../pulmu/bench/call-loop.mjs";
 import {benchCycles} from "../pulmu/bench/cycle.mjs";
 import {calculation} from "../pulmu/bench/calculation.mjs";
 import {boundaries} from "../pulmu/bench/boundaries.mjs";
@@ -31,7 +32,7 @@ if (values.help) {
   if (values["loop-profile"] || values["call-loop"]) {
     const pcs=values["call-loop"]?.split(",");
     if (pcs?.length!==2 || !values["loop-profile"]) throw Error("Expected --loop-profile and --call-loop HEAD,SITE");
-    groups=loopEntries(read(values["loop-profile"]).entries,...pcs.map(BigInt));
+    groups=recordedLoop(read(values["loop-profile"]),...pcs.map(BigInt));
   }
   const candidate=values["compare-runtime"] ? recordingCompiler(values["compare-runtime"]) :
     values["array-walks"] ? {module,sha256} : undefined;
@@ -71,8 +72,12 @@ if (values.help) {
     };
     options.inspect=context=>sampleV8(context,artifacts,values["profile-v8"].split(","),Number(values["v8-ms"]));
   }
-  const result=benchCycles(module,read(positionals[0]),options);
-  const json=JSON.stringify({sha256,candidateSha256:candidate?.sha256,engine:process.versions.v8,arch:process.arch,
+  const recording=readFileSync(positionals[0]);
+  const inputSha256=createHash("sha256").update(recording).digest("hex");
+  const groupsSha256=groups && createHash("sha256").update(JSON.stringify(groups.map(g=>g.map(String)))).digest("hex");
+  const result=benchCycles(module,JSON.parse(recording.toString("utf8")),options);
+  const json=JSON.stringify({sha256,candidateSha256:candidate?.sha256,inputSha256,groupsSha256,
+    engine:process.versions.v8,arch:process.arch,
     options:{...options,compare:undefined,costs:values.costs,boundaries:values.boundaries,widths:values.widths,groups:undefined,pageLoop:values["page-loop"],pageCall:values["page-call"],calculation:values.calculation},...result},null,2)+"\n";
   if (values.out) writeFileSync(values.out,json);
   else process.stdout.write(json);

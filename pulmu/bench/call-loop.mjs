@@ -25,9 +25,26 @@ export function loopEntries(entries,head,site,body) {
   if (a.bodyId===b.bodyId) throw Error("Entries already belong to a single body");
   const roots=entry=>[...new Set([BigInt(entry.pc),...rows
     .filter(e=>e.thread===entry.thread && e.bodyId===entry.bodyId).map(e=>BigInt(e.pc))])];
-  const groups=[roots(a),roots(b)];
+  return checkLoop([roots(a),roots(b)]);
+}
+
+function checkLoop(groups) {
   if (groups.flat().some(x=>x!==BigInt.asUintN(32,x)) || new Set(groups.flat()).size>128)
     throw Error("Invalid PE32 loop boundaries");
+  return groups;
+}
+
+// A saved replay may already carry the ordered roots. Reordering
+// siblings from a new trace would change the measured page layout.
+export function recordedLoop(profile,head,site) {
+  if (profile.callLoop===undefined) return loopEntries(profile.entries,head,site);
+  const saved=profile.callLoop;
+  if (!Array.isArray(saved) || saved.length!==2 || saved.some(g=>!Array.isArray(g) ||
+      !g.length || g.length>128 || g.some(x=>typeof x!=="string" || !/^\d{1,10}$/.test(x))))
+    throw Error("Invalid saved call loop");
+  const groups=checkLoop(saved.map(g=>g.map(BigInt)));
+  if (groups[0][0]!==head || groups[1][0]!==site || page(head)===page(site) ||
+      groups.some(g=>new Set(g).size!==g.length)) throw Error("Unexpected saved loop entries");
   return groups;
 }
 

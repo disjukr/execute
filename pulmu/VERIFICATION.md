@@ -67,6 +67,20 @@ node dev/bench-pulmu-cycle.mjs --runtime DIR --page-loop 0xec4c50 --lengths 155 
 - [독립 계산](bench/calculation.mjs)은 참조 결과를 생성 코드에 넣지 않는다. 모든 입력의 주소 범위를 검증하고 같은 값과 분기, 동일한 메모리 결과를 요구한다. 정상 경로에 한정하므로 이 실행 속도를 제품에서 보장할 수 있는 상한으로 사용하지 않는다.
 - 선택적으로 `zig cc -std=c11 -O3 -ffp-contract=off -fno-fast-math pulmu/bench/calculation.c -o build/cycle.exe`로 로컬 네이티브 대조군을 만들고 `--native build/cycle.exe`를 지정한다. little-endian x64에서 직접 빌드한 실행 파일만 사용한다. 같은 입력과 기대 상태를 별도 프로세스에 전달한다. `native.ns`는 입력 전달·복원과 결과 비교를 제외한 시간이다.
 
+### 준비된 JIT와 직접 작성한 Wasm의 격차
+
+`--calculation plane|scan|stereo`는 검증한 [계산 구현](bench/calculation.mjs)을 대조군과 같은 라운드에 넣는다. `--compare-runtime`을 함께 주면 같은 실행 모듈을 가진 두 컴파일러를 한 번에 비교한다. `--loop-profile`은 원래 추적의 `entries` 또는 [재생 보고서](../dev/replay-pulmu.mjs)에 저장된 `callLoop` 순서를 받는다. 같은 공개 PC 집합도 정렬 순서가 다르면 다른 모듈이 생성될 수 있다.
+
+```sh
+node dev/bench-pulmu-cycle.mjs --runtime BEFORE --compare-runtime AFTER --loop-profile PROFILE --call-loop 0x9cc130,0x9cec2b --lengths 58,79 --calculation plane --memory exclusive --rounds 52 --warmup 768 --repeats 192 --out plane.json A01.json
+node dev/bench-pulmu-cycle.mjs --runtime BEFORE --compare-runtime AFTER --lengths 7 --calculation scan --memory shared --rounds 52 --warmup 768 --repeats 192 --out scan.json SCAN.json
+node dev/bench-pulmu-cycle.mjs --runtime BEFORE --compare-runtime AFTER --page-loop 0xec4c50 --lengths 155 --calculation stereo --memory exclusive --rounds 52 --warmup 768 --repeats 192 --out stereo.json STEREO.json
+```
+
+- [집계 코드](bench/gap.mjs)는 `timings[].ns`에서 같은 번호의 라운드를 짝짓는다. `gap.directNs`는 직접 구현, `gap.baseline`과 `gap.candidate` 아래의 `tier1`·`tier2`·`fixed`는 각 조건에서 잰 준비 본문, 디스패처 포함, 본문/직접 배율, 본문−직접 ns, 디스패처 포함−본문 ns의 중앙값과 MAD를 담는다. `gap.change`는 후보−대조군의 쌍별 변화와 단축 횟수다. 음수 경계 비용도 그대로 표시한다. 서로 다른 인스턴스와 V8 최적화·시계 변동이 함께 들어간 추정치다.
+- 13조건이면 26라운드마다 첫 순서를 한 칸씩 회전한 순방향과 역방향이 모두 한 번씩 나온다. `gap.clock`은 같은 인자 수의 빈 Wasm 호출과 시계 비용을 별도로 측정한다. `perTripNs`는 호출 묶음 수/순환 수를 곱한 값이다. 이를 빼서 비율을 보정하지 않는다. `--limit 1`과 연속 순환, 단독·공유 메모리를 각각 비교한다. 컴파일·설치·첫 호출·입력 복원·결과 검사는 준비 본문 측정에서 제외한다.
+- `inputSha256`, `groupsSha256`, 컴파일러와 각 본문·직접 Wasm의 `sha256`으로 입력·코드 일치 여부를 확인한다. `audit`은 실제 처리한 티어·호출 수·완료량을 확인한다. 직접 계산이 없거나 비용 분해 중이면 `gap`을 만들지 않는다. `--rounds 0`이면 직접 구현의 이름과 해시만 남긴다. 직접 구현은 검증한 정상 입력에서만 게스트의 결과와 일치한다. 사전 확인한 매핑·권한·정밀도, 동시 접근 조정, 도중 중단·예외·무효화와 복구 비용의 차이를 개별 실험에 기록한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.

@@ -2,6 +2,8 @@
 // Compare complete recorded cycles or leaf invocations. Keep the
 // reference, preparation, restoration and page comparisons off the clock.
 import {execFileSync} from "node:child_process";
+import {createHash} from "node:crypto";
+import {pairedGaps,summary} from "./gap.mjs";
 import {PC, STOP, LOCK, FRAME_BYTES} from "../runtime/js/flat.mjs";
 import {Compiler, VERSIONED_LOCKS} from "../runtime/js/compiler.mjs";
 import {createPulmuOptimizer} from "../runtime/js/optimize.mjs";
@@ -12,6 +14,8 @@ import {bind, trainPath, loopTrips, sameState} from "./replay.mjs";
 import {loopVariants} from "./call-loop.mjs";
 import {memoryFor} from "./replay-memory.mjs";
 
+export {summary};
+const digest=bytes=>createHash("sha256").update(bytes).digest("hex");
 const baseOf=pc=>pc&-4096n;
 const now=()=>performance.now();
 function check(ok,reason) {
@@ -147,12 +151,12 @@ function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit) {
   function shape(data,result) {
     const path=pathShape(result.module,data.entries.map(offset=>BigInt.asUintN(wide?64:32,base+offset)));
     check(path?.closed,"Expected a closed Tier 2 loop");
-    return {blocks:path.blocks.length,spine:path.spine,bytes:result.wasmBytes,compileMs:result.compileMs,
+    return {blocks:path.blocks.length,spine:path.spine,bytes:result.wasmBytes,sha256:digest(result.wasm),compileMs:result.compileMs,
       emitMs:result.metrics.emitMs,wasmMs:result.metrics.browserMs};
   }
   const tier1=variants[0].bindings.map(({module})=>{
-    const {wasmBytes:bytes,compileMs,metrics}=bodies.get(module);
-    return {bytes,compileMs,emitMs:metrics.emitMs,wasmMs:metrics.browserMs};
+    const {wasmBytes:bytes,compileMs,metrics,wasm}=bodies.get(module);
+    return {bytes,sha256:digest(wasm),compileMs,emitMs:metrics.emitMs,wasmMs:metrics.browserMs};
   });
   return {head,site,ranges,variants,counts,tier1,wasm:{tier2:original.wasm,fixed:fixed.wasm},
     tier2:shape(job,original),fixed:shape(request,fixed),identical:Buffer.from(original.wasm).equals(fixed.wasm)};
@@ -199,7 +203,7 @@ function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret,arrayW
       return {publish(){},close(){}};
     }});
     return {name,wasm,prepare,bindings:[{pc:head,base,module:body,bytes:size}],
-      info:{blocks:metrics.blocks,bytes:size,compileMs,emitMs:metrics.emitMs,wasmMs:metrics.browserMs,
+      info:{blocks:metrics.blocks,bytes:size,sha256:digest(wasm),compileMs,emitMs:metrics.emitMs,wasmMs:metrics.browserMs,
         ...(arrayWalks && {arrayLoops:metrics.arrayLoops})}};
   }
   const variants=["tier1","tier2","fixed"].map(build);
@@ -323,13 +327,26 @@ function audit(module,part,wide,desc,mode,id,windows) {
   return {mode:id.name,calls,jit,tier2,repairs,misses,shortBudget,inputs,outputs};
 }
 
-function median(xs) {
-  const sorted=xs.toSorted((a,b)=>a-b);
-  return (sorted[(xs.length-1)>>1]+sorted[xs.length>>1])/2;
-}
-export function summary(xs) {
-  const middle=median(xs);
-  return {median:middle,mad:median(xs.map(x=>Math.abs(x-middle)))};
+// Calibrate the same two clock reads and one JS-to-Wasm call. This
+// diagnostic has no guest effects. Never subtract it from a ratio or
+// replace the independently validated calculation with this number.
+function callFloor(windows,{rounds,repeats,warmup},trips) {
+  const bytes=assemble('(module (func (export "f") (param i64 i64 i64 i64 i64) (result i64) local.get 4))');
+  const {f}=new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
+  const row={run:budget=>f(0n,0n,1n,0n,budget)};
+  function measure(count) {
+    let ms=0;
+    for (let i=0;i<count;i++) for (const {budget} of windows) {
+      const start=now();
+      const n=row.run(budget);
+      ms+=now()-start;
+      check(n===budget,"Calibration result changed");
+    }
+    return ms*1e6/(count*windows.length);
+  }
+  if (warmup) measure(warmup);
+  const ns=Array.from({length:rounds},()=>measure(repeats));
+  return {callNs:summary(ns),perTripNs:summary(ns.map(n=>n*windows.length/trips))};
 }
 
 // Exact reverse pairs balance first/last position and direction. Results
@@ -427,6 +444,15 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
     save?.({candidateTier2:other.wasm.tier2,candidateFixed:other.wasm.fixed});
   }
   const timing=compareCycles(rows,windows,{rounds,repeats,warmup});
+  const direct=additional.find(row=>row.reference);
+  let gap;
+  if (direct && !comparison) {
+    gap={reference:direct.name,sha256:digest(direct.image)};
+    if (rounds) {
+      Object.assign(gap,pairedGaps(timing.timings,direct.name));
+      gap.clock=callFloor(windows,{rounds,repeats,warmup},timing.trips);
+    }
+  }
   const checked=[],slots=[];
   function verify(compiler,ids,label) {
     const results=ids.map(id=>audit(compiler,part,wide,desc,mode,id,windows));
@@ -441,7 +467,7 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
   if (other) verify(compare,other.variants,identify);
   return {mode,wide,candidate,costs:comparison?.stats,head:head.toString(16),site:site.toString(16),counts,ranges,tier1,tier2,fixed,identical,
     instructions:ranges.reduce((n,r)=>n+r.end-r.entry,0),total:part.retired,
-    ...timing,audit:checked,slots:probe?slots:undefined,
+    ...timing,gap,audit:checked,slots:probe?slots:undefined,
     inspection:inspect?.(context),
     native:additional.find(row=>row.native)?.native({rounds,warmup,repeats})};
 }
