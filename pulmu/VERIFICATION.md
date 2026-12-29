@@ -84,6 +84,7 @@ node dev/bench-pulmu-cycle.mjs --runtime BEFORE --compare-runtime AFTER --page-l
 
 ### 고정된 x87 셀과 정밀 복구
 
+- `--frame-cells`를 `--call-loop` 재생에 추가하면 같은 빌드 안에서 비교 대상의 비공개 Tier 2 영역에만 셀 고정을 요청한다. 비교 전후의 Tier 1 해시, 범용·경로 고정 Tier 2 해시와 진입 횟수를 함께 확인한다. 기본 승급 경로에서는 셀 고정을 요청하지 않는다.
 - [상대 TOP 분석](compiler/optimize/region_x87.mbt)은 독립 진입점에서의 회전량을 0으로 두고, 내부 호출·검증한 복귀·합류·역방향 간선에서 8을 법으로 한 회전량이 모두 일치하는지 확인한다. 정적 상대 위치만 결정하므로 진입 시점의 실제 TOP은 임의의 값이다. 스택 원본을 관찰하는 명령, 지원하지 않는 x87 식, 높이가 다른 합류와 x87 단일 블록 자기 순환은 기존 생성 경로를 쓴다.
 - [셀 복구](compiler/backend/wasm/region_cells.mbt)는 활성·비활성 셀의 80비트 이미지, 지연한 단정도 값과 배정도 값, 진입 위치에서 벗어난 회전량을 다룬다. 입력 위치로 복귀한 경우 변경된 셀만 내보낸다. 중간 종료에서 회전이 남았으면 덮어쓰기 전에 모든 원본을 확보한다. TOP과 태그, 저장의 커밋 순서와 수치 가드는 그대로 검사한다.
 - `moon -C pulmu test --target wasm`과 `wasm-gc`, `native`의 [분석 반례](compiler/optimize/region_x87_wbtest.mbt), [생성 코드 검사](../lib/tests/pulmu-moonbit.mjs)의 `private x87`, `pending x87 word`를 실행한다. 12명령 식 경계, 독립 로드, 서로 다른 빈 셀의 비트, 0이 아닌 TOP, 음의 0, 배정도와 단정도의 교대, 저장 직후의 실패와 중간 예산을 참조 실행기에 대조한다.

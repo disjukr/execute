@@ -96,8 +96,8 @@ function specialize(data,head,pcs) {
   return {...data,entries:data.entries.filter((_,i)=>keep[i])};
 }
 
-function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit) {
-  const optimize=createPulmuOptimizer(module);
+function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit,options) {
+  const optimize=createPulmuOptimizer(module,options);
   const bodies=new WeakMap();
   let job,original;
   const compile=()=>request=>{
@@ -391,7 +391,8 @@ export function compareCycles(rows,windows,{rounds,repeats,warmup}) {
 }
 
 export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode="exclusive",limit=128,rounds=12,repeats=32,warmup=16,
-  extra,costs,save,inspect,probe,compare,arrayWalks=false}={}) {
+  extra,costs,save,inspect,probe,compare,arrayWalks=false,frameCells=false}={}) {
+  check(!frameCells || (compare && pageLoop===undefined && !pageCall),"Compare x87 cells on a private path");
   check(!arrayWalks || (compare && pageLoop!==undefined),"Compare array walks on a single page loop");
   check(!compare || (!costs && !inspect),"Compare code generators separately from diagnostic variants");
   check(["exclusive","shared","checked"].includes(mode),"Invalid memory policy");
@@ -410,7 +411,7 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
   check(pageLoop===undefined || (!groups && valid(pageLoop)),"Supply one valid page loop");
   const entry=pageCall?.[0]??pageLoop;
   const build=(compiler,candidate=false)=>entry===undefined?
-    prepare(compiler,part,wide,desc,mode,reference.maximum,groups,lengths,limit):
+    prepare(compiler,part,wide,desc,mode,reference.maximum,groups,lengths,limit,candidate?{frameCells}:undefined):
     preparePage(compiler,part,wide,desc,reference.maximum,entry,lengths,limit,pageCall?.slice(1),candidate && arrayWalks);
   const plan=build(module);
   const {head,site,ranges,counts,variants,tier1,tier2,fixed,identical}=plan;

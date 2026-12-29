@@ -41,7 +41,7 @@ export function preparePulmuEntry(module) {
 // A private compiler per background worker, with no guest memory imports.
 // The virtual base is an arbitrary origin. Relocations are applied at run time.
 export function createPulmuOptimizer(module, {foldRegion = false, pruneStores = false, arrayWalks = false,
-  extendExit = false} = {}) {
+  extendExit = false, frameCells = false} = {}) {
   const compiler = new Compiler(module);
   const base = 0x10000000n;
   return function optimize({ bytes, entries, maximum, longMode, shared, measure, hints, weights, installed,
@@ -57,7 +57,7 @@ export function createPulmuOptimizer(module, {foldRegion = false, pruneStores = 
     if (windows) {
       const pages = windows.map(({delta,length}) => ({base:at(delta),length}));
       wasm = compiler.compileRegion(bytes, pages, edges.map(at), entries.map(at), maximum,
-        {shared,longMode,atomicEpoch,tier,installed:installed?.map(at),advice,weights,callLoop,hotPath,pairCount,foldRegion,pruneStores,arrayWalks,extendExit});
+        {shared,longMode,atomicEpoch,tier,installed:installed?.map(at),advice,weights,callLoop,hotPath,pairCount,foldRegion,pruneStores,arrayWalks,extendExit,frameCells});
     } else {
       cachedSteps=compiler.load(bytes, base, longMode, inputHash);
       wasm = compiler.compile(entries.map(at), maximum, {
