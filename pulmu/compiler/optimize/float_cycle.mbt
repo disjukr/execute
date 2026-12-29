@@ -8,6 +8,7 @@ fn cycle_routes(
   blocks : Array[@cfg.Block],
   primary : Array[Int32],
   limit : Int32,
+  caller_latch~ : Bool = false,
 ) -> Array[Array[Int32]] {
   // A weighted component has no distinguished linear trace. Its
   // stack starts with an unknown continuation. Each such return
@@ -31,6 +32,7 @@ fn cycle_routes(
     tail[tail.length() - 1].next
   }
   let choices : Array[(Int32, Array[Int32])] = []
+  let latches : Array[(Int32, Array[Int32])] = []
   let extended = limit > 3
   let mut left = if extended { 384 } else { 128 }
   let step_limit = if extended { 384 } else { 128 }
@@ -59,8 +61,19 @@ fn cycle_routes(
     trail.push(i)
     let pending = stack.copy()
     fn follow(pc : UInt64) -> Unit {
-      if labels.get(pc) is Some(j) && j != 0 {
-        visit(j, trail, pending, count, visited)
+      if labels.get(pc) is Some(j) {
+        if j != 0 {
+          visit(j, trail, pending, count, visited)
+        } else if caller_latch &&
+          component &&
+          pending.is_empty() &&
+          !@cfg.returns(last) &&
+          !@cfg.call(last) &&
+          trail.any(at => blocks[at].steps.last() is Some(s) && @cfg.call(s)) {
+          // Entry before CALL. At this backedge the callee has already
+          // returned, and the caller has prepared its next invocation.
+          latches.push((count, trail))
+        }
       }
     }
     if @cfg.call(last) {
@@ -98,6 +111,10 @@ fn cycle_routes(
     }
   }
   visit(0, [], if component { [] } else { [latch] }, 0, [])
+  // Preserve the existing graph when a return already closes the loop.
+  if choices.is_empty() {
+    choices.append(latches)
+  }
   // Limit additional compilation to the shortest verified alternatives.
   while only.length() < limit {
     let mut best = None
@@ -159,16 +176,21 @@ fn LeafBuilder::cycle_path(
   prune : Bool,
 ) -> LeafFlow? {
   let route = paths[0]
+  // A path ending in a conditional branch can take its backedge
+  // before a sibling path executes another block.
+  fn successor(path : Array[Int32], i : Int32) -> UInt64 {
+    if i + 1 < path.length() {
+      blocks[path[i + 1]].pc
+    } else {
+      blocks[0].pc
+    }
+  }
   for i in pos..<route.length() {
     let b = blocks[route[i]]
     guard b.steps.last() is Some(last) && g.cycle_step(state, b, guards) else {
       return None
     }
-    let next = if i + 1 < route.length() {
-      blocks[route[i + 1]].pc
-    } else {
-      blocks[0].pc
-    }
+    let next = successor(route, i)
     if @cfg.returns(last) {
       // The first return word is a real input. A nested CALL can
       // forward its value only through a complete unaliased store.
@@ -190,9 +212,7 @@ fn LeafBuilder::cycle_path(
             b.successors.contains(target) else {
             return None
           }
-          let active = paths.filter(path => {
-            i + 1 < path.length() && blocks[path[i + 1]].pc == target
-          })
+          let active = paths.filter(path => successor(path, i) == target)
           guard !active.is_empty() else { return None }
           if active.length() != paths.length() {
             return g.cycle_path(blocks, active, i + 1, state, guards, prune)
@@ -200,9 +220,7 @@ fn LeafBuilder::cycle_path(
         }
         // A known return value may have folded the caller's branch.
         guard state.regs[@ir.PC] == g.v.add(CodeAddress(next)) &&
-          paths.all(path => {
-            i + 1 < path.length() && blocks[path[i + 1]].pc == next
-          }) else {
+          paths.all(path => successor(path, i) == next) else {
           return None
         }
         continue
@@ -211,8 +229,7 @@ fn LeafBuilder::cycle_path(
         let yes = []
         let no = []
         for path in paths {
-          guard i + 1 < path.length() else { return None }
-          let pc = blocks[path[i + 1]].pc
+          let pc = successor(path, i)
           if b.successors[0] == pc {
             yes.push(path)
           } else if b.successors[1] == pc {
@@ -270,7 +287,16 @@ pub fn float_cycle(
     // Search up to the normal call-loop limit when the inlined
     // return can eliminate impossible continuations. Use only eight
     // alternatives for the original bounded comparison.
-    let choices = cycle_routes(blocks, [], if limit >= 18 { 20 } else { 8 })
+    let choices = cycle_routes(
+      blocks,
+      [],
+      if limit >= 18 {
+        20
+      } else {
+        8
+      },
+      caller_latch=limit >= 18,
+    )
     return lift_cycles(blocks, choices, policy)
   }
   guard !edges.is_empty() &&

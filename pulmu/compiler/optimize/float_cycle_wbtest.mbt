@@ -36,6 +36,39 @@ test "full-cycle graph guards the stack return and all observed branches" {
   assert_eq(two.counts, [19, 18])
   assert_eq(two.comparisons, 1)
   assert_true(two.flow is Fork(_, Guarded(_, _), Guarded(_, _)))
+  // Re-root a balanced nested call at the caller's entry. A
+  // conditional backedge after both RETs completes the same work.
+  let rotated = [
+    { ..back, root: true, },
+    { ..first, root: false, },
+    inner,
+    compare,
+    outer,
+    latch,
+    joined[6],
+  ]
+  assert_true(float_cycle(rotated, [], limit=17) is None)
+  let after = float_cycle(rotated, [], limit=18).unwrap()
+  assert_eq(after.counts, [19, 18])
+  assert_eq(after.prefix.unwrap().return_pc, 0x100UL)
+  // The taken edge can reach entry immediately while the other
+  // edge continues through another block before joining the loop.
+  let fork = rotated.copy()
+  fork.push(ssa_block(0x10dUL, b"\x40\xeb\xf0", [0x100UL]))
+  let both_edges = float_cycle(fork, [], limit=18).unwrap()
+  assert_eq(both_edges.counts, [19, 21, 18, 20])
+  // An apparent loop with an outstanding return address isn't
+  // a completed trip. A jump to a different address is not a latch.
+  let broken = rotated.copy()
+  broken[4] = ssa_block(21UL, b"\x5e\xe9\xea\x00\x00\x00", [0x105UL])
+  broken[6] = ssa_block(23UL, b"\x47\x5e\xe9\xe7\x00\x00\x00", [0x105UL])
+  assert_true(float_cycle(broken, [], limit=18) is None)
+  broken[4] = outer
+  broken[6] = joined[6]
+  broken[5] = ssa_block(0x105UL, b"\x83\xc6\x04\x41\x39\xd1\x72\xf4", [
+    0x101UL, 0x10dUL,
+  ])
+  assert_true(float_cycle(broken, [], limit=18) is None)
   // A saved dword in one arm must address the same word after
   // POP as the unmodified GPR on the other arm. A replacement
   // pointer with a different origin must not reuse that read.
