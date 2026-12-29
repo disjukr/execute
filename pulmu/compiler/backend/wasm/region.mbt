@@ -1160,7 +1160,12 @@ pub fn emit(
     for index, block in blocks {
       if block.successors.contains(block.pc) &&
         !(plans is Some(flow) && !flow[index].guards.is_empty()) &&
-        @optimize.loop_body(block) is Some(body) {
+        @optimize.loop_body(
+          block,
+          fields=(loop_bodies & 16) != 0,
+          carry=(loop_bodies & 32) != 0,
+        )
+        is Some(body) {
         bodies[index] = body
         c.leased = true
       }
@@ -1579,8 +1584,9 @@ pub fn emit(
     let mut terminal = block.steps[block.steps.length() - 1]
     let link_depth = depth
     if body is Some(program) {
-      c.loop_body(program, loop_bodies, block.pc)
+      hoisted += c.loop_body(program, loop_bodies, block.pc)
       forwarded_loads += program.forwarded
+      reused_loads += program.reused
       dead_stores += program.eliminated
     }
     let depth = link_depth + (body is Some(_)).to_int()

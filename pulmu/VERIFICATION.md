@@ -142,6 +142,7 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [공유 세대](compiler/backend/wasm/loop_snapshot.mbt)는 읽기 전용 데이터를 반복마다 재검사한다. 쓰기 잠금은 공유 중 최대 1,024명령까지 유지한다. 한 순환이 155명령인 보간은 최대 6회다. 입력 페이지를 바꿔야 하면 잠금을 모두 풀고 새 범위를 검사한다. 계산 중 바뀌는 실수 가드가 있으면 반복별로 다시 검사한다.
 - [실행 검사](../lib/tests/pulmu-moonbit.mjs)의 `Region SSA loop commits`는 11명령 루프에서 92~94회 및 185~187회의 잠금 세대와 검증 횟수를 확인한다. 이동하는 출력의 별칭, 정방향과 역방향 경계, 입력 페이지 이탈, 분할 접근에서 완료한 접두 구간과 Tier 0 재개 뒤 오류 주소까지 대조한다.
 - [보간 검사](#단일-헤더의-region-ssa-본문과-정밀-재개)에서 `--loop-window --loop-baseline shared`로 반복별 공유 검사와 비교한다. `--count-loops`와 `--check-cuts`는 시간을 재는 실행과 분리한다. [결과](PROGRESS.md#loop-window-250).
+- [고정 필드](compiler/optimize/loop_body.mbt)는 원래 읽은 범위에서만 값을 추출한다. `--loop-pass fields --loop-baseline window`는 같은 단어의 읽기 제거, `--loop-pass carry --loop-baseline fields`는 반복 사이 전달을 추가한 경우다. 부분 갱신, 같은 물리 페이지의 별칭, 세대 변경, 예산 소진과 정상적인 영역 종료도 검사한다. [결과](PROGRESS.md#loop-cells-251).
 
 ### 비용 분해와 V8 진단
 

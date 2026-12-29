@@ -5,13 +5,15 @@
 export const VERSIONED_LOCKS = 2;
 
 function loopBodyFlags(mode) {
-  switch(mode) {
-    case true: return 1;
-    case "count": return 2;
-    case "shared": return 1 | 4;
-    case "count-shared": return 2 | 4;
-    case "window": return 1 | 4 | 8;
-    case "count-window": return 2 | 4 | 8;
+  if (!mode) return 0;
+  const count=mode==="count" || (typeof mode==="string" && mode.startsWith("count-"));
+  const flag=count ? 2 : 1;
+  switch(count && mode!=="count" ? mode.slice(6) : mode) {
+    case true: case "count": return flag;
+    case "shared": return flag | 4;
+    case "window": return flag | 4 | 8;
+    case "fields": return flag | 4 | 8 | 16;
+    case "carry": return flag | 4 | 8 | 16 | 32;
     default: return 0;
   }
 }
@@ -189,7 +191,7 @@ export class Compiler {
     if (follow === "observed" && this.#profiles)
       vm.observeBranches(Number(across && paged && tier <= 2), Number(regroup));
     // Bits 3..9 count initial owner labels ahead of a borrowed suffix.
-    // Only explicit comparisons request the passes in bits 10..20.
+    // Only explicit comparisons request the passes in bits 10..22.
     const passes = (foldRegion === true ? 1024 : 0) |
       (pruneStores === true ? 2048 : 0) | (arrayWalks === true ? 4096 : 0) |
       (extendExit === true ? 8192 : 0) | (frameCells === true ? 16384 : 0) |

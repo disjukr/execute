@@ -271,7 +271,8 @@ function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret,arrayW
     return {name,wasm,prepare,bindings,leafPath,
       info:{...(leafPath && {leafPath}),blocks:metrics.blocks,bytes:size,sha256:digest(wasm),compileMs,emitMs:metrics.emitMs,wasmMs:metrics.browserMs,
         ...(arrayWalks && {arrayLoops:metrics.arrayLoops}),
-        ...(passes.loopBodies && {loopBodies:metrics.loopBodies,forwardedLoads:metrics.forwardedLoads,deadStores:metrics.deadStores})}};
+        ...(passes.loopBodies && {loopBodies:metrics.loopBodies,forwardedLoads:metrics.forwardedLoads,deadStores:metrics.deadStores,
+          reusedLoads:metrics.reusedLoads,hoisted:metrics.hoisted})}};
   }
   const variants=["tier1","tier2","fixed"].map(build);
   const [first,current,pruned]=variants;
@@ -475,7 +476,7 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
   check(!(frameCells || deferTags) || (compare && pageLoop===undefined && (!pageCall || leafProfile)),
     "Compare x87 cells on a private path");
   check(!String(loopBodies).startsWith("count") || (!rounds && !warmup),"Count loop commits separately from timing");
-  check(!loopBaseline || (loopBodies && [true,"shared"].includes(loopBaseline)),"Unknown baseline loop body");
+  check(!loopBaseline || (loopBodies && [true,"shared","window","fields","carry"].includes(loopBaseline)),"Unknown baseline loop body");
   check(!loopBodies || (compare && pageLoop!==undefined && !arrayWalks),"Compare loop bodies on a single page loop");
   check(!arrayWalks || (compare && pageLoop!==undefined),"Compare array walks on a single page loop");
   check(!compare || (!costs && !inspect),"Compare code generators separately from diagnostic variants");

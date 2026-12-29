@@ -18,6 +18,25 @@ test "loop body forwards a covered high word and rejects a partial overlap" {
   let partial = b"\x48\x8b\x06\x48\x01\x07\x8b\x4f\x06" + suffix
   let other = ssa_block(0UL, partial, [0UL, 38UL], long_mode=true)
   assert_true(loop_body(other) is None)
+  assert_true(loop_body(other, fields=true, carry=true) is None)
+  // A low dword precedes the read/modify/write of the same whole
+  // word. Keep the original low bits as well as the next position.
+  let prefix = b"\x44\x8b\x07\x48\x8b\x06\x48\x01\x07\x8b\x4f\x04"
+  let tail = b"\x41\x0f\xbf\x04\x4a\x0f\x57\xc0\xf3\x0f\x2a\xc0\xf3\x0f\x59\xc1\xf3\x0f\x11\x03\x48\x83\xc3\x04\x83\xed\x01\x75\xd7"
+  let mix = ssa_block(0UL, prefix + tail, [0UL, 41UL], long_mode=true)
+  let merged = loop_body(mix, fields=true, carry=true).unwrap()
+  assert_eq(merged.reads.length(), 3)
+  assert_eq(merged.reused, 1)
+  assert_eq(merged.forwarded, 1)
+  assert_eq(merged.cells.length(), 2)
+  let mut updates = 0
+  for _, cell in merged.cells {
+    assert_eq(cell.bytes, 8)
+    if cell.next is Some(_) {
+      updates += 1
+    }
+  }
+  assert_eq(updates, 1)
   assert_true(loop_body({ ..block, successors: [38UL], }) is None)
 }
 

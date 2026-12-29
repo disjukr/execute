@@ -30,6 +30,8 @@ pub(all) struct LoopBody {
   stores : Array[LoopStore]
   writes : Array[(Int32, Int32)]
   guards : Array[Int32]
+  cells : Map[Int32, LoopCell]
+  reused : Int32
   forwarded : Int32
   eliminated : Int32
   count : Int32
@@ -39,7 +41,60 @@ pub(all) struct LoopBody {
 priv struct LoopMemory {
   reads : Map[Int32, LoopRead]
   stores : Array[LoopStore]
+  inputs : Map[Int32, (Int32, Int32)]
+  mut reused : Int32
   mut forwarded : Int32
+}
+
+///|
+/// An initial word is safe to project only if the original loop
+/// already reads the whole word. Never add an access through a hole
+/// or grow a field merely because another field is nearby.
+pub(all) struct LoopCell {
+  span : Int32
+  bytes : Int32
+  next : Int32?
+}
+
+///|
+fn initial_words(walk : ArrayWalk) -> Map[Int32, (Int32, Int32)] {
+  let result = Map([])
+  for i, part in walk.parts {
+    guard walk.fields[i] is Some((index, displacement)) else { continue }
+    let span = walk.spans[index]
+    let width = span.high - span.low
+    if displacement == span.low &&
+      part.step.nodes.any(n => n is Load(_, 0, bytes) && width == bytes) {
+      result[index] = (width, -1)
+    }
+  }
+  result
+}
+
+///|
+/// Keep only complete, invariantly addressed words. A loop-carried
+/// value must be the unique final store of its full span. Distinct
+/// spans may still alias: the emitter proves disjointness at entry.
+fn loop_cells(
+  mem : LoopMemory,
+  spans : Array[ArraySpan],
+  stores : Array[LoopStore],
+) -> Map[Int32, LoopCell] {
+  let cells = Map([])
+  for i, pair in mem.inputs {
+    let (bytes, id) = pair
+    if id < 0 || spans[i].stride != 0 {
+      continue
+    }
+    let updates = stores.filter(s => s.span == i)
+    let next = match updates {
+      [] => None
+      [s] if s.offset == 0 && s.bytes == bytes => Some(s.value)
+      _ => continue
+    }
+    cells[id] = { span: i, bytes, next, }
+  }
+  cells
 }
 
 ///|
@@ -68,6 +123,25 @@ fn LoopMemory::read(
       self.forwarded += 1
       return Some(v.binary(And, bits, v.add(Literal(@ir.mask(width * 8)))))
     }
+    // Any overlapping store above already forwarded or rejected
+    // the access. Only a read of the original bytes reaches here.
+    if self.inputs.get(span) is Some((bytes, prior)) {
+      let id = if prior < 0 {
+        let id = v.add(Load(0, 0, bytes))
+        self.inputs[span] = (bytes, id)
+        self.reads[id] = Field(span, 0)
+        id
+      } else {
+        self.reused += 1
+        prior
+      }
+      if width == bytes {
+        return Some(id)
+      }
+      let shift = v.add(Literal((offset * 8).to_uint64()))
+      let bits = v.binary(Shr, id, shift)
+      return Some(v.binary(And, bits, v.add(Literal(@ir.mask(width * 8)))))
+    }
   }
   let address = match source {
     Indexed(id) => id
@@ -81,9 +155,13 @@ fn LoopMemory::read(
 ///|
 /// Rebuild a scalar dataflow graph from the region, using the
 /// architectural slots only for header parameters. No intermediate
-/// version is written to the frame. Speculation is restricted to a
-/// pinned private mapping with no atomics or external effects.
-pub fn loop_body(block : @cfg.Block) -> LoopBody? {
+/// version is written to the frame. The emitter must certify a
+/// private mapping or validate all data versions before commit.
+pub fn loop_body(
+  block : @cfg.Block,
+  fields~ : Bool = false,
+  carry~ : Bool = false,
+) -> LoopBody? {
   guard block.successors.contains(block.pc) &&
     block.steps.any(s => s.nodes.any(n => n is FloatEval(_, _, _, _, _, _))) &&
     array_walk(block.steps, partial=true) is Some(walk) &&
@@ -102,7 +180,17 @@ pub fn loop_body(block : @cfg.Block) -> LoopBody? {
     inputs: FixedArray::make(@ir.SLOTS, any_bits),
   }
   let floats : LoopFloats = { ranges: Map([]), guards: [], }
-  let mem : LoopMemory = { reads: Map([]), stores: [], forwarded: 0, }
+  let mem : LoopMemory = {
+    reads: Map([]),
+    stores: [],
+    forwarded: 0,
+    reused: 0,
+    inputs: if fields {
+      initial_words(walk)
+    } else {
+      Map([])
+    },
+  }
   let zero = v.add(Literal(0UL))
   let mut effects = steps[0].before.slots[@ir.SLOTS]
   for index, part in steps {
@@ -208,6 +296,12 @@ pub fn loop_body(block : @cfg.Block) -> LoopBody? {
     stores,
     writes,
     guards: floats.guards,
+    cells: if carry {
+      loop_cells(mem, walk.spans, stores)
+    } else {
+      Map([])
+    },
+    reused: mem.reused,
     forwarded: mem.forwarded,
     eliminated: mem.stores.length() - stores.length(),
     count: block.steps.length(),

@@ -4,7 +4,11 @@
 /// A negative last use denotes a dead definition. Indexed reads
 /// remain roots even when an architectural assignment becomes dead.
 /// The caller checks every fixed span, including dead loads.
-fn loop_homes(plan : @optimize.LoopBody, scratch : Int32) -> FixedArray[Int32] {
+fn loop_homes(
+  plan : @optimize.LoopBody,
+  scratch : Int32,
+  carry : Bool,
+) -> FixedArray[Int32] {
   let end = plan.nodes.length()
   let last = FixedArray::make(end, -1)
   fn retain(id : Int32, at : Int32) -> Unit {
@@ -32,8 +36,20 @@ fn loop_homes(plan : @optimize.LoopBody, scratch : Int32) -> FixedArray[Int32] {
   let homes = FixedArray::make(end, 0)
   let free = []
   let mut next = scratch
+  if carry {
+    // A definition appearing late in the old schedule can still
+    // dominate the new loop. Its home cannot be borrowed earlier.
+    for id, _ in plan.cells {
+      let i = id - @ir.SLOTS
+      if last[i] >= 0 {
+        last[i] = end
+        homes[i] = next
+        next += 1
+      }
+    }
+  }
   for i, node in plan.nodes {
-    if last[i] < 0 || node is (Literal(_) | CodeAddress(_)) {
+    if homes[i] != 0 || last[i] < 0 || node is (Literal(_) | CodeAddress(_)) {
       continue
     }
     node.each_input(id => {
@@ -56,6 +72,16 @@ fn loop_homes(plan : @optimize.LoopBody, scratch : Int32) -> FixedArray[Int32] {
     }
   }
   homes
+}
+
+///|
+fn loop_load(width : Int32) -> Int32 {
+  match width {
+    1 => 0x31
+    2 => 0x33
+    4 => 0x35
+    _ => 0x29
+  }
 }
 
 ///|
@@ -187,7 +213,8 @@ fn Code::loop_body(
   plan : @optimize.LoopBody,
   flags : Int32,
   pc : UInt64,
-) -> Unit {
+) -> Int32 {
+  let mut lifted = 0
   let snapshot = if (flags & 4) != 0 {
     c.publish_word()
     Some(c.loop_snapshot(plan))
@@ -238,17 +265,31 @@ fn Code::loop_body(
   if snapshot is Some(s) {
     c.loop_sample(s, 0, n)
   }
+  let tiled = window is Some(_)
+  let homes = loop_homes(plan, scratch + tiled.to_int(), tiled)
+  if tiled {
+    // Initial words are read only after all fixed spans and versions
+    // are known. Each has its own home across the entire inner loop.
+    for id, cell in plan.cells {
+      let home = homes[id - @ir.SLOTS]
+      if home != 0 {
+        lifted += 1
+        c.get(c.slot(@ir.SLOTS + cell.span))
+        c.mem(loop_load(cell.bytes), 0, 0)
+        c.set(c.slot(home))
+      }
+    }
+  }
   if window is Some(w) {
     c.lit(0UL)
     c.set(w.done)
     c.raw(b"\x03\x40\x02\x40")
   }
-  let homes = loop_homes(plan, scratch + (window is Some(_)).to_int())
   c.aliases = Some(homes)
   c.constants = Some(plan.nodes)
   let mut first = true
   for i, node in plan.nodes {
-    if homes[i] == 0 {
+    if homes[i] == 0 || (tiled && plan.cells.contains(@ir.SLOTS + i)) {
       continue
     }
     let id = @ir.SLOTS + i
@@ -265,16 +306,7 @@ fn Code::loop_body(
             0
           }
         }
-        c.mem(
-          match width {
-            1 => 0x31
-            2 => 0x33
-            4 => 0x35
-            _ => 0x29
-          },
-          0,
-          offset,
-        )
+        c.mem(loop_load(width), 0, offset)
       }
       FloatEval(code, a, _, _, _, _) => {
         c.value(a)
@@ -311,7 +343,26 @@ fn Code::loop_body(
   if window is None && snapshot is Some(s) {
     c.loop_publish(s)
   }
+  // Push the new versions before changing *any* header parameter.
+  // A source may be a guest register, another cell or the old word.
+  let updates = []
+  if tiled {
+    for id, cell in plan.cells {
+      let home = homes[id - @ir.SLOTS]
+      if home != 0 && cell.next is Some(value) {
+        c.value(value)
+        if cell.bytes < 8 {
+          c.lit(@ir.mask(cell.bytes * 8))
+          c.op(0x83)
+        }
+        updates.push(home)
+      }
+    }
+  }
   c.assign(plan.writes)
+  for i = updates.length() - 1; i >= 0; i = i - 1 {
+    c.set(c.slot(updates[i]))
+  }
   c.aliases = None
   c.constants = None
   c.retire(plan.count)
@@ -326,4 +377,5 @@ fn Code::loop_body(
     c.loop_publish(s)
   }
   c.raw(b"\x0c\x01\x0b")
+  lifted
 }
