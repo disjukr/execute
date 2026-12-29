@@ -95,6 +95,9 @@ node dev/bench-pulmu-cycle.mjs --runtime DIR --lengths 52,53,73,74,94,95,115,116
 ### 고정된 x87 셀과 정밀 복구
 
 - `--frame-cells`를 `--call-loop` 재생에 추가하면 같은 빌드 안에서 비교 대상의 비공개 Tier 2 영역에만 셀 고정을 요청한다. 비교 전후의 Tier 1 해시, 범용·경로 고정 Tier 2 해시와 진입 횟수를 함께 확인한다. 기본 승급 경로에서는 셀 고정을 요청하지 않는다.
+- `--defer-tags`는 새로 push한 값만 읽는 경로에서 셀을 고정하고 FTW를 이탈까지 유지한다. `--frame-cells --defer-tags`를 함께 주면 기준 쪽도 셀 위치를 고정하므로 FTW 처리만 비교할 수 있다. `--float-arms`와 함께 쓸 경우 두 본문에 같은 호출자와 두 반환 경로를 넣는다. 게임 비교에서는 워커의 `createPulmuOptimizer`에 `{frameCells:"transient"}`를 준다.
+- [스택 소유 검사](compiler/optimize/region_x87.mbt)의 `owns_top`은 최종 상태와 부분 저장 경계마다 깊이 0~7의 연속된 새 셀을 요구한다. 입력 태그에 대한 push의 빈자리 검사는 그대로 둔다. 스택이 균형을 되찾으면 물리 태그가 처음과 일치한다. 이탈 시 남은 셀에 한해 80비트 이미지를 먼저 배치하고 정규수와 두 부호의 0을 구분해 태그를 복구한다. TOP과 예외 플래그는 명령 순서에 따라 갱신한다.
+- `temporary x87 cells`는 TOP 전체와 두 주소 폭에서 단독 FNSTSW와 FCOMP 직후의 FNSTSW AX, 이후 pop의 관측 순서를 구분한다. `--limit 1 --check-cuts --rounds 0 --warmup 0`으로 [순회](#a01에서-호출까지-포함한-상자-순회), 리프와 삼각형의 각 명령 예산을 참조 실행기와 대조한다. 실제 측정에서는 `--check-cuts`와 `--slots`를 끈다.
 - [상대 TOP 분석](compiler/optimize/region_x87.mbt)은 독립 진입점에서의 회전량을 0으로 두고, 내부 호출·검증한 복귀·합류·역방향 간선에서 8을 법으로 한 회전량이 모두 일치하는지 확인한다. 정적 상대 위치만 결정하므로 진입 시점의 실제 TOP은 임의의 값이다. 스택 원본을 관찰하는 명령, 지원하지 않는 x87 식, 높이가 다른 합류와 x87 단일 블록 자기 순환은 기존 생성 경로를 쓴다.
 - [셀 복구](compiler/backend/wasm/region_cells.mbt)는 활성·비활성 셀의 80비트 이미지, 지연한 단정도 값과 배정도 값, 진입 위치에서 벗어난 회전량을 다룬다. 입력 위치로 복귀한 경우 변경된 셀만 내보낸다. 중간 종료에서 회전이 남았으면 덮어쓰기 전에 모든 원본을 확보한다. TOP과 태그, 저장의 커밋 순서와 수치 가드는 그대로 검사한다.
 - `moon -C pulmu test --target wasm`과 `wasm-gc`, `native`의 [분석 반례](compiler/optimize/region_x87_wbtest.mbt), [생성 코드 검사](../lib/tests/pulmu-moonbit.mjs)의 `private x87`, `pending x87 word`를 실행한다. 12명령 식 경계, 독립 로드, 서로 다른 빈 셀의 비트, 0이 아닌 TOP, 음의 0, 배정도와 단정도의 교대, 저장 직후의 실패와 중간 예산을 참조 실행기에 대조한다.

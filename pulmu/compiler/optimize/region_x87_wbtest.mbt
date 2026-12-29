@@ -8,6 +8,7 @@ test "fixed x87 cells meet at a diamond and the loop header" {
       pop : Bytes,
       root : Bool,
       reject : Bool,
+      pending : Bool,
     ) -> Array[Map[Int32, FloatSite]]? {
       let header = ssa_block(
         0UL,
@@ -29,21 +30,26 @@ test "fixed x87 cells meet at a diamond and the loop header" {
       } else {
         None
       }
-      g.float_frame(blocks, parts, hints)
+      g.float_frame(blocks, parts, hints, defer_tags=pending)
     }
     let link = b"\xeb\x0e"
     let pop = b"\xd9\x1b\xeb\xdc"
-    let ok = project(link, pop, false, false).unwrap()
+    let ok = project(link, pop, false, false, false).unwrap()
+    assert_true(project(link, pop, false, false, true) is Some(_))
+    // A bare FNSTSW AX at nonzero depth must see the intervening push.
+    let status = b"\xdf\xe0\xeb\x0c"
+    assert_true(project(status, pop, false, false, false) is Some(_))
+    assert_true(project(status, pop, false, false, true) is Some(_))
     assert_eq(ok[0][0].height, 0)
     assert_eq(ok[3][0].height, 1)
     assert_eq(ok[3][0].plan.stages[0].height, -1)
     // Start midway, disagree on one arm, leak a cell per trip,
     // reject an observed expression, or read the raw 80-bit image.
-    assert_true(project(link, pop, true, false) is None)
-    assert_true(project(b"\xd9\x03\xeb\x0c", pop, false, false) is None)
-    assert_true(project(link, b"\xeb\xde", false, false) is None)
-    assert_true(project(link, pop, false, true) is None)
-    assert_true(project(link, b"\xdb\x3b\xeb\xdc", false, false) is None)
+    assert_true(project(link, pop, true, false, false) is None)
+    assert_true(project(b"\xd9\x03\xeb\x0c", pop, false, false, false) is None)
+    assert_true(project(link, b"\xeb\xde", false, false, false) is None)
+    assert_true(project(link, pop, false, true, false) is None)
+    assert_true(project(link, b"\xdb\x3b\xeb\xdc", false, false, false) is None)
   }
 }
 
