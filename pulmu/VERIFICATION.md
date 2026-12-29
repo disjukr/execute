@@ -136,6 +136,13 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [Region SSA loop commits](../lib/tests/pulmu-moonbit.mjs)에서 잠금 마스크 0·64·128·448, 포화, 입력 중 변경, 첫째·둘째 잠금 실패, 쓰기와 무관한 읽기 세대 불일치, 중복 잠금과 실제 페이지 별칭을 검사한다. 계수기와 별도로 게스트 메모리, 프레임, 남은 예산, 세대와 잠금 해제를 검사한다.
 - [단일 헤더 재생](#단일-헤더의-region-ssa-본문과-정밀-재개)에서 `--loop-bodies` 대신 `--shared-loop`를 주고 두 매핑에서 확인한다. `--loop-baseline private`를 더하면 단독 조건만 지원하는 본문과 비교한다. `--count-loops`는 예열과 라운드 수를 0으로 지정하고 따로 사용한다. [재생과 설치 결과](PROGRESS.md#shared-loop-249).
 
+### 페이지 안의 순환 묶음
+
+- [범위와 반복](compiler/backend/wasm/loop_window.mbt)은 고정된 단일 페이지와 읽기 세대가 유효한 동안 포인터를 유지한다. 보폭이 다른 두 구간이 같은 물리 페이지에 있고 쓰기가 있으면 한 번만 사용한다. 다음 주소가 이전 페이지를 벗어나거나, 역방향 분기가 끝나거나, 한 번에 필요한 예산이 부족하면 마지막 완료 상태로 돌아간다.
+- [공유 세대](compiler/backend/wasm/loop_snapshot.mbt)는 읽기 전용 데이터를 반복마다 재검사한다. 쓰기 잠금은 공유 중 최대 1,024명령까지 유지한다. 한 순환이 155명령인 보간은 최대 6회다. 입력 페이지를 바꿔야 하면 잠금을 모두 풀고 새 범위를 검사한다. 계산 중 바뀌는 실수 가드가 있으면 반복별로 다시 검사한다.
+- [실행 검사](../lib/tests/pulmu-moonbit.mjs)의 `Region SSA loop commits`는 11명령 루프에서 92~94회 및 185~187회의 잠금 세대와 검증 횟수를 확인한다. 이동하는 출력의 별칭, 정방향과 역방향 경계, 입력 페이지 이탈, 분할 접근에서 완료한 접두 구간과 Tier 0 재개 뒤 오류 주소까지 대조한다.
+- [보간 검사](#단일-헤더의-region-ssa-본문과-정밀-재개)에서 `--loop-window --loop-baseline shared`로 반복별 공유 검사와 비교한다. `--count-loops`와 `--check-cuts`는 시간을 재는 실행과 분리한다. [결과](PROGRESS.md#loop-window-250).
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
