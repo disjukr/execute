@@ -369,6 +369,7 @@ pub fn compile(
         rows,
         pair_count=(path_kind >> 3) & 127,
         extend_exit=(path_kind & 8192) != 0,
+        float_arms=(path_kind & 32768) != 0,
         missing=exits,
       )
     Unmatched => None

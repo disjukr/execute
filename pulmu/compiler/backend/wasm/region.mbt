@@ -1486,7 +1486,12 @@ pub fn emit(
     // the backedge, local budget guard and loop-invariant motion.
     let primary = if !cycle &&
       loop_edges is Some(edges) &&
-      index < edges.length() {
+      index < edges.length() &&
+      // An open path with alternate arms can rejoin any interior
+      // block after spending more fuel than the sampled path. Use
+      // ordinary guarded links on both sides of every such join.
+      !(edges.length() < blocks.length() &&
+      edges.last() is Some({ transfer: Exit, .. })) {
       c.loop_budget(edges, blocks, index, depth)
       true
     } else {

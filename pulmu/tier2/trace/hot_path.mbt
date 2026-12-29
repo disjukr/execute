@@ -69,6 +69,7 @@ pub fn hot_path(
   profile : Map[UInt64, @ir.BlockWeight],
   pair_count~ : Int32,
   extend_exit~ : Bool = false,
+  float_arms~ : Bool = false,
   missing~ : Array[UInt64] = [],
 ) -> SingleEntry? {
   guard roots.length() >= 2 &&
@@ -93,7 +94,115 @@ pub fn hot_path(
   }
   match hot_component(roots, pages, profile, entry, extend_exit) {
     Some(component) => Some(component)
+    None if float_arms && path is Some(spine) =>
+      Some(float_leaf(spine, roots, pages, profile, entry))
     None => path
+  }
+}
+
+///|
+/// The sampled return goes into another body, but a split in the
+/// returning leaf can still send most calls back through the baseline.
+/// Keep its alternate computations with their producer. Use only
+/// measured same-page labels, never the caller's incoming FP facts.
+/// A join or a different RET needs a fresh block budget and a verified
+/// PC like any other multi-arm region.
+fn float_leaf(
+  path : SingleEntry,
+  roots : Array[UInt64],
+  pages : Map[UInt64, @ir.Image],
+  profile : Map[UInt64, @ir.BlockWeight],
+  entry : @ir.BlockWeight,
+) -> SingleEntry {
+  let blocks = path.blocks
+  let edges = path.edges
+  guard edges.last() is Some({ transfer: Exit, retired, .. }) &&
+    blocks.length() == edges.length() &&
+    edges.any(e => e.transfer is Return) else {
+    return path
+  }
+  let base = blocks[0].pc & 0xfffffffffffff000UL
+  let labels = Map([])
+  for pc in roots {
+    labels[pc] = true
+  }
+  let seen = Map([])
+  for block in blocks {
+    seen[block.pc] = true
+  }
+  let pending = []
+  fn follow(pc : UInt64) -> Unit {
+    if pc - base < 4096UL && !seen.contains(pc) && labels.contains(pc) {
+      pending.push(pc)
+      seen[pc] = true
+    }
+  }
+  let mut floating = false
+  for i, edge in edges {
+    let b = blocks[i]
+    let last = b.steps[b.steps.length() - 1]
+    if @cfg.call(last) || b.pc - base >= 4096UL {
+      return path
+    }
+    if edge.transfer is Return {
+      break
+    }
+    floating = floating || b.steps.any(s => s.x87 is Some(_))
+    if floating &&
+      edge.transfer is Conditional &&
+      profile.get(b.pc) is Some(row) &&
+      row.samples >= 4 &&
+      row.taken.min(row.samples - row.taken) * 8 >= row.samples {
+      for target in b.successors {
+        follow(target)
+      }
+    }
+  }
+  let mut remaining = (320 - retired).min(160)
+  let extra = []
+  for i = 0
+      i < pending.length() && extra.length() + blocks.length() < 32
+      i = i + 1 {
+    let pc = pending[i]
+    guard profile.get(pc) is Some(row) &&
+      row.visits * 8 >= entry.visits &&
+      row.size <= remaining &&
+      observed_block(pages, labels, pc, row.size, false) is Some(block) &&
+      block.steps.length() == row.size else {
+      continue
+    }
+    let last = block.steps[block.steps.length() - 1]
+    if @cfg.call(last) {
+      continue
+    }
+    if @cfg.fixed_target(last) is Some(dst) {
+      follow(dst)
+      extra.push({ ..block, successors: [dst], })
+    } else if @cfg.two_targets(block) && block.successors.contains(last.next) {
+      for dst in block.successors {
+        let votes = if dst == last.next {
+          row.samples - row.taken
+        } else {
+          row.taken
+        }
+        if row.samples >= 4 && votes * 8 >= row.samples {
+          follow(dst)
+        }
+      }
+      // A cold arm must keep its literal target for exact recovery.
+      extra.push(block)
+    } else if @cfg.returns(last) {
+      // Do not borrow the prediction of a different return site.
+      extra.push({ ..block, successors: [], })
+    } else {
+      continue
+    }
+    remaining -= row.size
+  }
+  if extra.any(b => b.steps.any(s => s.x87 is Some(_))) {
+    { blocks: blocks + extra, edges, }
+  } else {
+    path
   }
 }
 
