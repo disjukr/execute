@@ -306,6 +306,12 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [호출 구동기](bench/cycle.mjs)가 원래 진입 PC와 두 호출에 해당하는 세 개의 T1 모듈, 중간 반환 PC를 확인한다. 범용 T2는 실제 T1 전이에서 선택한다. [직접 구현의 검사](bench/calculation.mjs)는 호출·반환 PC와 분기별 명령 수, 각 읽기·쓰기와 물리 별칭을 확인하고 단일 순환과 묶음 실행에서 참조 프레임과 모든 페이지를 대조한다.
 - [합성 검사](../lib/tests/pulmu-replay.mjs)의 `a third baseline page`에서 중간 반환이 잘못된 경우와 3개 페이지를 구분할 수 없는 경우도 거부한다. [기준 측정과 제외 조건](PROGRESS.md#bounds-281)을 따른다.
 
+### 여러 갈래의 호출 순환
+
+- PE32의 `jit.fpFunctions="regions"`는 [기존 호출 루프](compiler/optimize/float_cycle.mbt) 외에 Tier 1 관측에서 선택한 [다중 경로 영역](tier2/trace/hot_path.mbt)도 사용한다. 후보 블록 안에서 호출 지점별 반환 주소 스택과 경로별 실제 명령 수를 복원한다. 단일 복귀 대상이 알려진 외부 호출에도 실제 복귀 주소 검사를 남긴다.
+- 경로와 상태를 증명하지 못하면 기존 정밀 레이블을 유지한다. 별도 진입점이나 변경된 호출 규약이 필요하지 않다. [브로커](../lib/tests/pulmu-workers.mjs)에서는 일반 생성과 완료 계수를 구분하고 잘못된 모드의 활성화를 막는다.
+- [세 페이지 재생](#세-페이지의-중첩-호출과-반환)에 `--compare-runtime`과 `--cycle-pass regions`를 더한다. 별도 실행에서 `--count-functions`와 예산별 이탈, [인위적으로 바꾼 반환 주소](../lib/tests/pulmu-replay.mjs)에서 유지된 PC·명령 수·쓰기 상태를 확인한다. [첫 진입점의 적용 실패](PROGRESS.md#weighted-cycles-283)도 기록한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
