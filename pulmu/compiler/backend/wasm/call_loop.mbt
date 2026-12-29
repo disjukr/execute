@@ -269,11 +269,26 @@ fn Code::loop_entry(
   edges : Array[@ir.LoopEdge],
   order : LoopOrder?,
   cursor : @optimize.RegionRange?,
+  rejoin : UInt64?,
 ) -> (Map[UInt64, Int32], Bool, FixedArray[Int32]?, Bool) {
   let labels = Map([])
+  for index, block in blocks {
+    labels[block.pc] = index
+  }
   c.value(@ir.PC)
   c.address(blocks[0].pc)
-  c.raw(b"\x52\x04\x40")
+  c.op(0x52)
+  if rejoin is Some(pc) {
+    // No public entry to this private label. Only a previous
+    // completed trip can have spent fuel in the preface.
+    c.get(BUDGET)
+    c.get(FUEL)
+    c.op(0x51)
+    c.value(@ir.PC)
+    c.address(pc)
+    c.raw(b"\x52\x72\x71")
+  }
+  c.raw(b"\x04\x40")
   c.lit(1UL)
   c.set(STOP)
   c.raw(b"\x0c\x02\x0b")
@@ -281,10 +296,15 @@ fn Code::loop_entry(
   if cursor is Some(plan) {
     c.open_range(plan, edges[edges.length() - 1].retired)
   }
-  c.raw(b"\x03\x40")
-  for index, block in blocks {
-    labels[block.pc] = index
+  if rejoin is Some(pc) && order is None {
+    c.lit(labels[pc].to_uint64())
+    c.lit(0UL)
+    c.value(@ir.PC)
+    c.address(pc)
+    c.raw(b"\x51\x1b")
+    c.set(DISPATCH)
   }
+  c.raw(b"\x03\x40")
   let count = match order {
     Some(o) => o.sources.length()
     None => blocks.length()
@@ -295,6 +315,11 @@ fn Code::loop_entry(
   let straight = order is Some(_) || blocks.length() == edges.length()
   if !straight {
     c.resume_labels(blocks.length())
+  } else if rejoin is Some(pc) && order is Some(o) {
+    c.value(@ir.PC)
+    c.address(pc)
+    c.op(0x51)
+    c.with_index(0x0d, o.labels[pc])
   } else if edges.length() == blocks.length() &&
     edges.last() is Some(last) &&
     !(last.transfer is Exit) &&

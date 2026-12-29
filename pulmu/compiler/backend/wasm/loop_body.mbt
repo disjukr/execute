@@ -110,11 +110,18 @@ fn Code::loop_spans(
   snapshot : LoopSnapshot?,
   window : LoopWindow?,
   anchors~ : Map[Int32, (Int32, Int32)]? = None,
+  definitions~ : (@optimize.FloatLeaf, FixedArray[Bool])? = None,
 ) -> Unit {
   for i, span in spans {
     c.lit(span.low.to_int64().reinterpret_as_uint64())
     for (reg, scale) in span.terms {
-      if anchors is Some(inputs) && inputs.get(reg) is Some((parent, d)) {
+      if definitions is Some((plan, ready)) {
+        // The producer's stripe was sampled before dereferencing
+        // its data. Compute and retain the full address expression
+        // once, including an index selected at a branch join.
+        c.leaf_define(plan, reg, ready)
+        c.value(reg)
+      } else if anchors is Some(inputs) && inputs.get(reg) is Some((parent, d)) {
         c.get(c.slot(@ir.SLOTS + parent))
         c.mem(0x35, 0, d - spans[parent].low)
       } else {

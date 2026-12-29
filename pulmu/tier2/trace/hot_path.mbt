@@ -10,6 +10,30 @@ pub(all) struct SingleEntry {
 }
 
 ///|
+/// The selected component already admitted this direct call and its
+/// target under the path's cost model. Close the callee privately on
+/// its own subscribed image, including the less frequent returns.
+pub fn called_function(
+  pages : Map[UInt64, @ir.Image],
+  blocks : Array[@cfg.Block],
+) -> Array[@cfg.Block]? {
+  guard !blocks.is_empty() else { return None }
+  let start = blocks[0].pc
+  for b in blocks {
+    guard !b.steps.is_empty() else { return None }
+    let op = b.steps[b.steps.length() - 1]
+    if (op.next == start || b.pc == start) &&
+      @cfg.call(op) &&
+      @cfg.fixed_target(op) is Some(target) &&
+      blocks.any(f => f.pc == target && f.steps.any(s => s.x87 is Some(_))) &&
+      pages.get(target & 0xfffffffffffff000UL) is Some(source) {
+      return function_blocks(source, target)
+    }
+  }
+  None
+}
+
+///|
 /// Close an acyclic leaf on the already subscribed code page. The
 /// sampled spine decides whether to try. It never supplies control
 /// flow or numerical assumptions for a branch that wasn't observed.

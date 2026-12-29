@@ -101,6 +101,10 @@ fn Code::leaf_choose(
     Return(arm) => {
       c.get(FUEL)
       c.lit(plan.counts[arm].to_uint64())
+      if plan.prefix is Some(p) && p.extra >= 0 {
+        c.value(p.extra)
+        c.op(0x7c)
+      }
       c.tee(homes.count)
       c.op(0x54)
       c.with_index(0x0d, depth)
@@ -140,6 +144,7 @@ fn Code::float_leaf(
   plan : @optimize.FloatLeaf,
   entry : UInt64,
   count : Bool,
+  rejoin : UInt64?,
 ) -> Unit {
   c.publish_word()
   c.raw(b"\x02\x40")
@@ -147,6 +152,9 @@ fn Code::float_leaf(
   c.value(@ir.PC)
   c.address(entry)
   c.raw(b"\x52\x0d\x00")
+  if plan.prefix is Some(_) {
+    c.raw(b"\x03\x40\x02\x40")
+  }
   let mut shortest = plan.counts[0]
   for n in plan.counts {
     shortest = shortest.min(n)
@@ -170,7 +178,9 @@ fn Code::float_leaf(
   c.lit(0xffffUL)
   c.raw(b"\x52\x0d\x00")
   let snapshot = c.loop_snapshot(plan.spans)
-  c.loop_spans(plan.spans, Some(snapshot), None, anchors=Some(plan.reads))
+  if plan.prefix is None {
+    c.loop_spans(plan.spans, Some(snapshot), None, anchors=Some(plan.reads))
+  }
   let n = plan.spans.length()
   let first = (@ir.SLOTS + n + 2 + (n + 2) / 2).max(FP_TEMP + 1)
   c.constants = Some(plan.nodes)
@@ -182,6 +192,28 @@ fn Code::float_leaf(
     first: output + 2,
   }
   let ready = FixedArray::make(plan.nodes.length(), false)
+  if plan.prefix is Some(p) {
+    c.loop_spans(
+      plan.spans,
+      Some(snapshot),
+      None,
+      anchors=Some(plan.reads),
+      definitions=Some((plan, ready)),
+    )
+    for guard_ in p.guards {
+      let (flag, sense) = guard_
+      c.leaf_define(plan, flag, ready)
+      c.value(flag)
+      c.op(0x50)
+      if !sense {
+        c.op(0x45)
+      }
+      c.raw(b"\x0d\x00")
+    }
+    if p.extra >= 0 {
+      c.leaf_define(plan, p.extra, ready)
+    }
+  }
   c.leaf_inputs(plan, ready)
   for i, out in plan.outputs {
     if out.common {
@@ -194,6 +226,14 @@ fn Code::float_leaf(
   c.leaf_choose(plan, plan.flow, homes, ready, 0)
   c.constants = None
   c.aliases = None
+  // This one snapshot spans the caller, the call instruction and
+  // the callee. The code epoch must still match while every input
+  // generation is live. On a miss no writer has been acquired.
+  if plan.prefix is Some(_) {
+    c.raw(b"\x23\x00\xfe\x11\x03\x00")
+    c.get(EPOCH)
+    c.raw(b"\x52\x0d\x00")
+  }
   c.loop_claim(snapshot, false, None)
   for i, out in plan.outputs {
     if out.target is Word(span, d) {
@@ -228,6 +268,58 @@ fn Code::float_leaf(
     c.with_index(0x23, c.imported_globals())
     c.raw(b"\x42\x01\x7c")
     c.with_index(0x24, c.imported_globals())
+  }
+  if plan.prefix is Some(p) {
+    // This iteration is completely committed. A changed RET, an
+    // insufficient remaining budget or a failed guard on the next
+    // iteration must yield the actual committed PC and count.
+    c.get(FUEL)
+    c.get(homes.count)
+    c.op(0x7d)
+    c.set(FUEL)
+    // A new generation after a completed crossing may no longer
+    // enter the next caller block, including on a rotated cycle.
+    c.raw(b"\x23\x00\xfe\x11\x03\x00")
+    c.get(EPOCH)
+    c.op(0x52)
+    c.get(FUEL)
+    c.raw(b"\x50\x45\x71\x04\x40")
+    c.get(FRAME)
+    c.lit(9UL)
+    c.mem(0x37, 3, @ir.SLOTS * 8)
+    c.get(FRAME)
+    c.lit(0UL)
+    c.mem(0x37, 3, (@ir.SLOTS + 1) * 8)
+    c.get(BUDGET)
+    c.get(FUEL)
+    c.raw(b"\x7d\x0f\x0b")
+    c.value(@ir.PC)
+    c.address(p.return_pc)
+    c.op(0x51)
+    c.get(FUEL)
+    c.lit(shortest.to_uint64())
+    c.raw(b"\x5a\x71\x0d\x01\x0b\x0b")
+    c.get(BUDGET)
+    c.get(FUEL)
+    c.op(0x52)
+    // A cold iteration starts at its own verified root. An
+    // unexpected RET must rejoin through its actual binding.
+    c.get(FUEL)
+    c.op(0x50)
+    c.value(@ir.PC)
+    c.address(rejoin.unwrap_or(entry))
+    c.raw(b"\x52\x72\x71\x04\x40")
+    c.get(FRAME)
+    c.get(FUEL)
+    c.raw(b"\x50\x45\xad")
+    c.mem(0x37, 3, @ir.SLOTS * 8)
+    c.get(FRAME)
+    c.lit(0UL)
+    c.mem(0x37, 3, (@ir.SLOTS + 1) * 8)
+    c.get(BUDGET)
+    c.get(FUEL)
+    c.raw(b"\x7d\x0f\x0b\x0b")
+    return
   }
   // Do not materialize the cold arm's frame inputs or save unchanged
   // registers in its common epilogue. The return target is already in

@@ -163,7 +163,7 @@ export function createPulmuBaselineBroker(compile,notify=postPulmuUpdate) {
       // Branch direction can select a different hot spine from the
       // same immutable inputs and labels. Keep these jobs distinct.
       if (request.fpFunctions && (request.tier!=="tier2" || longMode || !request.hotPath ||
-          (request.fpFunctions!==true && request.fpFunctions!=="count"))) return finish();
+          ![true,"count","loop","count-loop"].includes(request.fpFunctions))) return finish();
       if (request.loopBody && (request.tier!=="tier2" || !longMode || request.hotPath ||
           request.callLoop || request.windows.length!==1 || entries.length!==1 ||
           request.edges.length || request.weights?.length!==1)) return finish();

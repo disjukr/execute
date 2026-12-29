@@ -754,6 +754,7 @@ pub fn emit(
   array_walks~ : Bool = false,
   loop_bodies~ : Int32 = 0,
   float_functions~ : Int32 = 0,
+  function_pages~ : Map[UInt64, @ir.Image]? = None,
   frame_cells~ : Bool = false,
   defer_tags~ : Bool = false,
   cache~ : @baseline.WorkerCache? = None,
@@ -820,6 +821,7 @@ pub fn emit(
     series is None &&
     parameters == 0
   let try_leaf = float_functions != 0 &&
+    function_pages is None &&
     optimize &&
     paged &&
     versioned &&
@@ -924,6 +926,7 @@ pub fn emit(
     (segments & @optimize.CS_LIMIT_GUARD) != 0 {
     (@optimize.float_leaf(blocks, blocks[0].pc), segments)
   } else if float_functions != 0 &&
+    function_pages is None &&
     optimize &&
     paged &&
     shared &&
@@ -952,8 +955,51 @@ pub fn emit(
     } else {
       (None, segments)
     }
+  } else if function_pages is Some(pages) &&
+    optimize &&
+    paged &&
+    shared &&
+    versioned &&
+    deopt &&
+    pe32 &&
+    epoch_global &&
+    parameters == 0 &&
+    series is None &&
+    !mapped &&
+    !batch &&
+    image is Some(page) &&
+    loop_edges is Some(edges) &&
+    !(edges.last() is Some({ transfer: Exit, .. })) &&
+    @trace.called_function(pages, blocks) is Some(body) {
+    let (flat, mask, _) = @baseline.prepare_region(
+      body,
+      page,
+      None,
+      flat_data=true,
+    )
+    if (mask & @optimize.CS_LIMIT_GUARD) != 0 &&
+      @optimize.float_leaf(flat, body[0].pc, caller=Some(blocks))
+      is Some(program) {
+      (Some(program), segments | mask)
+    } else {
+      (None, segments)
+    }
   } else {
     (None, segments)
+  }
+  // The public entry can precede CALL while a later speculative
+  // trip starts at the return site. Expose that second SSA root
+  // only inside an unprepaid component. Every block there checks
+  // its own budget and the complete state is already committed.
+  let rejoin = match (leaf, loop_edges) {
+    (Some({ prefix: Some(p), .. }), Some([])) if p.return_pc != blocks[0].pc =>
+      Some(p.return_pc)
+    _ => None
+  }
+  let blocks = if rejoin is Some(pc) {
+    blocks.map(b => if b.pc == pc { { ..b, root: true, } } else { b })
+  } else {
+    blocks
   }
   let banks = if batch { memory_loop(blocks) } else { None }
   let stripes = banks.unwrap_or(Single)
@@ -1077,7 +1123,7 @@ pub fn emit(
   // physical x87 outputs are ready before the first commitment.
   let preface = if leaf is Some(plan) {
     c.sparse = Some(FixedArray::make(@ir.SLOTS, 1))
-    c.float_leaf(plan, blocks[0].pc, float_functions == 2)
+    c.float_leaf(plan, blocks[0].pc, float_functions == 2, rejoin)
     c.sparse = None
     c.bytes.length()
   } else {
@@ -1097,6 +1143,12 @@ pub fn emit(
   if compact_moves && pe32 {
     if traced {
       c.stack_fields = stack_layout(blocks)
+      // A nonzero bias would anchor the layout to the wrong ESP.
+      if rejoin is Some(pc) &&
+        c.stack_fields is Some((offsets, _, _)) &&
+        offsets.get(pc) != Some(0) {
+        c.stack_fields = None
+      }
     }
     if c.stack_fields is None {
       c.bind_fields(blocks, dirty)
@@ -1253,7 +1305,7 @@ pub fn emit(
     if cursor is Some(_) {
       c.leased = true
     }
-    c.loop_entry(blocks, edges, order, cursor)
+    c.loop_entry(blocks, edges, order, cursor, rejoin)
   } else {
     c.dispatch(
       blocks,
@@ -1396,7 +1448,13 @@ pub fn emit(
     let block = blocks[index]
     if float_states is Some((parents, states)) {
       let src = parents[index]
-      c.float_facts = Some(if src < 0 { unknown_float } else { states[src] })
+      c.float_facts = Some(
+        if src < 0 || rejoin == Some(block.pc) {
+          unknown_float
+        } else {
+          states[src]
+        },
+      )
     }
     c.pinned = false
     let hint = if optimize { matching_advice(block, advice) } else { 0 }

@@ -24,6 +24,7 @@ pub(all) struct FloatLeaf {
   reads : Map[Int32, (Int32, Int32)]
   reals : Map[Int32, Int32]
   flow : LeafFlow
+  prefix : LeafPrefix?
   counts : Array[Int32]
   outputs : Array[LeafOutput]
   forwarded : Int32
@@ -64,6 +65,7 @@ fn LeafState::fork(self : LeafState) -> LeafState {
 priv struct LeafBuilder {
   v : Values
   original : Map[(Int32, Int32, Int32), Int32]
+  bases : Map[Int32, (Int32, Int32)]?
   blocks : Map[UInt64, @cfg.Block]
   spans : Array[ArraySpan]
   reads : Map[Int32, (Int32, Int32)]
@@ -289,14 +291,18 @@ fn LeafState::store(
 
 ///|
 /// Import the ordinary Lifter's integer operations and flags. Only
-/// pure nodes and a single dword input are admitted. This includes
-/// the checked return PC after the enclosing segment proof.
+/// pure nodes and a single dword access are admitted. A caller
+/// can push arguments and a checked return address onto the stack.
 fn LeafBuilder::integer(
   g : LeafBuilder,
   state : LeafState,
   step : @ir.Step,
+  stack_writes~ : Bool = false,
 ) -> Bool {
-  guard step.stores.is_empty() else { return false }
+  let writes_word = !step.stores.is_empty()
+  guard !writes_word || (stack_writes && step.stores.length() == 1) else {
+    return false
+  }
   let ids = []
   fn input(id : Int32) -> Int32 {
     if id < @ir.SLOTS {
@@ -309,15 +315,18 @@ fn LeafBuilder::integer(
   let mut ptr = None
   for i, node in step.nodes {
     let id = match node {
-      Check(addr, 4, false, false) => {
-        guard ptr is None && g.access(state, step, addr, 4, false) is Some(loc) else {
+      Check(addr, 4, false, write) => {
+        guard ptr is None &&
+          write == writes_word &&
+          g.access(state, step, addr, 4, write) is Some(loc) else {
           return false
         }
         ptr = Some((i + @ir.SLOTS, loc))
         g.v.add(Literal(0UL))
       }
       Load(p, 0, 4) => {
-        guard ptr is Some((key, loc)) &&
+        guard !writes_word &&
+          ptr is Some((key, loc)) &&
           p == key &&
           g.load(state, loc, 4) is Some(value) else {
           return false
@@ -340,6 +349,20 @@ fn LeafBuilder::integer(
     }
     ids.push(id)
   }
+  if writes_word {
+    let s = step.stores[0]
+    guard ptr is Some((key, loc)) &&
+      key == s.address &&
+      s.bytes == 4 &&
+      s.offset == 0 &&
+      s.value != @ir.PC &&
+      !(s.value >= @ir.ST && s.value < @ir.ST + 16) &&
+      s.value != @ir.FTW &&
+      !(s.value == @ir.FSW && state.rounded) &&
+      state.store(loc, input(s.value)) else {
+      return false
+    }
+  }
   let origins = []
   let writes = []
   for (slot, from) in step.writes {
@@ -354,8 +377,17 @@ fn LeafBuilder::integer(
     if slot < @ir.PC {
       let base = if g.reads.contains(id) {
         Some((id, 0))
+      } else if state.origin(step, from) is Some(affine) {
+        Some(affine)
+      } else if g.bases is Some(saved) {
+        // A PUSH can pass a pointer derived from the caller's SP.
+        // Resolve its forwarded value back to the same stack span.
+        Some(saved.get(id).unwrap_or((id, 0)))
       } else {
-        state.origin(step, from)
+        None
+      }
+      if g.bases is Some(saved) && base is Some(source) {
+        saved[id] = source
       }
       origins.push((slot, base))
     }
@@ -664,7 +696,11 @@ fn LeafBuilder::path(
 /// The caller has already established a PE32 code window and flat
 /// segment bases. Never specialize a partial function by guessing an
 /// unseen exit or a particular comparison outcome.
-pub fn float_leaf(blocks : Array[@cfg.Block], entry : UInt64) -> FloatLeaf? {
+pub fn float_leaf(
+  blocks : Array[@cfg.Block],
+  entry : UInt64,
+  caller~ : Array[@cfg.Block]? = None,
+) -> FloatLeaf? {
   let by_pc = Map([])
   for b in blocks {
     if b.pc >> 12 == entry >> 12 {
@@ -686,6 +722,11 @@ pub fn float_leaf(blocks : Array[@cfg.Block], entry : UInt64) -> FloatLeaf? {
       inputs: FixedArray::make(@ir.SLOTS, any_bits),
     },
     original: Map([]),
+    bases: if caller is Some(_) {
+      Some(Map([]))
+    } else {
+      None
+    },
     blocks: by_pc,
     spans: [],
     reads: Map([]),
@@ -715,6 +756,12 @@ pub fn float_leaf(blocks : Array[@cfg.Block], entry : UInt64) -> FloatLeaf? {
     count: 0,
     rounded: false,
   }
+  let prefix = if caller is Some(loop_blocks) {
+    guard g.prefix(state, loop_blocks, entry) is Some(p) else { return None }
+    Some(p)
+  } else {
+    None
+  }
   guard g.path(entry, state, 0) is Some(flow) &&
     g.comparisons > 0 &&
     g.exits.length() >= 2 &&
@@ -728,6 +775,7 @@ pub fn float_leaf(blocks : Array[@cfg.Block], entry : UInt64) -> FloatLeaf? {
     reads: g.reads,
     reals: g.reals,
     flow,
+    prefix,
     counts: g.exits.map(e => e.count),
     outputs,
     forwarded: g.forwarded,
