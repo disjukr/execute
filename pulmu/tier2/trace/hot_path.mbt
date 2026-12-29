@@ -98,10 +98,10 @@ pub fn hot_path(
 
 ///|
 /// A frequent handoff may be part of a loop with two busy arms.
-/// Keep only labels both reached from the entry and able to return
-/// to it along measured edges. A disconnected busy block cannot pay
-/// for this loop. The ordinary checked links handle each branch and
-/// each budget boundary, including exits into an unselected arm.
+/// Find labels both reached from the entry and able to return to
+/// it along measured edges. Only after closing the loop can we price
+/// a final block reached from one of its busy branches. The ordinary
+/// checked links handle each branch and each budget boundary.
 fn hot_component(
   roots : Array[UInt64],
   pages : Map[UInt64, @ir.Image],
@@ -118,6 +118,7 @@ fn hot_component(
   let queue : Array[(UInt64, Array[UInt64])] = [(head, [])]
   let seen = Map([(head, true)])
   let splits = []
+  let departures : Map[UInt64, @cfg.Block] = Map([])
   let mut budget = 320
   for i = 0; i < queue.length() && blocks.length() < 32; i = i + 1 {
     let (pc, stack) = queue[i]
@@ -133,6 +134,13 @@ fn hot_component(
     let next = []
     let mut conditional = false
     if @cfg.fixed_target(last) is Some(dst) {
+      if last.branches && !pages.contains(dst & 0xfffffffffffff000UL) {
+        // Pay for the caller's remaining instructions, never for a
+        // callee on a page outside this compilation. CALL still pushes
+        // its real return address and leaves at the actual target.
+        departures[pc] = { ..block, successors: [dst], }
+        continue
+      }
       if @cfg.call(last) {
         guard profile.get(dst) is Some(callee) &&
           inline_call(entry, row, callee, 100) else {
@@ -158,7 +166,7 @@ fn hot_component(
         }
       }
       if next.length() == 2 {
-        splits.push((pc, next[0], next[1]))
+        splits.push((pc, next[0], next[1], last.next))
       }
     } else if @cfg.returns(last) {
       // Propagate a candidate continuation across either arm. If a
@@ -213,14 +221,46 @@ fn hot_component(
   }
   guard reaches.contains(roots[1]) &&
     splits.any(split => {
-      let (pc, a, b) = split
+      let (pc, a, b, _) = split
       reaches.contains(pc) && reaches.contains(a) && reaches.contains(b)
     }) else {
     return None
   }
+  let kept = blocks.filter(b => reaches.contains(b.pc))
+  if !departures.is_empty() && kept.length() < 32 {
+    // At most one extra block. As for inline_call, charge four points
+    // per added instruction. One crossing can save at most 100 points.
+    // A hot destination with many other callers cannot bid their votes.
+    let mut best = None
+    let mut gain = 0
+    for (pc, a, b, fallthrough) in splits {
+      guard reaches.contains(pc) else { continue }
+      let branch = profile[pc]
+      for target in [a, b] {
+        guard departures.get(target) is Some(block) &&
+          block.steps.length() <= budget else {
+          continue
+        }
+        let votes = if target == fallthrough {
+          branch.samples - branch.taken
+        } else {
+          branch.taken
+        }
+        let share = votes.min(profile[target].visits).min(entry.visits)
+        let net = share * 100 - entry.visits * block.steps.length() * 4
+        if net > gain {
+          gain = net
+          best = Some(block)
+        }
+      }
+    }
+    if best is Some(block) {
+      kept.push(block)
+    }
+  }
   // Empty edges means there is no straight-line prefix whose entire
   // budget can be prepaid. Each destination checks its own budget.
-  Some({ blocks: blocks.filter(b => reaches.contains(b.pc)), edges: [], })
+  Some({ blocks: kept, edges: [], })
 }
 
 ///|
