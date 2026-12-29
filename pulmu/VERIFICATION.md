@@ -179,6 +179,12 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - `--local-functions --inline-baseline`은 한 번만 시도하면서 상태 전달만 바꾼다. `--retry-functions --local-baseline`은 실패한 반복을 정밀 코드로 처리한 뒤 실제 역방향 간선에서 다시 시도한다. 일반 T2와 비교할 때는 기준 옵션을 생략한다. [측정](PROGRESS.md#sweep-retry-260)에서는 각자 계수와 시간 측정을 분리했다.
 - `an observed caller`는 기존의 프레임 전달·로컬 전달·재시도 세 경우에서 강제 이탈, 숫자 범위를 벗어난 반복 뒤의 처리량, 숨은 복귀 레이블로 외부에서 진입할 때 0명령과 부작용 없음을 확인한다. 단일 페이지와 워커의 키 검사는 독립 함수 모듈의 불변성과 선택 조건을 대조한다.
 
+### 중첩된 PE32 호출을 포함한 한 순환
+
+- [순환 분석](compiler/optimize/float_cycle.mbt)은 확인된 호출 루프의 현재 명령과 누적 예산, 다음 PC가 일치할 때만 주 경로를 만든다. [공통 생성기](compiler/backend/wasm/float_leaf.mbt)가 스택 쓰기와 x87 값을 가상 상태로 연결한다. 내부 RET는 전체 워드 전달을 증명하거나 실제 목적지를 검사한다. 마지막에 예상한 호출자와 실제로 같은 헤더로 이어질 때만 한 순환을 기록한다.
+- [그래프 검사](compiler/optimize/float_cycle_wbtest.mbt)는 어긋난 예산과 간선, 저장된 인자에 대한 부분 겹침을 거부한다. [실행 검사](../lib/tests/pulmu-replay.mjs)의 `call loop inlining`은 내부 CALL 직후 같은 스택 주소로 읽는 입력, 다른 RET, 세대 변경, 루프 종료, 수치 가드와 짧은 예산에서 PC·명령 수·종료 사유·모든 프레임과 메모리를 대조한다.
+- [재생 도구](../dev/bench-pulmu-cycle.mjs)에서 `--loop-profile FILE --call-loop 0x9cc130,0x9cec2b --spine-functions --calculation triangle --limit 128`과 020의 `--lengths 58,117,340,341,346,347,352,353` 또는 022·023의 `--lengths 58,79,346`을 사용한다. 020에서 거리 상한과 투영을 따로 볼 때도 `--fixed-lengths 58,117,340,341,346,347,352,353`로 대조군을 고정한다. 평면은 `--calculation plane --lengths 58,79`다. 예열·라운드 0에서 `--count-functions`로 첫 실행과 예열 후의 완료를 비교하고, `--slots --check-cuts`와 [시간 측정](PROGRESS.md#triangle-spine-261)을 따로 실행한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
