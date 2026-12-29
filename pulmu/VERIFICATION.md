@@ -334,6 +334,11 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [함수 진입](bench/cycle.mjs)은 녹화 전체에서 지정한 호출자로 복귀하는 연속 구간을 찾는다. [준비 실행](bench/replay.mjs)은 시간 측정에 선택한 명령 길이·묶음 상한과 독립적으로 그 구간을 Tier 1으로 실행해 실제 전이와 복귀를 수집한다. 단일 순환 길이 512명령 제한과 외부 입력 경계는 유지한다. 관측한 복귀 횟수와 실행기의 일반 정책을 확인하고 수동으로 RET 간선을 주입하지 않는다.
 - [직접 본문](bench/sweep.wat)은 이미 적재된 인자로 첫 벡터를 계산한다. [확인용 실행](bench/calculation.mjs)은 CALL 명령과 복귀 위치, 양쪽 반환 결과, 순서와 최종 상태를 대조한다. [회귀 검사](../lib/tests/pulmu-replay.mjs)의 `resume at the callee`는 짧은 첫 예산, 바뀐 반환 주소, 존재하지 않는 복귀 위치와 묶음 상한 변경을 포함한다. [세 진입점별 재생과 시간](PROGRESS.md#sweep-entries-290)을 함께 확인한다.
 
+### 호출자 분기에서 닫히는 공개 진입점
+
+- [경로 열거](compiler/optimize/float_cycle.mbt)의 `feasible`은 관측한 경로에서 CALL·RET 자체로 순환이 끝나지 않아도 실제 CALL을 거쳐 대기 중인 반환이 모두 해소된 뒤 진입점으로 분기하면 그 경로를 다룬다. 한쪽은 즉시 진입점으로 돌아가고 다른 쪽은 추가 블록을 지나는 분기도 구분한다. 실제 PC와 선택한 경로의 예산을 확인하기 전에는 결과를 공개하지 않는다.
+- [IR 검사](compiler/optimize/float_cycle_wbtest.mbt)는 미복귀 호출, 다른 목적지와 길이가 다른 두 경로를 확인한다. [실행 검사](../lib/tests/pulmu-replay.mjs)의 `a weighted CALL leaves`는 0~3회 처리한 뒤 호출자의 종료 조건을 강제한다. 최종 이탈량과 PC, 참조 CPU 상태와 각 메모리 페이지를 대조한다. [실제 94회 비교](PROGRESS.md#caller-latch-291)는 같은 `--caller-entry`와 `--cycle-pass feasible --cycle-baseline feasible`로 두 빌드를 사용한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
