@@ -76,6 +76,28 @@ test("body intervals count completed function trips once even without timing sam
   assert.equal(bodyTimes(snap([]),start).functions,undefined);
 });
 
+test("counted function paths retain arm identity and distinguish late aborts",()=>{
+  const entry={thread:"a",tier:"tier2",instance:1,bodyId:7,pc:"4",functionCommits:10,
+    functionPaths:{started:14,ready:11,arms:[[19,1],[19,7],[31,2]]}};
+  const snap=(entries,ms=2)=>runInNewContext("("+captureBodyTimes+")(input)",{
+    input:{session:"s",capturedMs:ms,threads:[],entries}});
+  const start=snap([{...entry,functionCommits:5,
+    functionPaths:{started:6,ready:5,arms:[[19,1],[19,3],[31,1]]}}],1);
+  const end=snap([entry,{...entry,pc:"8",instance:2}]);
+  assert.deepEqual(bodyTimes(end,start).functions,[
+    {thread:"a",body:7,pcs:["4","8"],commits:5,
+      paths:{started:8,ready:6,arms:[[19,0],[19,4],[31,1]],instructions:107,aborted:3,late:1}}]);
+  assert.equal(bodyTimes(end).functions[0].paths.instructions,214);
+  assert.equal(bodyTimes(end,end).functions[0].paths.instructions,0);
+  const withCounts=x=>({...entry,functionPaths:{...entry.functionPaths,...x}});
+  assert.throws(()=>bodyTimes(snap([entry,withCounts({started:15})])),/Inconsistent/);
+  for(const value of [{started:11},{ready:9},{ready:15},{arms:[[19,0],[19,8],[31,2]]},
+    {arms:[[19,2],[19,7],[31,2]]},{arms:[[19,1],[20,7],[31,2]]},{arms:[[19,8],[31,2]]},
+    {arms:[[19,1],[19,7],[-1,2]]},{arms:[[19,1],[19,7.5],[31,1.5]]}])
+    assert.throws(()=>bodyTimes(snap([withCounts(value)]),start),/function path/);
+  assert.throws(()=>bodyTimes(snap([{...entry,functionPaths:undefined}]),start),/paths changed/);
+});
+
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(),"pulmu-report-"));
   t.after(() => rmSync(root,{recursive:true,force:true}));

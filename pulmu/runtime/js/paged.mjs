@@ -14,6 +14,22 @@ const NEXT = 1n, TRUNCATED = 2n, CODE_CHANGED = 9n, PROMOTE = 22n, DEOPT = 24n, 
 const FACT = 0x10000n;
 const unsigned = n => BigInt.asUintN(64, n);
 
+// Only diagnostic cycles carry a per-arm descriptor. Keep the
+// live counters on their body, including across label replacement.
+function completionCounters(module,exports) {
+  const counts={total:exports.q};
+  if (!exports.r || !exports.s) return counts;
+  const parts=WebAssembly.Module.customSections(module,"pulmu:arms");
+  if (parts.length!==1 || !parts[0].byteLength || parts[0].byteLength>40 || parts[0].byteLength%2)
+    return counts;
+  const lengths=new DataView(parts[0]);
+  const arms=Array.from({length:lengths.byteLength/2},(_,i)=>
+    [lengths.getUint16(i*2,true),exports[String.fromCharCode(65+i)]]);
+  if (arms.every(([steps,counter])=>steps && counter instanceof WebAssembly.Global))
+    counts.paths={started:exports.r,ready:exports.s,arms};
+  return counts;
+}
+
 // A body can have many entry points. Attribute its cost once and
 // use the first entry that actually retired an instruction. Latencies
 // on different workers overlap, so these are samples, not wall time.
@@ -521,7 +537,14 @@ export class PagedCpu {
         const ms = Number(unsigned(this.#engine.jitMetric(i, 8))) / 1e6;
         body.job.first = Math.min(body.job.first ?? ms, ms);
       }
-      if (body?.completions) row.functionCommits = Number(body.completions.value);
+      if (body?.completions) {
+        const {total,paths}=body.completions;
+        row.functionCommits = Number(total.value);
+        if (paths) row.functionPaths = {
+          started:Number(paths.started.value), ready:Number(paths.ready.value),
+          arms:paths.arms.map(([steps,counter])=>[steps,Number(counter.value)]),
+        };
+      }
       if (row.pathTiming && retired)
         row.pathTiming = {...row.pathTiming, firstMs:Number(unsigned(this.#engine.jitMetric(i, 8))) / 1e6};
       result.push({ ...row, instance: i, calls, retired,
@@ -988,7 +1011,7 @@ export class PagedCpu {
     try {
       const exports = new WebAssembly.Instance(module, { env: this.#env }).exports;
       const { f, j, p, v } = exports;
-      if (this.#measured && entry.path && exports.q) entry.completions = exports.q;
+      if (this.#measured && entry.path && exports.q) entry.completions = completionCounters(module,exports);
       // Both entries accept zero as an unhinted lookup. Only linked
       // calls can provide a label, after matching the installed PC.
       const run = j ?? f;

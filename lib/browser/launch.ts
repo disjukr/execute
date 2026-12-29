@@ -298,6 +298,7 @@ export type PulmuEvent = {group:number; pid:number} & (
        blockCounts?:[number,number,number,number][];
        /** Completed trips in this instrumented body's shared q global. */
        functionCommits?:number;
+       functionPaths?:{started:number;ready:number;arms:[number,number][]};
        /** Shared prologue and epilogue slots. Excludes accesses inside individual blocks. */
        frameInputs?:number; frameOutputs?:number; wasmLocals?:number;
        timing?:{samples:number; ns:number; retired:number};

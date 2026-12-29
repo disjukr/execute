@@ -13,7 +13,7 @@ export function captureBodyTimes({session,capturedMs,threads,entries}) {
     // The optional q global belongs to a body, even if several
     // bindings refer to it. Keep it independent of timing samples.
     functions:entries.filter(e=>e.functionCommits!==undefined)
-      .map(e=>[e.thread,e.bodyId,e.pc,e.functionCommits]),
+      .map(e=>[e.thread,e.bodyId,e.pc,e.functionCommits,...(e.functionPaths ? [e.functionPaths] : [])]),
     blocks:entries.flatMap(e=>(e.blockCounts??[]).map(([offset,size,visits,direction])=>
       [e.thread,e.bodyId,String((BigInt(e.pc)&-4096n)+BigInt(offset)),size,visits,direction])),
     entries:entries.filter(e=>e.timing && (e.tier==="tier1" || e.tier==="tier2")).map(
@@ -60,28 +60,61 @@ function intervalCounts(end,start) {
   return {work,blocks};
 }
 
+// Each return path owns a counter, including equal-length branches.
+// A body can be installed after the first snapshot. Validate absolute
+// counts at each endpoint and repeat the checks for their differences.
+function pathInterval(current,prior,commits) {
+  function diff(after,before=0) {
+    if (!Number.isSafeInteger(after) || after<before) throw Error("Invalid function path count");
+    return after-before;
+  }
+  if (!Array.isArray(current?.arms) || !current.arms.length || current.arms.length>20 ||
+      (prior && prior.arms.length!==current.arms.length)) throw Error("Invalid function paths");
+  const started=diff(current.started,prior?.started),ready=diff(current.ready,prior?.ready);
+  let total=0,instructions=0;
+  const arms=Array.from(current.arms,(pair,i)=>{
+    const prev=prior?.arms[i];
+    if (!Array.isArray(pair) || pair.length!==2 || !Number.isInteger(pair[0]) ||
+        pair[0]<=0 || pair[0]>65535 || (prev && pair[0]!==prev[0]))
+      throw Error("Invalid function path length");
+    const count=diff(pair[1],prev?.[1]);
+    total+=count;
+    instructions+=pair[0]*count;
+    return [pair[0],count];
+  });
+  if (commits!==total || commits>ready || ready>started || !Number.isSafeInteger(instructions))
+    throw Error("Inconsistent function paths");
+  return {started,ready,arms,instructions,aborted:started-commits,late:ready-commits};
+}
+
 function intervalFunctions(end,start) {
   // Count a body once and retain its observed labels. A replacement
   // at the same PC gets a fresh counter and an independent identity.
   function byBody(snapshot) {
     const result=new Map();
-    for (const [thread,body,pc,total] of snapshot?.functions??[]) {
+    for (const [thread,body,pc,total,paths] of snapshot?.functions??[]) {
       if (!Number.isSafeInteger(body) || !Number.isSafeInteger(total) || total<0)
         throw Error("Invalid function completion count");
       const key=thread+"/"+body;
       const row=result.get(key);
+      const absolute=paths===undefined ? undefined : pathInterval(paths,undefined,total);
       if (row) {
-        if (row.total!==total) throw Error("Inconsistent function counter");
+        if (row.total!==total || JSON.stringify(absolute)!==JSON.stringify(row.paths))
+          throw Error("Inconsistent function counter");
         if (!row.pcs.includes(pc)) row.pcs.push(pc);
-      } else result.set(key,{thread,body,pcs:[pc],total});
+      } else result.set(key,{thread,body,pcs:[pc],total,paths:absolute});
     }
     return result;
   }
   const previous=byBody(start),functions=[];
-  for (const [key,{thread,body,pcs,total}] of byBody(end)) {
-    const commits=total-(previous.get(key)?.total??0);
+  for (const [key,{thread,body,pcs,total,paths}] of byBody(end)) {
+    const prior=previous.get(key);
+    const commits=total-(prior?.total??0);
     if (commits<0) throw Error("Invalid cumulative function completions");
-    functions.push({thread,body,pcs,commits});
+    if (prior && !!prior.paths!==!!paths) throw Error("Function paths changed");
+    const result={thread,body,pcs,commits};
+    if (paths) result.paths=pathInterval(paths,prior?.paths,commits);
+    functions.push(result);
   }
   return functions;
 }

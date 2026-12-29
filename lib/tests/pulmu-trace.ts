@@ -62,6 +62,7 @@ export function collectPulmu(target: object) {
         ...(e.frameInputs!==undefined && {frameInputs:e.frameInputs,frameOutputs:e.frameOutputs,wasmLocals:e.wasmLocals}),
         ...(e.blockCounts && {blockCounts:e.blockCounts}),
         ...(e.functionCommits!==undefined && {functionCommits:e.functionCommits}),
+        ...(e.functionPaths && {functionPaths:e.functionPaths}),
         calls:String(e.calls), retired:String(e.retired), misses:String(e.misses), shortBudget:String(e.shortBudget ?? 0),
         longest:String(e.longest), elapsed:(e.timing?.ns ?? 0)/1e6, trial:e.trial, timing:e.timing,
       }))).flat().sort((a,b) => b.elapsed-a.elapsed);

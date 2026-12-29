@@ -62,6 +62,7 @@ priv struct Code {
   mut range_reads : Int32
   mut range_scans : Int32
   mut outline : Bool
+  mut arm_steps : Array[Int32]
 }
 
 ///|
@@ -142,6 +143,7 @@ fn Code::new(
     range_reads: 0,
     range_scans: 0,
     outline: false,
+    arm_steps: [],
   }
 }
 
@@ -541,7 +543,12 @@ fn Code::finish(
   for i, _ in helpers {
     m.op(if probe && i == 0 { 0 } else { move_index + 1 })
   }
-  let private_globals = routes + trip_counter.to_int()
+  let arm_count = if self.arm_steps.is_empty() {
+    0
+  } else {
+    2 + self.arm_steps.length()
+  }
+  let private_globals = routes + trip_counter.to_int() + arm_count
   if private_globals > 0 {
     let globals = Code::new()
     globals.uint(private_globals)
@@ -553,6 +560,7 @@ fn Code::finish(
   }
   let exported = 1 +
     trip_counter.to_int() +
+    arm_count +
     (indexed is Some(_)).to_int() +
     (routes > 0).to_int() +
     polls.to_int()
@@ -578,6 +586,7 @@ fn Code::finish(
     // Diagnostic Tier 2 compilations have no Tier 1 route globals.
     m.raw(b"\x01q\x03")
     m.op(globals_count)
+    m.export_arms(self.arm_steps, globals_count)
   }
   let function = Code::new()
   // Vector temporaries receive ascending local numbers on first use.

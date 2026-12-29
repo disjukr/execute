@@ -188,6 +188,10 @@ fn Code::leaf_choose(
         c.value(id)
         c.set(homes.first + i)
       }
+      if !c.arm_steps.is_empty() {
+        c.lit(arm.to_uint64())
+        c.set(homes.active + 1)
+      }
       c.lit(mask)
       c.set(homes.mask)
       if schedule is Some((_, opened)) {
@@ -236,6 +240,9 @@ fn Code::float_leaf(
   c.get(FUEL)
   c.lit(shortest.to_uint64())
   c.raw(b"\x54\x0d\x00")
+  if !c.arm_steps.is_empty() {
+    c.trip_tick(1)
+  }
   // Masked exceptions, binary32 precision, nearest, sticky PE,
   // no pending exception summary, an empty x87 stack and entry TOP zero.
   c.value(@ir.FCW)
@@ -313,6 +320,9 @@ fn Code::float_leaf(
     c.get(EPOCH)
     c.raw(b"\x52\x0d\x00")
   }
+  if !c.arm_steps.is_empty() {
+    c.trip_tick(2)
+  }
   c.loop_claim(
     snapshot,
     false,
@@ -373,9 +383,7 @@ fn Code::float_leaf(
     c.set(FP_PENDING)
   }
   if count {
-    c.with_index(0x23, c.imported_globals())
-    c.raw(b"\x42\x01\x7c")
-    c.with_index(0x24, c.imported_globals())
+    c.trip_commit(homes.active + 1)
   }
   if plan.prefix is Some(p) {
     // This iteration is completely committed. A changed RET, an
