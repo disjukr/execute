@@ -31,6 +31,7 @@ pub(all) struct FloatLeaf {
   span_masks : Array[UInt64]
   pages : Array[LeafPage?]
   cache_pages : Bool
+  resident_pages : Bool
   outputs : Array[LeafOutput]
   forwarded : Int32
   reused : Int32
@@ -889,7 +890,8 @@ fn LeafBuilder::finish_leaf(
     prefix,
     counts: g.exits.map(e => e.count),
     span_masks,
-    cache_pages: reuse == 3,
+    cache_pages: reuse == 3 || reuse == 4,
+    resident_pages: reuse == 4,
     pages: if reuse > 0 {
       leaf_pages(g.spans, g.reads, span_masks, reuse == 2)
     } else {

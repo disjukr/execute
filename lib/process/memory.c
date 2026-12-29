@@ -139,8 +139,10 @@ static uint64_t *pte(uintptr_t va) {
 
 /* A 4 MiB index for the low 4 GiB of a WoW64 process. A nonzero
  * entry is the host frame number of a private, resident, ordinary
- * read/write page. The mapping writer owns this table. CPUs only
- * dereference entries while holding the exclusive mapping lease.
+ * read/write page. Only the mapping writer changes this table.
+ * A CPU with a mapping reader may translate through the table, but
+ * still has to synchronize access to the data on the physical page.
+ * Only the exclusive CPU lease permits skipping that synchronization.
  * Never admit a write-watch page, even after its first write. */
 static uint32_t *low_pages;
 

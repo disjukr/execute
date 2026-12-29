@@ -82,6 +82,7 @@ fn Code::array_probe(
   word : Int32,
   cache~ : Int32 = -1,
   fail~ : Int32 = 0,
+  resident~ : Bool = false,
 ) -> Unit {
   c.get(MOVE_ADDRESS)
   c.lit(4095UL)
@@ -106,11 +107,26 @@ fn Code::array_probe(
   } else {
     c.set(TARGET)
   }
+  if resident {
+    // The process mapping reader protects a nonzero RW translation.
+    // An absent table or a zero entry can still be a legal image,
+    // section, read-only or watched page. Try its permission tag.
+    // Scratch must not clobber TARGET, the tag needed on that miss.
+    let table = c.epoch_global.to_int() + 1
+    c.raw(b"\x02\x7e\x02\x40")
+    c.with_index(0x23, table)
+    c.raw(b"\x50\x0d\x00")
+    c.low_frame(table, word, 0, address=MOVE_ADDRESS)
+    c.raw(b"\x0c\x01\x0b")
+  }
   c.get(FRAME)
   c.get(TARGET)
   c.op(0x10)
   c.probe_calls.push(c.bytes.length())
   c.op(0)
+  if resident {
+    c.op(0x0b)
+  }
   c.tee(frame)
   c.lit(4095UL)
   c.raw(b"\x83\x50\x45")
