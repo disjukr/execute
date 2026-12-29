@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 // A larger graph can reuse each preceding version when proof fails.
-export const pulmuCyclePasses = Object.freeze(["spine", "fork", "checked", "deferred", "deep", "complete", "reuse", "offset", "translations", "resident", "comparisons", "stamps", "pinned", "publish", "fields", "regions", "writes", "feasible"]);
+export const pulmuCyclePasses = Object.freeze(["spine", "fork", "checked", "deferred", "deep", "complete", "reuse", "offset", "translations", "resident", "comparisons", "stamps", "pinned", "publish", "fields", "regions", "writes", "feasible", "restore"]);
 
 // Bits 24..31 of the compiler request. The broker, caller and code
 // generator must agree on which graph is valid for the selected layout.

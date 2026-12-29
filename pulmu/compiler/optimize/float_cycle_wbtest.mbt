@@ -36,6 +36,40 @@ test "full-cycle graph guards the stack return and all observed branches" {
   assert_eq(two.counts, [19, 18])
   assert_eq(two.comparisons, 1)
   assert_true(two.flow is Fork(_, Guarded(_, _), Guarded(_, _)))
+  let (flags, live) = leaf_recovery(two).unwrap()
+  assert_eq(flags.writes.length(), 6)
+  assert_true(live.length() < two.outputs.length())
+  assert_true(flags.nodes.all(n => n is Parameter(_) || pure_integer(n)))
+  // No flag recovery if a short return still needs incoming carry,
+  // if a guard reads it, or if an arm did not write all six flags.
+  let partial = two.outputs.map(o => {
+    if o.target is Register(@ir.CF) {
+      { ..o, values: [o.values[0], @ir.CF], }
+    } else {
+      o
+    }
+  })
+  assert_true(leaf_recovery({ ..two, outputs: partial, }) is None)
+  let incoming : LeafFlow = Guarded([(@ir.CF, true)], two.flow)
+  assert_true(leaf_recovery({ ..two, flow: incoming, }) is None)
+  let absent = two.outputs.filter(o => !(o.target is Register(@ir.PF)))
+  assert_true(leaf_recovery({ ..two, outputs: absent, }) is None)
+  // CMP ECX,[EBX] can fault or observe another value on replay.
+  // The recipe must refer to an operand captured at commit.
+  let indirect = joined.copy()
+  indirect[4] = ssa_block(0x105UL, b"\x83\xc6\x04\x41\x3b\x0b\x72\xf3", [
+    0x100UL, 0x10dUL,
+  ])
+  let memory = float_cycle(indirect, edges, limit=2).unwrap()
+  let (late, captured) = leaf_recovery(memory).unwrap()
+  assert_true(late.nodes.all(n => n is Parameter(_) || pure_integer(n)))
+  assert_true(
+    captured.any(out => {
+      out.target is Register(slot) &&
+      arithmetic_flag(slot) &&
+      out.values.any(id => memory.reads.contains(id))
+    }),
+  )
   // Re-root a balanced nested call at the caller's entry. A
   // conditional backedge after both RETs completes the same work.
   let rotated = [

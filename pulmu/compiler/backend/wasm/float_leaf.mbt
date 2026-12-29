@@ -312,6 +312,23 @@ fn Code::leaf_publish(
 }
 
 ///|
+/// The header can miss before the first commit. The speculative arm
+/// then owns neither the incoming flag values nor their recovery tag.
+fn Code::leaf_flags(
+  c : Code,
+  program : @optimize.FlagRecovery?,
+  seed : Int32,
+) -> Unit {
+  if program is Some(recipe) {
+    c.get(FUEL)
+    c.get(seed)
+    c.raw(b"\x52\x04\x40")
+    c.flag_values(recipe, seed + 1)
+    c.op(0x0b)
+  }
+}
+
+///|
 /// One successful transfer. All memory, control, numerical and
 /// budget checks lead to the original entry before its first effect.
 /// There are no further helper calls, traps or version checks once
@@ -330,6 +347,15 @@ fn Code::float_leaf(
   c.value(@ir.PC)
   c.address(entry)
   c.raw(b"\x52\x0d\x00")
+  let prepared = if exit_depth > 0 && plan.defer_flags {
+    @optimize.leaf_recovery(plan)
+  } else {
+    None
+  }
+  let (recovery, plan) = match prepared {
+    Some((program, live)) => (Some(program), { ..plan, outputs: live, })
+    None => (None, plan)
+  }
   let n = plan.spans.length()
   let first = (@ir.SLOTS + n + 2 + (n + 2) / 2).max(FP_TEMP + 1)
   let output = c.slot(first + plan.nodes.length())
@@ -356,6 +382,13 @@ fn Code::float_leaf(
     // through the precise path starts a new lifetime for all pointers.
     c.lit(0UL)
     c.set(homes.count)
+  }
+  // Frozen operands survive the preparation of the next trip,
+  // including a failed guard after a partial output calculation.
+  let seed = homes.active + 2 + 2 * n
+  if recovery is Some(_) {
+    c.get(FUEL)
+    c.set(seed)
   }
   if plan.prefix is Some(_) {
     c.raw(b"\x03\x40\x02\x40")
@@ -518,7 +551,11 @@ fn Code::float_leaf(
     match out.target {
       Register(slot) => {
         c.get(homes.first + i)
-        c.set(VALUE + slot)
+        if recovery is Some(_) && slot >= @ir.CF && slot <= @ir.OF {
+          c.set(seed + 1 + slot - @ir.CF)
+        } else {
+          c.set(VALUE + slot)
+        }
       }
       Image(cell) => {
         c.leaf_present(homes, out.bit)
@@ -573,6 +610,7 @@ fn Code::float_leaf(
     c.get(FUEL)
     c.raw(b"\x50\x45\x71\x04\x40")
     c.leaf_release(snapshot)
+    c.leaf_flags(recovery, seed)
     if exit_depth > 0 {
       c.lit(9UL)
       c.set(STOP)
@@ -596,6 +634,7 @@ fn Code::float_leaf(
     c.lit(shortest.to_uint64())
     c.raw(b"\x5a\x71\x0d\x01\x0b\x0b")
     c.leaf_release(snapshot)
+    c.leaf_flags(recovery, seed)
     if exit_depth > 0 {
       // The graph and the precise labels share the same locals.
       // On a miss only the actual head and RET continuation may

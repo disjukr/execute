@@ -59,19 +59,28 @@ fn Code::recover_flags(c : Code) -> Unit {
   c.uint(count)
   for i, program in cases {
     c.op(0x0b)
-    for j, node in program.nodes {
-      match node {
-        Parameter(arg) => c.get(FLAG_COPY + arg)
-        _ => c.node(node, 0, @ir.SLOTS + j)
-      }
-      c.set(c.slot(@ir.SLOTS + j))
-    }
-    c.assign(program.writes)
+    c.flag_values(program, FLAG_COPY)
     if i + 1 < count {
       c.with_index(0x0c, count - i - 1)
     }
   }
   c.op(0x0b)
+}
+
+///|
+fn Code::flag_values(
+  c : Code,
+  program : @optimize.FlagRecovery,
+  captures : Int32,
+) -> Unit {
+  for j, node in program.nodes {
+    match node {
+      Parameter(arg) => c.get(captures + arg)
+      _ => c.node(node, 0, @ir.SLOTS + j)
+    }
+    c.set(c.slot(@ir.SLOTS + j))
+  }
+  c.assign(program.writes)
 }
 
 ///|
