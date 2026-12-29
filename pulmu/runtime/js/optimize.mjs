@@ -45,7 +45,8 @@ export function createPulmuOptimizer(module, {foldRegion = false, pruneStores = 
   const compiler = new Compiler(module);
   const base = 0x10000000n;
   return function optimize({ bytes, entries, maximum, longMode, shared, measure, hints, weights, installed,
-    tier: requested, windows, edges, atomicEpoch, inputHash, advice, callLoop, hotPath, pairCount, loopBody }) {
+    tier: requested, windows, edges, atomicEpoch, inputHash, advice, callLoop, hotPath, pairCount, loopBody,
+    fpFunctions: requestedFunctions }) {
     const report = (measure || loopBody) && compiler.measureNext();
     const start = performance.now();
     const width = longMode ? 64 : 32;
@@ -59,7 +60,8 @@ export function createPulmuOptimizer(module, {foldRegion = false, pruneStores = 
     if (windows) {
       const pages = windows.map(({delta,length}) => ({base:at(delta),length}));
       wasm = compiler.compileRegion(bytes, pages, edges.map(at), entries.map(at), maximum,
-        {shared,longMode,atomicEpoch,tier,installed:installed?.map(at),advice,weights,callLoop,hotPath,pairCount,foldRegion,pruneStores,arrayWalks,extendExit,frameCells,floatArms,loopBodies:loopBody || loopBodies,fpFunctions:hotPath && fpFunctions});
+        {shared,longMode,atomicEpoch,tier,installed:installed?.map(at),advice,weights,callLoop,hotPath,pairCount,foldRegion,pruneStores,arrayWalks,extendExit,frameCells,floatArms,loopBodies:loopBody || loopBodies,
+          fpFunctions:hotPath && (requestedFunctions || fpFunctions)});
     } else {
       cachedSteps=compiler.load(bytes, base, longMode, inputHash);
       wasm = compiler.compile(entries.map(at), maximum, {

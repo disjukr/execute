@@ -58,6 +58,7 @@ export function createProcessor(module, core, memory, maximum, location, options
         adaptiveBaseline: options.jit?.adaptiveBaseline ?? true,
         resumeTier1: options.jit?.resumeTier1 ?? false,
         loopBodies: options.jit?.loopBodies ?? false,
+        fpFunctions: options.jit?.fpFunctions ?? false,
         warmup, follow: "observed", deopt: true, pages: options.jit?.pages, trace: !!trace,
         onInstall: trace ? ({ms}) => { ++installed; installMs += ms; } : undefined });
       instances.set(key, machine);

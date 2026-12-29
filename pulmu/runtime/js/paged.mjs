@@ -520,6 +520,7 @@ export class PagedCpu {
         const ms = Number(unsigned(this.#engine.jitMetric(i, 8))) / 1e6;
         body.job.first = Math.min(body.job.first ?? ms, ms);
       }
+      if (body?.completions) row.functionCommits = Number(body.completions.value);
       if (row.pathTiming && retired)
         row.pathTiming = {...row.pathTiming, firstMs:Number(unsigned(this.#engine.jitMetric(i, 8))) / 1e6};
       result.push({ ...row, instance: i, calls, retired,
@@ -984,7 +985,9 @@ export class PagedCpu {
   #instantiate(module, optional, entry, profile = false) {
     if (optional && this.#unusable?.has(module)) return;
     try {
-      const { f, j, p, v } = new WebAssembly.Instance(module, { env: this.#env }).exports;
+      const exports = new WebAssembly.Instance(module, { env: this.#env }).exports;
+      const { f, j, p, v } = exports;
+      if (this.#measured && entry.path && exports.q) entry.completions = exports.q;
       // Both entries accept zero as an unhinted lookup. Only linked
       // calls can provide a label, after matching the installed PC.
       const run = j ?? f;
@@ -1595,6 +1598,8 @@ export class PagedCpu {
         ? second : undefined;
       const profile = this.#packPath(path.selected, roots, trim?.owner, trim && trim.visits / crosses);
       Object.assign(message, profile, {hotPath:true, forecast:path.forecast});
+      if (!this.#longMode && this.#options.fpFunctions)
+        message.fpFunctions = this.#options.fpFunctions;
       if (this.#paths) {
         this.#paths.pathEstimatedMs += path.forecast.costMs;
         this.#paths.pathSavingsMs += path.forecast.savedMs;
@@ -1938,6 +1943,7 @@ export class PagedCpu {
       }
       region.entries.set(pc, entry, false);
       const sample = this.#note(pc, tier, path ? "path" : "joined", run, size, layout);
+      if (sample?.body && entry.completions) sample.body.completions = entry.completions;
       if (sample && layout?.traceShape) {
         const {traceShape} = layout;
         // Distinguish different paths published at the same head. Keep

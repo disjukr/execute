@@ -162,6 +162,8 @@ export function createPulmuBaselineBroker(compile,notify=postPulmuUpdate) {
       const layout=request.windows.map(({delta,length})=>delta+":"+length);
       // Branch direction can select a different hot spine from the
       // same immutable inputs and labels. Keep these jobs distinct.
+      if (request.fpFunctions && (request.tier!=="tier2" || longMode || !request.hotPath ||
+          (request.fpFunctions!==true && request.fpFunctions!=="count"))) return finish();
       if (request.loopBody && (request.tier!=="tier2" || !longMode || request.hotPath ||
           request.callLoop || request.windows.length!==1 || entries.length!==1 ||
           request.edges.length || request.weights?.length!==1)) return finish();
@@ -173,7 +175,8 @@ export function createPulmuBaselineBroker(compile,notify=postPulmuUpdate) {
         ? [request.loopBody ? "body-"+request.loopBody : request.callLoop ? "paths" : "path",request.pairCount??0,
           request.weights.join(","),request.advice.join(",")].join("/")
         : request.callLoop ? "loop" : "region";
-      const key=[path,page.key,+!!request.atomicEpoch,layout.join(","),entries.join(","),
+      const variant=request.fpFunctions ? path+"/fp-"+request.fpFunctions : path;
+      const key=[variant,page.key,+!!request.atomicEpoch,layout.join(","),entries.join(","),
         request.edges.join(","),installed?.join(",")].join("/")+profile;
       const baseline=request.tier==="tier1";
       job.ticket=compile({...request,kind:"pulmuPageCompile",key,tier:baseline?"tier1":"tier2",
