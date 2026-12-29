@@ -9,7 +9,11 @@ fn cycle_routes(
   primary : Array[Int32],
   limit : Int32,
 ) -> Array[Array[Int32]] {
-  let only = [primary]
+  // A weighted component has no distinguished linear trace. Its
+  // stack starts with an unknown continuation. Each such return
+  // must have one observed target and is guarded during lifting.
+  let component = primary.is_empty()
+  let only = if component { [] } else { [primary] }
   if limit <= 1 || primary.length() == blocks.length() {
     return only
   }
@@ -20,8 +24,12 @@ fn cycle_routes(
     }
     labels[b.pc] = i
   }
-  let tail = blocks[primary[primary.length() - 1]].steps
-  let latch = tail[tail.length() - 1].next
+  let latch = if component {
+    0UL
+  } else {
+    let tail = blocks[primary[primary.length() - 1]].steps
+    tail[tail.length() - 1].next
+  }
   let choices : Array[(Int32, Array[Int32])] = []
   let extended = limit > 3
   let mut left = if extended { 384 } else { 128 }
@@ -60,7 +68,9 @@ fn cycle_routes(
         return
       }
       if next == blocks[0].pc {
-        if pending.is_empty() && last.next == latch && trail != primary {
+        if pending.is_empty() &&
+          (component || last.next == latch) &&
+          trail != primary {
           choices.push((count, trail))
         }
       } else if pending.length() < 3 {
@@ -68,8 +78,16 @@ fn cycle_routes(
         follow(next)
       }
     } else if @cfg.returns(last) {
-      if pending.pop() is Some(pc) && b.successors.contains(pc) {
-        follow(pc)
+      let continuation = match pending.pop() {
+        Some(pc) => if b.successors.contains(pc) { Some(pc) } else { None }
+        None => if component && b.successors is [pc] { Some(pc) } else { None }
+      }
+      if continuation is Some(pc) {
+        if component && pc == blocks[0].pc && pending.is_empty() {
+          choices.push((count, trail))
+        } else {
+          follow(pc)
+        }
       }
     } else if @cfg.two_targets(b) {
       // Explore both literal paths, without executing either one.
@@ -79,7 +97,7 @@ fn cycle_routes(
       follow(next)
     }
   }
-  visit(0, [], [latch], 0, [])
+  visit(0, [], if component { [] } else { [latch] }, 0, [])
   // Limit additional compilation to the shortest verified alternatives.
   while only.length() < limit {
     let mut best = None
@@ -220,6 +238,19 @@ pub fn float_cycle(
   edges : Array[@ir.LoopEdge],
   limit~ : Int32 = 1,
 ) -> FloatLeaf? {
+  if limit == 16 &&
+    !blocks.is_empty() &&
+    blocks[0].root &&
+    blocks.length() <= 48 &&
+    (edges.is_empty() || edges.last() is Some({ transfer: Return, .. })) &&
+    blocks.any(b => b.steps.any(s => s.x87 is Some(_))) &&
+    blocks.any(b => b.steps.last() is Some(s) && @cfg.call(s)) &&
+    blocks.any(b => b.steps.last() is Some(s) && @cfg.returns(s)) {
+    // At most eight complete alternatives and one pass over a
+    // bounded set of private labels. The precise graph is unchanged.
+    let choices = cycle_routes(blocks, [], 8)
+    return lift_cycles(blocks, choices, 13)
+  }
   guard !edges.is_empty() &&
     edges.length() <= blocks.length() &&
     edges.length() <= 16 &&
@@ -267,10 +298,20 @@ pub fn float_cycle(
   let count = match limit {
     4 => 3
     5 => 7
-    6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 => 20
+    6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 => 20
     _ => limit.min(3)
   }
   let paths = cycle_routes(blocks, primary, count)
+  lift_cycles(blocks, paths, if limit == 16 { 13 } else { limit })
+}
+
+///|
+fn lift_cycles(
+  blocks : Array[@cfg.Block],
+  paths : Array[Array[Int32]],
+  limit : Int32,
+) -> FloatLeaf? {
+  let entry = blocks[0].pc
   while !paths.is_empty() {
     let (g, state) = begin_leaf(
       Map([]),

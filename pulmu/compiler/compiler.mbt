@@ -518,6 +518,12 @@ pub fn compile(
     }
   }
   let cache = if keep && series is None { worker } else { None }
+  let call_state = if private_path { (path_kind >> 27) & 3 } else { 0 }
+  // A closed component already supplies its pages. In state 2 the
+  // page bit extends the cycle pass index.
+  let cycle_limit = 1 +
+    ((path_kind >> 29) & 7) +
+    (if call_state == 2 && (path_kind & 67108864) != 0 { 8 } else { 0 })
   product.bytes = if blocks.is_empty() {
     b""
   } else {
@@ -534,20 +540,20 @@ pub fn compile(
       prune_stores=private_path && (path_kind & 2048) != 0,
       array_walks=(path_kind & 4096) != 0,
       loop_bodies=if tier == 2 { (path_kind >> 17) & 127 } else { 0 },
-      // State 2 consumes the primary edges of a verified call
-      // loop. A request can also select a different observed path.
+      // Older cycle passes require a verified primary chain.
+      // Region mode can reconstruct its own from a closed weighted CFG.
       float_functions=if tier == 2 &&
-        (((path_kind >> 27) & 3) != 2 || layout is Ready(_)) {
+        (
+          call_state != 2 ||
+          layout is Ready(_) ||
+          (cycle_limit == 16 && route is Some(_))
+        ) {
         (path_kind >> 24) & 3
       } else {
         0
       },
-      call_state=if private_path { (path_kind >> 27) & 3 } else { 0 },
-      // A verified call loop already supplies its pages. Only for
-      // this layout does bit 26 extend the cycle pass index.
-      cycle_limit=1 +
-        ((path_kind >> 29) & 7) +
-        (if ((path_kind >> 26) & 7) == 5 { 8 } else { 0 }),
+      call_state~,
+      cycle_limit~,
       function_pages=if private_path &&
         (path_kind & 67108864) != 0 &&
         ((path_kind >> 27) & 3) != 2 {
