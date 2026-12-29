@@ -164,6 +164,8 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - 같은 녹화와 Tier 1에서 수집한 `--loop-profile FILE --leaf-site 0x569a92`를 지정하고 `--lengths 57,78,99,124,143`로 제한한다. [일반 경로](tier2/trace/hot_path.mbt)가 진입 시 검사하는 호출자 예산을 포함해 38명령이 필요하다. [비교 도구](bench/leaf.mjs)는 36명령 호출처럼 양쪽이 같은 예산으로 실행할 수 없는 입력을 거부한다. [관측과 프레임 비교](PROGRESS.md#vector-entry-254).
 - 실험용 `jit.fpFunctions`를 켜면 비동기 컴파일 중인 PE32 경로에서 전체 함수 본문을 시도한다. `"count"`는 상세 추적에서 반환까지 완료한 횟수를 `functionCommits`로 기록한다. [워커 검사](../lib/tests/pulmu-workers.mjs)에서 일반 작업·함수 작업·계측 작업의 분리와 실행 모드 검증을 확인한다. 기본값은 꺼져 있다.
 
+- [두 게임 비교](PROGRESS.md#vector-games-255)는 `paths` 자동 승급에서 함수 옵션만 바꾸고 `installedLoops`의 진입점·형태·용량·시각을 대조한다. 별도의 `"count"` 추적에서 `pulmu.json`의 `functionCommits`와 주행 중 [진입점별 CPU 표본](../dev/pulmu-body-times.mjs)을 확인한다. 설치 로그만으로 완료 횟수를 추정하지 않는다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
