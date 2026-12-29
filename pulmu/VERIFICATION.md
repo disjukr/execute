@@ -122,6 +122,13 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 
 [검사·측정 결과](PROGRESS.md#whole-loop-247)는 008·012·014·016에서 매 명령의 상태와 이어서 남은 구간의 결과까지 확인했다. 이 경로의 직접 Wasm 구현은 비교용이다.
 
+### 단일 루프 승급과 설치
+
+- [PagedCpu](runtime/js/paged.mjs)는 비동기 `hotPaths` 작업에서 `loopBodies: true`일 때 AMD64의 단일 공개 헤더를 검사한다. 기존 T1의 완료·역방향 횟수와 메모리 요약, 승급 예산과 CPU 표본을 쓴다. 배포 기본은 꺼져 있다. 별도의 일반 페이지 승급은 필요하지 않다.
+- [워커](runtime/js/optimize.mjs)는 받은 코드에서 단일 블록과 새 본문을 모두 증명해야 설치할 수 있다. [브로커](tier1/baseline/broker.mjs)는 다른 분기 기록 및 일반 영역의 작업을 구분한다. 설치하기 직전에 세대와 T1 소유자를 확인하고, 느리면 기존 시험 정책에 따라 첫 진입을 원래 T1에 돌린다.
+- [단위 검사](../lib/tests/pulmu-moonbit.mjs) `a private self loop`는 활성·비활성, 증명 실패, 대기 중 매핑 회수, 요청·설치·첫 호출 시각, T1의 실제 전이 수와 재개 결과를 확인한다. [작업 구분 검사](../lib/tests/pulmu-workers.mjs) `single-loop proofs`는 서로 다른 입력과 불완전한 요청을 다룬다.
+- 상세 추적의 `cache: "loop"` 및 [pathTiming](../lib/browser/launch.ts)에서 요청·설치·첫 완료와 승급 전 횟수를 읽는다. 이 값은 설치한 모듈 전체에 해당한다. 상세 추적은 단독 매핑의 빠른 경로를 끈다. 정상 반복을 따로 세려면 계수 빌드에서 Wasm 인스턴스의 `q.value`를 커밋 후 읽는다. [실제 설치 결과](PROGRESS.md#self-loop-248).
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
