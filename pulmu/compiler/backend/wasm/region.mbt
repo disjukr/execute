@@ -1271,6 +1271,7 @@ pub fn emit(
   let mut sampled_arrays = 0
   let mut skipped_arrays = 0
   let mut vector_reductions = 0
+  let mut loop_packs = 0
   let mut record_paths = 0
   let mut record_blocks = 0
   let mut record_calls = 0
@@ -1584,7 +1585,15 @@ pub fn emit(
     let mut terminal = block.steps[block.steps.length() - 1]
     let link_depth = depth
     if body is Some(program) {
-      hoisted += c.loop_body(program, loop_bodies, block.pc)
+      let vectors = if (loop_bodies & 64) != 0 {
+        program.vectors(VECTOR_TEMPS)
+      } else {
+        None
+      }
+      if vectors is Some(v) {
+        loop_packs += v.packs.length()
+      }
+      hoisted += c.loop_body(program, loop_bodies, block.pc, vectors)
       forwarded_loads += program.forwarded
       reused_loads += program.reused
       dead_stores += program.eliminated
@@ -2555,6 +2564,7 @@ pub fn emit(
     mark(73, restricted_loops)
     mark(74, array_loops)
     mark(111, bodies.length())
+    mark(112, loop_packs)
     mark(75, aligned_arrays)
     mark(76, sampled_arrays)
     mark(77, skipped_arrays)

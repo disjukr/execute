@@ -272,7 +272,7 @@ function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret,arrayW
       info:{...(leafPath && {leafPath}),blocks:metrics.blocks,bytes:size,sha256:digest(wasm),compileMs,emitMs:metrics.emitMs,wasmMs:metrics.browserMs,
         ...(arrayWalks && {arrayLoops:metrics.arrayLoops}),
         ...(passes.loopBodies && {loopBodies:metrics.loopBodies,forwardedLoads:metrics.forwardedLoads,deadStores:metrics.deadStores,
-          reusedLoads:metrics.reusedLoads,hoisted:metrics.hoisted})}};
+          reusedLoads:metrics.reusedLoads,hoisted:metrics.hoisted,loopPacks:metrics.loopPacks})}};
   }
   const variants=["tier1","tier2","fixed"].map(build);
   const [first,current,pruned]=variants;
@@ -476,10 +476,15 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
   check(!(frameCells || deferTags) || (compare && pageLoop===undefined && (!pageCall || leafProfile)),
     "Compare x87 cells on a private path");
   check(!String(loopBodies).startsWith("count") || (!rounds && !warmup),"Count loop commits separately from timing");
-  check(!loopBaseline || (loopBodies && [true,"shared","window","fields","carry"].includes(loopBaseline)),"Unknown baseline loop body");
+  check(!loopBaseline || (loopBodies && [true,"shared","window","fields","carry","slp","slp-carry"].includes(loopBaseline)),"Unknown baseline loop body");
   check(!loopBodies || (compare && pageLoop!==undefined && !arrayWalks),"Compare loop bodies on a single page loop");
   check(!arrayWalks || (compare && pageLoop!==undefined),"Compare array walks on a single page loop");
-  check(!compare || (!costs && !inspect),"Compare code generators separately from diagnostic variants");
+  // A diagnostic pass comparison can use the same materialized
+  // compiler, execution module and snapshots. Its saved modules are
+  // named separately and neither warmup nor timing may run here.
+  const sameRuntime=compare===module && !rounds && !warmup;
+  check(!compare || (!costs && (!inspect || sameRuntime)),
+    "Compare code generators separately from diagnostic variants");
   check(["exclusive","shared","checked"].includes(mode),"Invalid memory policy");
   check(Number.isSafeInteger(rounds) && rounds>=0 && rounds<=10000 &&
     [repeats,warmup].every(x=>Number.isSafeInteger(x) && x>=0 && x<=100000) && repeats>0,"Invalid repeat count");

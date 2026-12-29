@@ -14,6 +14,8 @@ function loopBodyFlags(mode) {
     case "window": return flag | 4 | 8;
     case "fields": return flag | 4 | 8 | 16;
     case "carry": return flag | 4 | 8 | 16 | 32;
+    case "slp": return flag | 4 | 8 | 64;
+    case "slp-carry": return flag | 4 | 8 | 16 | 32 | 64;
     default: return 0;
   }
 }
@@ -96,7 +98,7 @@ export class Compiler {
       "profiledReadGroups","profiledWriteGroups","profiledSections","profiledChecksSaved",
       "singleGroups","singleSteps","singleReadsSaved","affineLoops","affineUnrolled",
       "traceCalls","traceX87","traceLoops","flagRecipes","recoveryOps","regionAddresses","regionLoads","regionAliasGuards","regionRanges","regionScans",
-      "regionExpressions","regionDeadNodes","regionBranches","loopBodies"];
+      "regionExpressions","regionDeadNodes","regionBranches","loopBodies","loopPacks"];
     let last;
     if (this.#vm.measureCompile) {
       // (module (import "e" "t" (func (param i32 i32))) (export "t" (func 0)))
@@ -191,7 +193,7 @@ export class Compiler {
     if (follow === "observed" && this.#profiles)
       vm.observeBranches(Number(across && paged && tier <= 2), Number(regroup));
     // Bits 3..9 count initial owner labels ahead of a borrowed suffix.
-    // Only explicit comparisons request the passes in bits 10..22.
+    // Only explicit comparisons request the passes in bits 10..23.
     const passes = (foldRegion === true ? 1024 : 0) |
       (pruneStores === true ? 2048 : 0) | (arrayWalks === true ? 4096 : 0) |
       (extendExit === true ? 8192 : 0) | (frameCells === true ? 16384 : 0) |

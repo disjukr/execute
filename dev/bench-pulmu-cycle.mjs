@@ -20,7 +20,7 @@ const {values,positionals}=parseArgs({allowPositionals:true,options:{
   "defer-tags":{type:"boolean"},"check-cuts":{type:"boolean"},"float-arms":{type:"boolean"},slots:{type:"boolean"},help:{type:"boolean"},
 }});
 if (values.help) {
-  console.log("node dev/bench-pulmu-cycle.mjs --runtime DIR [--compare-runtime DIR] [--array-walks | --loop-bodies | --count-loops] [--shared-loop | --loop-window] [--loop-pass fields|carry] [--loop-baseline private|shared|window|fields|carry] [--float-arms] [--frame-cells] [--defer-tags] [--check-cuts] --lengths N[,N...] [--fixed-lengths N[,N...]] "+
+  console.log("node dev/bench-pulmu-cycle.mjs --runtime DIR [--compare-runtime DIR] [--array-walks | --loop-bodies | --count-loops] [--shared-loop | --loop-window] [--loop-pass fields|carry|slp|slp-carry] [--loop-baseline private|shared|window|fields|carry|slp|slp-carry] [--float-arms] [--frame-cells] [--defer-tags] [--check-cuts] --lengths N[,N...] [--fixed-lengths N[,N...]] "+
     "[--loop-profile FILE --call-loop HEAD,SITE | --page-loop HEAD [--loop-profile FILE] | --page-call HEAD,RET[,RET...] [--loop-profile FILE --leaf-site PC]] [--calculation plane|triangle|vector|sweep|scan|stereo] [--native EXE] [--costs | --boundaries | --widths] [--limit TRIPS] [--memory exclusive|shared|checked] "+
     "[--rounds N] [--warmup N] [--repeats N] [--out FILE] [--slots] [--save-wasm NEW_DIR] RECORDING\n"+
     "With neither loop option, train the path on one Tier 1 pass. Times are ns per complete cycle or leaf call.\n"+
@@ -54,7 +54,7 @@ if (values.help) {
   if (values["shared-loop"]) options.loopBodies=values["count-loops"]?"count-shared":"shared";
   if (values["loop-window"]) options.loopBodies=values["count-loops"]?"count-window":"window";
   if (values["loop-pass"]!==undefined) {
-    if (!["fields","carry"].includes(values["loop-pass"])) throw Error("Unknown loop pass");
+    if (!["fields","carry","slp","slp-carry"].includes(values["loop-pass"])) throw Error("Unknown loop pass");
     options.loopBodies=(values["count-loops"]?"count-":"")+values["loop-pass"];
   }
   if (values["array-walks"]) options.arrayWalks=true;

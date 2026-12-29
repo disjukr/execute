@@ -8,6 +8,7 @@ fn loop_homes(
   plan : @optimize.LoopBody,
   scratch : Int32,
   carry : Bool,
+  vectors : @optimize.LoopVectors?,
 ) -> FixedArray[Int32] {
   let end = plan.nodes.length()
   let last = FixedArray::make(end, -1)
@@ -20,8 +21,16 @@ fn loop_homes(
   for (_, id) in plan.writes {
     retain(id, end)
   }
-  for store in plan.stores {
+  for i, store in plan.stores {
+    if vectors is Some(v) && v.packs.any(p => p.first <= i && i < p.first + 4) {
+      continue
+    }
     retain(store.value, end)
+  }
+  if vectors is Some(v) {
+    for id in v.inputs {
+      retain(id, end)
+    }
   }
   for id, read in plan.reads {
     if read is Indexed(_) {
@@ -29,7 +38,8 @@ fn loop_homes(
     }
   }
   for i = end - 1; i >= 0; i = i - 1 {
-    if last[i] >= 0 {
+    if last[i] >= 0 &&
+      !(vectors is Some(v) && v.outputs.contains(i + @ir.SLOTS)) {
       plan.nodes[i].each_input(id => retain(id, i))
     }
   }
@@ -50,6 +60,12 @@ fn loop_homes(
   }
   for i, node in plan.nodes {
     if homes[i] != 0 || last[i] < 0 || node is (Literal(_) | CodeAddress(_)) {
+      continue
+    }
+    if vectors is Some(v) && v.outputs.contains(i + @ir.SLOTS) {
+      // First defined just before commit, with no earlier consumers.
+      homes[i] = next
+      next += 1
       continue
     }
     node.each_input(id => {
@@ -213,6 +229,7 @@ fn Code::loop_body(
   plan : @optimize.LoopBody,
   flags : Int32,
   pc : UInt64,
+  vectors : @optimize.LoopVectors?,
 ) -> Int32 {
   let mut lifted = 0
   let snapshot = if (flags & 4) != 0 {
@@ -266,7 +283,7 @@ fn Code::loop_body(
     c.loop_sample(s, 0, n)
   }
   let tiled = window is Some(_)
-  let homes = loop_homes(plan, scratch + tiled.to_int(), tiled)
+  let homes = loop_homes(plan, scratch + tiled.to_int(), tiled, vectors)
   if tiled {
     // Initial words are read only after all fixed spans and versions
     // are known. Each has its own home across the entire inner loop.
@@ -289,7 +306,9 @@ fn Code::loop_body(
   c.constants = Some(plan.nodes)
   let mut first = true
   for i, node in plan.nodes {
-    if homes[i] == 0 || (tiled && plan.cells.contains(@ir.SLOTS + i)) {
+    if homes[i] == 0 ||
+      (tiled && plan.cells.contains(@ir.SLOTS + i)) ||
+      (vectors is Some(v) && v.outputs.contains(@ir.SLOTS + i)) {
       continue
     }
     let id = @ir.SLOTS + i
@@ -321,13 +340,29 @@ fn Code::loop_body(
     }
     c.set(c.slot(homes[i]))
   }
+  if vectors is Some(v) {
+    c.loop_results(plan, v, homes)
+  }
   if snapshot is Some(s) {
     c.loop_claim(s, !first, window)
   }
   // All input versions and physical ranges now agree. Until we
   // publish, no transfer, helper or fault can leave the commit.
-  for store in plan.stores {
+  let mut pack = 0
+  let mut next = 0
+  for i, store in plan.stores {
+    if i < next {
+      continue
+    }
     c.get(c.slot(@ir.SLOTS + store.span))
+    if vectors is Some(v) && pack < v.packs.length() && i == v.packs[pack].first {
+      c.get(VECTOR_SOURCE + pack)
+      c.op(0xfd)
+      c.mem(0x0b, 0, store.offset)
+      pack += 1
+      next = i + 4
+      continue
+    }
     c.value(store.value)
     c.mem(
       match store.bytes {
