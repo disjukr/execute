@@ -339,6 +339,12 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [경로 열거](compiler/optimize/float_cycle.mbt)의 `feasible`은 관측한 경로에서 CALL·RET 자체로 순환이 끝나지 않아도 실제 CALL을 거쳐 대기 중인 반환이 모두 해소된 뒤 진입점으로 분기하면 그 경로를 다룬다. 한쪽은 즉시 진입점으로 돌아가고 다른 쪽은 추가 블록을 지나는 분기도 구분한다. 실제 PC와 선택한 경로의 예산을 확인하기 전에는 결과를 공개하지 않는다.
 - [IR 검사](compiler/optimize/float_cycle_wbtest.mbt)는 미복귀 호출, 다른 목적지와 길이가 다른 두 경로를 확인한다. [실행 검사](../lib/tests/pulmu-replay.mjs)의 `a weighted CALL leaves`는 0~3회 처리한 뒤 호출자의 종료 조건을 강제한다. 최종 이탈량과 PC, 참조 CPU 상태와 각 메모리 페이지를 대조한다. [실제 94회 비교](PROGRESS.md#caller-latch-291)는 같은 `--caller-entry`와 `--cycle-pass feasible --cycle-baseline feasible`로 두 빌드를 사용한다.
 
+### 중첩 루프에서 이탈할 때 복원하는 정수 플래그
+
+- [계산식 추출](compiler/optimize/leaf_recovery.mbt)은 모든 반환 경로에서 산술 플래그 6개를 모두 만들고 이전 플래그를 읽지 않는지 확인한다. 경로마다 SSA 번호가 달라도 연산과 입력 위치가 같으면 식을 공유한다. 부작용이나 새 예외가 가능한 계산은 옮기지 않는다. 이미 읽은 값과 분기마다 달라지는 값은 최대 네 개까지 보존한다.
+- [Wasm 생성](compiler/backend/wasm/float_leaf.mbt)은 `--cycle-pass restore`에서만 이 복원식을 시도한다. 결과 저장과 세대 검사가 끝난 뒤 입력을 확정한다. 다음 순환 준비 중 임시값이 바뀌어도 확정한 로컬은 덮어쓰지 않는다. 첫 순환이 실패하면 원래 플래그를 유지한다. 완료한 순환이 있으면 정밀 경로 합류와 무효화 양쪽에서 [공통 플래그 생성기](compiler/backend/wasm/region_flags.mbt)를 사용한다.
+- [IR 검사](compiler/optimize/float_cycle_wbtest.mbt)는 일부 경로의 이전 CF 의존성과 가드 사용을 거른다. [실행 검사](../lib/tests/pulmu-replay.mjs)의 `weighted PE32`는 실제 저장 뒤 코드 세대를 바꾸고 다음 순환의 읽기 실패도 강제한다. PC·완료량·플래그·x87·메모리와 재개 결과를 확인한다. [A01 독립 재생](PROGRESS.md#deferred-eflags-289)에서는 같은 빌드의 `feasible`을 대조군으로 쓴다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
