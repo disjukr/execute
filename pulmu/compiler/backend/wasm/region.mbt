@@ -914,18 +914,62 @@ pub fn emit(
         None => blocks.any(has_store)
       })
     )
+  // The checked footprint and the x87 graph come from exactly the
+  // same function. A traced path can include the caller and omit
+  // some interior labels. Only its verified entry page may fill them.
+  let (leaf, segments) = if try_leaf &&
+    !mapped &&
+    !batch &&
+    !across &&
+    (segments & @optimize.CS_LIMIT_GUARD) != 0 {
+    (@optimize.float_leaf(blocks, blocks[0].pc), segments)
+  } else if float_functions != 0 &&
+    optimize &&
+    paged &&
+    shared &&
+    versioned &&
+    deopt &&
+    pe32 &&
+    parameters == 0 &&
+    series is None &&
+    !mapped &&
+    !batch &&
+    image is Some(page) &&
+    loop_edges is Some(edges) &&
+    edges.last() is Some({ transfer: Exit, .. }) &&
+    edges.any(e => e.transfer is Return) &&
+    blocks[0].steps.any(s => s.x87 is Some(_)) &&
+    @trace.function_blocks(page, blocks[0].pc) is Some(raw) {
+    let (flat, mask, _) = @baseline.prepare_region(
+      raw,
+      page,
+      None,
+      flat_data=true,
+    )
+    if (mask & @optimize.CS_LIMIT_GUARD) != 0 &&
+      @optimize.float_leaf(flat, blocks[0].pc) is Some(program) {
+      (Some(program), segments | mask)
+    } else {
+      (None, segments)
+    }
+  } else {
+    (None, segments)
+  }
   let banks = if batch { memory_loop(blocks) } else { None }
   let stripes = banks.unwrap_or(Single)
   let c = Code::new(
     compact=true,
     epoch_global~,
-    leased=shared &&
-      versioned &&
+    leased=leaf is Some(_) ||
       (
-        (outline && short_access && blocks.length() >= 4) ||
+        shared &&
+        versioned &&
         (
-          split_repair &&
-          blocks.any(b => b.steps.any(step => step.x87 is Some(_)))
+          (outline && short_access && blocks.length() >= 4) ||
+          (
+            split_repair &&
+            blocks.any(b => b.steps.any(step => step.x87 is Some(_)))
+          )
         )
       ),
     shared~,
@@ -1028,6 +1072,16 @@ pub fn emit(
     c.set(BASE)
     c.lit(0UL)
     c.set(SIZE)
+  }
+  // The graph consumes its own inputs. All register, memory and
+  // physical x87 outputs are ready before the first commitment.
+  let preface = if leaf is Some(plan) {
+    c.sparse = Some(FixedArray::make(@ir.SLOTS, 1))
+    c.float_leaf(plan, blocks[0].pc, float_functions == 2)
+    c.sparse = None
+    c.bytes.length()
+  } else {
+    0
   }
   let dirty = c.plan_slots(
     blocks,
@@ -1186,22 +1240,7 @@ pub fn emit(
       }
     }
   }
-  // A checked return is available only after the segment pass.
-  // Share leases and the original block's precise failure route.
-  let leaf = if try_leaf &&
-    !mapped &&
-    !batch &&
-    !across &&
-    (segments & @optimize.CS_LIMIT_GUARD) != 0 &&
-    c.recipes is None &&
-    !(plans is Some(flow) && !flow[0].guards.is_empty()) {
-    @optimize.float_leaf(blocks, blocks[0].pc)
-  } else {
-    None
-  }
-  if leaf is Some(_) {
-    c.leased = true
-  }
+
   let order = match loop_edges {
     Some(edges) => forward_loop(blocks, edges.length())
     None => None
@@ -1545,11 +1584,7 @@ pub fn emit(
       c.raw(b"\x03\x40")
     }
     let depth = count - pos + 1 + cycle.to_int()
-    if index == 0 && leaf is Some(plan) {
-      c.float_leaf(plan, depth, traced || across, float_functions == 2)
-      forwarded_loads += plan.forwarded
-      reused_loads += plan.reused
-    }
+
     let mut branch = None
     // At an interior self edge the regular cycle emitter supplies
     // the backedge, local budget guard and loop-invariant motion.
@@ -2559,6 +2594,10 @@ pub fn emit(
     mark(18, pointer_loops)
     mark(28, mixed_blocks)
     mark(29, mixed_stack)
+    if leaf is Some(plan) {
+      forwarded_loads += plan.forwarded
+      reused_loads += plan.reused
+    }
     mark(30, forwarded_loads)
     mark(31, reused_loads)
     mark(32, path_count)
@@ -2647,6 +2686,7 @@ pub fn emit(
       None
     },
     summary~,
+    preface~,
     trip_counter=((loop_bodies & 2) != 0 && !bodies.is_empty()) ||
       (float_functions == 2 && leaf is Some(_)),
     route=if entry_layout &&

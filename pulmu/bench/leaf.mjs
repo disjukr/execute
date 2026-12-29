@@ -76,10 +76,16 @@ export function leafRequest(evidence,part,wide,maximum,head,site) {
 // Count exactly how far this private path should run on each call.
 // It may leave at one checked edge to the original page's Tier 1. No
 // other caller, new compilation or Tier 0 repair is part of the timing.
-export function leafUsage(module,roots,part,ranges,site) {
+export function leafUsage(module,roots,part,ranges,site,prefixes) {
   const path=pathShape(module,roots);
   check(path && path.head===roots[0] && !path.closed && path.labels.has(site),
     "Expected an open path with the sampled caller");
+  // The comparison includes the original open trace. It checks its
+  // entire spine's budget, including the observed caller after RET.
+  // Reject a shorter input here instead of trapping in the pair driver.
+  const minimum=path.blocks.slice(0,path.spine).reduce((n,b)=>n+b.steps,0);
+  check(ranges.every(w=>w.end-w.entry>=minimum),
+    "Invocation shorter than the sampled path budget ("+minimum+")");
   const sizes=new Map(path.blocks.map(b=>[b.pc,b.steps]));
   const exits=new Set();
   let retired=0,continuations=0;
@@ -89,6 +95,7 @@ export function leafUsage(module,roots,part,ranges,site) {
     while (i<end && sizes.has(part.pcs[i])) i+=sizes.get(part.pcs[i]);
     check(i<=end && i>entry,"Invalid leaf path boundary");
     retired+=i-entry;
+    prefixes?.push(i-entry);
     if (i<end) {
       exits.add(part.pcs[i]);
       continuations++;

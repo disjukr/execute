@@ -10,6 +10,44 @@ pub(all) struct SingleEntry {
 }
 
 ///|
+/// Close an acyclic leaf on the already subscribed code page. The
+/// sampled spine decides whether to try. It never supplies control
+/// flow or numerical assumptions for a branch that wasn't observed.
+/// This private graph doesn't add a single published entry.
+pub fn function_blocks(image : @ir.Image, entry : UInt64) -> Array[@cfg.Block]? {
+  guard entry - image.base < 4096UL else { return None }
+  let pages = Map([(image.base, image)])
+  let heads = Map([(entry, true)])
+  let queue = [entry]
+  let blocks = []
+  let mut remaining = 192
+  for i = 0; i < queue.length(); i = i + 1 {
+    guard i < 20 &&
+      remaining > 0 &&
+      observed_block(pages, heads, queue[i], remaining, i == 0) is Some(b) else {
+      return None
+    }
+    blocks.push(b)
+    remaining -= b.steps.length()
+    let last = b.steps[b.steps.length() - 1]
+    if @cfg.returns(last) {
+      continue
+    }
+    guard @cfg.fixed_target(last) is Some(_) || @cfg.two_targets(b) else {
+      return None
+    }
+    for pc in b.successors {
+      guard pc - image.base < 4096UL else { return None }
+      if !heads.contains(pc) {
+        heads[pc] = true
+        queue.push(pc)
+      }
+    }
+  }
+  Some(blocks)
+}
+
+///|
 /// Entry and block counters are hints. Recover every instruction from
 /// an immutable window and never let a count cross a known boundary.
 /// A prefix can stop before an unsupported step or a serializing event.

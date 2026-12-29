@@ -138,15 +138,14 @@ fn Code::leaf_present(c : Code, homes : LeafHomes, bit : UInt64) -> Unit {
 fn Code::float_leaf(
   c : Code,
   plan : @optimize.FloatLeaf,
-  depth : Int32,
-  closed : Bool,
+  entry : UInt64,
   count : Bool,
 ) -> Unit {
   c.publish_word()
   c.raw(b"\x02\x40")
-  // Only a fresh entry can use the function's initial stack proof.
-  c.get(FUEL)
-  c.get(BUDGET)
+  // Alternate page labels keep their existing guards and resume PC.
+  c.value(@ir.PC)
+  c.address(entry)
   c.raw(b"\x52\x0d\x00")
   let mut shortest = plan.counts[0]
   for n in plan.counts {
@@ -224,23 +223,23 @@ fn Code::float_leaf(
       Word(_, _) => ()
     }
   }
-  c.get(FUEL)
-  c.get(homes.count)
-  c.op(0x7d)
-  c.set(FUEL)
+
   if count {
     c.with_index(0x23, c.imported_globals())
     c.raw(b"\x42\x01\x7c")
     c.with_index(0x24, c.imported_globals())
   }
-  c.yield_if_spent(depth + 1)
-  if closed {
-    c.lit(1UL)
-    c.set(STOP)
-    c.with_index(0x0c, depth + 1)
-  } else {
-    // Look up the actual return PC in the ordinary page dispatcher.
-    c.with_index(0x0c, depth)
-  }
-  c.op(0x0b)
+  // Do not materialize the cold arm's frame inputs or save unchanged
+  // registers in its common epilogue. The return target is already in
+  // PC. Budget exhaustion takes precedence over the external transfer.
+  c.get(FRAME)
+  c.get(BUDGET)
+  c.get(homes.count)
+  c.raw(b"\x52\xad")
+  c.mem(0x37, 3, @ir.SLOTS * 8)
+  c.get(FRAME)
+  c.lit(0UL)
+  c.mem(0x37, 3, (@ir.SLOTS + 1) * 8)
+  c.get(homes.count)
+  c.raw(b"\x0f\x0b")
 }

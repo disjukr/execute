@@ -250,7 +250,8 @@ function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret,arrayW
       if (name==="tier1") transfer=pageTransfer(observed,body);
     }
     const artifact={...result,starts:result.starts.map(Number)};
-    const leafPath=pair && name==="tier2" && leafUsage(body,pair.roots,part,ranges,leaf.site);
+    const precisePrefixes=pair && metrics.floatLeaves?[]:undefined;
+    const leafPath=pair && name==="tier2" && leafUsage(body,pair.roots,part,ranges,leaf.site,precisePrefixes);
     if (pair && name==="tier1") {
       check(artifact.starts.length===pair.baseline.entries.length &&
         pair.baseline.entries.every(pc=>artifact.starts.includes(pc)),"Unexpected Tier 1 leaf entries");
@@ -268,8 +269,8 @@ function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret,arrayW
     }});
     const bindings=[{pc:head,base,module:body,bytes:size}];
     if (leafPath?.continuations) bindings.push({base,module:baseline.module,bytes:baseline.wasmBytes});
-    return {name,wasm,prepare,bindings,leafPath,
-      info:{...(leafPath && {leafPath}),blocks:metrics.blocks,bytes:size,sha256:digest(wasm),compileMs,emitMs:metrics.emitMs,wasmMs:metrics.browserMs,
+    return {name,wasm,prepare,bindings,leafPath,precisePrefixes,
+      info:{...(precisePrefixes ? {precisePath:leafPath} : leafPath && {leafPath}),blocks:metrics.blocks,bytes:size,sha256:digest(wasm),compileMs,emitMs:metrics.emitMs,wasmMs:metrics.browserMs,
         ...(arrayWalks && {arrayLoops:metrics.arrayLoops}),
         ...(passes.fpFunctions && {floatLeaves:metrics.floatLeaves,leafExits:metrics.leafExits,leafChecks:metrics.leafChecks,
           forwardedLoads:metrics.forwardedLoads,reusedLoads:metrics.reusedLoads}),
@@ -391,13 +392,29 @@ function dispatched(module,part,wide,desc,mode,id) {
 // retirement separately, after the last clock sample.
 function audit(module,part,wide,desc,mode,id,windows) {
   const cpu=bind(module,part,wide,id,desc,true,mode);
-  for (const w of windows) cpu.window(w,w.budget,w.expected,1);
+  // A separately proven function can complete the entire call or
+  // drop into the original spine. Check the exact allowed prefix
+  // per invocation. A summed count could hide the wrong continuation.
+  const usage=id.leafPath;
+  let previous=id.precisePrefixes && cpu.metrics();
+  for (const [i,w] of windows.entries()) {
+    cpu.window(w,w.budget,w.expected,1);
+    if (previous) {
+      const next=cpu.metrics(), retired=next.tier2-previous.tier2;
+      const length=w.end-w.entry;
+      const prefix=id.precisePrefixes[i];
+      check(next.jit-previous.jit===length &&
+        (retired===length || retired===prefix) &&
+        next.calls-previous.calls===(retired===length?1:2),
+        "Unexpected whole-function handoff at "+w.entry);
+      previous=next;
+    }
+  }
   const {calls,jit,tier2,repairs,misses,shortBudget,inputs,outputs}=cpu.metrics();
   const count=windows.reduce((n,w)=>n+Number(w.budget),0);
-  const usage=id.leafPath;
-  if (usage) check(!misses && !shortBudget && calls===windows.length+usage.continuations,
+  if (usage) check(!misses && !shortBudget && (previous || calls===windows.length+usage.continuations),
     "Unexpected call or repair in mixed-tier leaf");
-  check(jit===count && tier2===(usage?usage.retired:id.name==="tier1"?0:count) && repairs===0,
+  check(jit===count && (previous || tier2===(usage?usage.retired:id.name==="tier1"?0:count)) && repairs===0,
     "Dispatcher did not use the prepared "+id.name+" throughout the selected window");
   return {mode:id.name,calls,jit,tier2,repairs,misses,shortBudget,inputs,outputs};
 }

@@ -330,6 +330,7 @@ fn Code::finish(
   indexed : Array[@cfg.Block]?,
   summary~ : Array[Int32]? = None,
   trip_counter~ : Bool = false,
+  preface~ : Int32 = 0,
   route~ : (Map[UInt64, Int32], Array[@cfg.Block], Array[@ir.LoopEdge])? = None,
   regional~ : Bool = false,
   polls~ : Bool = false,
@@ -621,6 +622,18 @@ fn Code::finish(
     function.get(BUDGET)
     function.raw(b"\x50\x04\x40\x42\x00\x0f\x0b")
   }
+  // Independent whole functions have a small set of live inputs.
+  // A miss falls into the original prologue before any guest effect.
+  // Preserve the linked label across the prelude's use of SIZE.
+  if preface > 0 {
+    if indexed is Some(_) {
+      function.get(SIZE)
+      function.set(self.locals[PARAM])
+    }
+    for i in 0..<preface {
+      function.bytes.push(self.bytes[i])
+    }
+  }
   // Frame-backed slots read their current value at the use site.
   // Propagate a slot through every exit only when it can participate in
   // this region. A dirty slot can still be read at a side exit before
@@ -634,12 +647,18 @@ fn Code::finish(
       function.set(self.locals[VALUE + slot])
     }
   }
-  if indexed is Some(_) {
-    // Capture the label before SIZE becomes the write cache tag.
-    function.get(SIZE)
-    function.set(self.locals[PARAM])
+  if preface == 0 {
+    if indexed is Some(_) {
+      // Capture the label before SIZE becomes the write cache tag.
+      function.get(SIZE)
+      function.set(self.locals[PARAM])
+    }
+    function.bytes.append(self.bytes)
+  } else {
+    for i in preface..<self.bytes.length() {
+      function.bytes.push(self.bytes[i])
+    }
   }
-  function.bytes.append(self.bytes)
   let functions = Code::new()
   functions.op(total)
   functions.payload(function)
