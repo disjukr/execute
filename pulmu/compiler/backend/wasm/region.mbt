@@ -191,7 +191,9 @@ fn Code::step(
       } else {
         self.get(RANGE_ROOM)
         self.raw(b"\x50\x04\x40")
-        self.move_call(a, bytes, None, ptr + 1, depth + 1, indexed=false)
+        // The span probe already failed or ran out of room. Go
+        // straight to the adapter, which checks the current mapping.
+        self.move_call(a, bytes, None, ptr + 1, depth + 1, retry_lease=false)
         self.op(0x05)
         self.get(self.slot(array_pointer))
         self.set(self.slot(ptr))
@@ -423,7 +425,7 @@ fn Code::step(
         Some(store.value),
         ALIAS,
         depth + 1,
-        indexed=false,
+        retry_lease=false,
       )
       self.op(0x05)
       self.get(self.slot(array_pointer))

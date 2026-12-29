@@ -840,11 +840,12 @@ fn Code::move_call(
   depth : Int32,
   high~ : Int32? = None,
   indexed~ : Bool = true,
+  retry_lease~ : Bool = true,
   word~ : (Int32, Int32?)? = None,
   from_stack~ : @optimize.SavedWord? = None,
 ) -> Unit {
   c.publish_word()
-  let direct = indexed && bytes == 4 && c.low_index()
+  let direct = retry_lease && indexed && bytes == 4 && c.low_index()
   if direct {
     c.indexed_dword(a, store, result, word, from_stack)
   }
@@ -876,7 +877,7 @@ fn Code::move_call(
   } else {
     bytes.ctz() + (if store is Some(_) { 4 } else { 0 })
   }
-  c.move_calls.push((c.bytes.length(), index))
+  c.move_calls.push((c.bytes.length(), index, retry_lease))
   c.op(0)
   c.set(STOP)
   if store is None {

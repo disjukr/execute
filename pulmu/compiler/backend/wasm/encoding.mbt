@@ -55,7 +55,9 @@ priv struct Code {
   version_calls : Array[Int32]
   probe_calls : Array[Int32]
   lease_calls : Array[Int32]
-  move_calls : Array[(Int32, Int32)]
+  // Patch the imported move first. Only unguarded accesses may
+  // redirect it through a module-local lease probe.
+  move_calls : Array[(Int32, Int32, Bool)]
   mut range_reads : Int32
   mut range_scans : Int32
   mut outline : Bool
@@ -341,7 +343,7 @@ fn Code::finish(
   let move_index = probe_index + (!self.probe_calls.is_empty()).to_int()
   let mut imported = move_index
   let move_ids = FixedArray::make(10, -1)
-  for (offset, index) in self.move_calls {
+  for (offset, index, _) in self.move_calls {
     if move_ids[index] < 0 {
       move_ids[index] = imported
       imported += 1
@@ -386,7 +388,7 @@ fn Code::finish(
     None => 0
   }
   let reader_type = guard_type + 2 * guards.to_int()
-  let wrap = self.leased && self.move_calls.any(m => m.1 < 8)
+  let wrap = self.leased && self.move_calls.any(m => m.1 < 8 && m.2)
   let probe = !self.lease_calls.is_empty()
   let low = self.low_index()
   types.op(reader_type + (routes > 0).to_int())
@@ -486,8 +488,8 @@ fn Code::finish(
   }
   if wrap {
     let refs = FixedArray::make(8, -1)
-    for (offset, index) in self.move_calls {
-      if index >= 8 {
+    for (offset, index, retry) in self.move_calls {
+      if index >= 8 || !retry {
         continue
       }
       if refs[index] < 0 {
