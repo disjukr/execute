@@ -13,6 +13,7 @@ pub(all) enum LeafFlow {
 ///|
 priv struct LeafExit {
   used : UInt64
+  origins : FixedArray[(Int32, Int32)?]
   count : Int32
   writes : Array[(Int32, Int32)]
   stores : Array[LoopStore]
@@ -32,6 +33,7 @@ pub(all) struct FloatLeaf {
   pages : Array[LeafPage?]
   cache_pages : Bool
   resident_pages : Bool
+  pinned_spans : UInt64
   share_stamps : Bool
   arithmetic_inputs : FixedArray[Bool]?
   outputs : Array[LeafOutput]
@@ -807,6 +809,7 @@ fn LeafBuilder::finish_path(g : LeafBuilder, state : LeafState) -> LeafFlow {
   let index = g.exits.length()
   g.exits.push({
     used: state.used,
+    origins: state.origins,
     count: state.count,
     writes,
     stores: state.stores,
@@ -891,6 +894,33 @@ fn leaf_operands(nodes : Array[@ir.Node]) -> FixedArray[Bool] {
 }
 
 ///|
+/// A PE32 address is invariant in the pinned reader if every completed
+/// arm returns its original low dword. The origin of a stack restore
+/// can prove this even through nested pushes, calls and returns. No
+/// load is hoisted, including pointers read from invariant addresses.
+fn LeafBuilder::pinned_spans(
+  g : LeafBuilder,
+  pages : Array[LeafPage?],
+  masks : Array[UInt64],
+) -> UInt64 {
+  let mut keep = 0UL
+  for i, s in g.spans {
+    let bit = 1UL << i
+    guard s.narrow && pages[i] is None && masks.all(m => (m & bit) != 0UL) else {
+      continue
+    }
+    match s.terms {
+      [] => keep = keep | bit
+      [(reg, 1UL)] if reg >= 0 &&
+        reg < @ir.PC &&
+        g.exits.all(e => e.origins[reg] == Some((reg, 0))) => keep = keep | bit
+      _ => ()
+    }
+  }
+  keep
+}
+
+///|
 fn LeafBuilder::finish_leaf(
   g : LeafBuilder,
   flow : LeafFlow,
@@ -900,6 +930,11 @@ fn LeafBuilder::finish_leaf(
 ) -> FloatLeaf? {
   guard leaf_outputs(g.exits) is Some(outputs) else { return None }
   let span_masks = if lazy_spans { g.branch_inputs() } else { [] }
+  let pages = if reuse > 0 {
+    leaf_pages(g.spans, g.reads, span_masks, reuse == 2)
+  } else {
+    []
+  }
   Some({
     nodes: g.v.nodes,
     spans: g.spans,
@@ -911,16 +946,17 @@ fn LeafBuilder::finish_leaf(
     span_masks,
     cache_pages: reuse >= 3,
     resident_pages: reuse >= 4,
-    share_stamps: reuse == 6,
+    share_stamps: reuse >= 6,
     arithmetic_inputs: if reuse >= 5 {
       Some(leaf_operands(g.v.nodes))
     } else {
       None
     },
-    pages: if reuse > 0 {
-      leaf_pages(g.spans, g.reads, span_masks, reuse == 2)
+    pages,
+    pinned_spans: if reuse >= 7 && prefix is Some(_) {
+      g.pinned_spans(pages, span_masks)
     } else {
-      []
+      0UL
     },
     outputs,
     forwarded: g.forwarded,

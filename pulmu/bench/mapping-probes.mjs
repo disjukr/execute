@@ -27,6 +27,11 @@ function instrument(wasm) {
     if(i<open || i>commit) return line;
     if(i===open) return mark("attempts")+"\n"+line;
     if(i===commit) return mark("commits")+"\n"+line;
+    // The width check precedes the optional cached tag and both
+    // translation alternatives. This counts hits as well as misses.
+    if(line==="i64.gt_u" && lines[i-3]==="i64.const 4095" &&
+       lines[i-2]==="i64.and" && lines[i-1].startsWith("i64.const "))
+      return mark("bounds")+"\n"+line;
     if(line==="call $env.probe") return line+"\n"+mark("tagChecks",true);
     if(line==="i64.load32_u" && lines[i-7]==="global.get $env.lowPages")
       return line+"\n"+mark("indexChecks",true);

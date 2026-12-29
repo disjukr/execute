@@ -252,6 +252,12 @@ fn Code::float_leaf(
       }
     }
   }
+  if plan.pinned_spans != 0UL {
+    // Every completed arm assigns a positive count. A fresh entry
+    // through the precise path starts a new lifetime for all pointers.
+    c.lit(0UL)
+    c.set(homes.count)
+  }
   if plan.prefix is Some(_) {
     c.raw(b"\x03\x40\x02\x40")
   }
@@ -301,13 +307,41 @@ fn Code::float_leaf(
   }
   let ready = FixedArray::make(plan.nodes.length(), false)
   if plan.prefix is Some(p) {
+    let pinned = plan.pinned_spans
+    if pinned != 0UL {
+      // Check invariant addresses and their pairwise disjointness on
+      // the first trip only. No data or stamp survives publication.
+      c.get(homes.count)
+      c.raw(b"\x50\x04\x40")
+      c.loop_spans(
+        plan.spans,
+        Some(snapshot),
+        None,
+        definitions=Some((plan, ready)),
+        opening=Some(pinned),
+        fail=1,
+      )
+      c.op(0x0b)
+      for i = 0; i < n; i = i + 1 {
+        if (pinned & (1UL << i)) != 0UL {
+          c.loop_sample(snapshot, i, i + 1)
+        }
+      }
+    }
+    // Every changing pointer still checks conflicts with all fixed
+    // writers, even if it was numbered before them.
     c.loop_spans(
       plan.spans,
       Some(snapshot),
       None,
       anchors=Some(plan.reads),
       definitions=Some((plan, ready)),
-      opening=initial,
+      opening=if pinned == 0UL {
+        initial
+      } else {
+        Some(initial.unwrap_or(0xffffffffffffffffUL) & pinned.lnot())
+      },
+      opened=pinned,
     )
     c.leaf_guards(plan, p.guards, ready, 0)
     if p.extra >= 0 {
