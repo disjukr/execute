@@ -48,7 +48,7 @@ export function pathTraining(module,part,wide,desc,compare) {
   const training={name:"training",prepare(_,maximum) {
     return pages(baseline(maximum,true),true);
   }};
-  function choose(maximum,rows) {
+  function choose(maximum,rows,seed) {
     const candidates=new Map();
     // Locate the next *entered* body on the recorded path, skipping
     // labels executed entirely inside a baseline. Each replay baseline
@@ -73,6 +73,21 @@ export function pathTraining(module,part,wide,desc,compare) {
       if (crossings>=4 && crossings*4>=rows.get(head).entries*3) rows.get(head).peer=site;
     }
     seeds.sort((a,b)=>b.count-a.count);
+    if (seed) {
+      // A previous optimization can enter a block that is internal
+      // to this replay's single-page baseline. Select it only if the
+      // recorded PCs and the baseline agree on the actual handoff.
+      const {head,site}=seed;
+      const row=rows.get(head);
+      if (!row || !rows.has(site) || page(head)===page(site)) return;
+      let count=0;
+      for (let i=0;i+row.size<part.retired;i++)
+        if (part.pcs[i]===head && part.pcs[i+row.size]===site) count++;
+      count=Math.min(count,row.visits,rows.get(site).visits);
+      if (count<4) return;
+      seeds.length=0;
+      seeds.push({head,site,count,entries:row.entries});
+    }
     for(const {head,site,count,entries:entered} of seeds.slice(0,16)) {
       const base=page(head), chunks=new Map(), selected=[];
       const pool=new Map();
@@ -84,7 +99,7 @@ export function pathTraining(module,part,wide,desc,compare) {
       }
       if (!collect(head) || !collect(site)) continue;
       const owners=new Set(pool.keys());
-      expandTransfers(pool,rows.get(head),rows.get(site),collect);
+      if (!seed?.pairOnly) expandTransfers(pool,rows.get(head),rows.get(site),collect);
       const sorted=[rows.get(head),rows.get(site),...[...pool.values()]
         .filter(row=>row.pc!==head && row.pc!==site).sort((a,b)=>b.visits-a.visits)];
       for (const row of sorted) {

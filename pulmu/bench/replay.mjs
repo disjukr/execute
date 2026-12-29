@@ -248,7 +248,7 @@ export function bind(module, part, wide, id, desc, trace, mode="checked", observ
 
 // Subtract all single-instruction preload work, including completed
 // one-step blocks. Interior entries remain part of the same Tier 1 body.
-export function trainPath(module,part,wide,desc,memory,earlier,compare) {
+export function trainPath(module,part,wide,desc,memory,earlier,compare,seed) {
   const {training,choose}=pathTraining(module,part,wide,desc,compare);
   const run=bind(module,part,wide,training,desc,true,memory);
   const before=run.votes();
@@ -265,7 +265,7 @@ export function trainPath(module,part,wide,desc,memory,earlier,compare) {
     }
     if(!row.visits) rows.delete(pc);
   }
-  return earlier?earlyEntry(module,part,run.maximum,earlier,rows):choose(run.maximum,rows);
+  return earlier?earlyEntry(module,part,run.maximum,earlier,rows):choose(run.maximum,rows,seed);
 }
 
 export function sameState(actual,expected,label) {

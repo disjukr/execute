@@ -45,7 +45,7 @@ function fpProbe(fp,stats) {
   };
 }
 
-function decode(wasm) {
+export function disassemble(wasm) {
   // wasm2wat reads standard input as text on Windows.
   const dir=mkdtempSync(join(tmpdir(),"pulmu-cycle-"));
   const path=join(dir,"cycle.wasm");
@@ -61,7 +61,11 @@ function decode(wasm) {
   } finally {
     rmdirSync(dir);
   }
-  const lines=raw.trimEnd().split(/\r?\n/).map(x=>x.trim());
+  return raw.trimEnd().split(/\r?\n/).map(x=>x.trim());
+}
+
+function decode(wasm) {
+  const lines=disassemble(wasm);
   const first=lines.findIndex(x=>x.startsWith("(func $f "));
   const last=lines.findIndex(x=>/^\(func \$f\d+ /.test(x));
   check(first>0 && last>first && lines.at(-1)==='(export "f" (func $f)))',

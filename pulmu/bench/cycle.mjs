@@ -58,7 +58,7 @@ function selectedRanges(part,trips,lengths,limit) {
   return {counts,ranges};
 }
 
-function snapshots(reference,part,ranges,leaf) {
+export function snapshots(reference,part,ranges,leaf) {
   reference.path(true);
   const cursor=reference.cursor();
   let pos=-1, state;
