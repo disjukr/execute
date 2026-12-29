@@ -71,14 +71,21 @@ export function liveCpuAssets(runtime,compile=buildPulmuCompiler,log=console.log
         assets.set(name,Buffer.concat([shared,src.subarray(n)]));
     }
   }
-  if (changed) {
+  // A comparison can use another live build as its base. Keep one
+  // invalidation regardless of how many overlays were applied. Returning
+  // to the same compiler bytes cannot recover an older manifest's packs.
+  const disabled=Buffer.from("\ndelete pulmuManifest.pages;\n");
+  const source=assets.get("server-worker.js")??server;
+  let end=source.length;
+  while (end>=disabled.length && source.subarray(end-disabled.length,end).equals(disabled))
+    end-=disabled.length;
+  if (changed || end!==source.length) {
     // Old DLL code could contain precisely the bug under test. Remove
     // its page routes before the classic worker handles the first launch.
     // The process digest already separates the persistent tier-2 cache.
     if (!server.includes("const pulmuManifest = ")) throw Error("Missing Pulmu page manifest.");
-    assets.set("server-worker.js",Buffer.concat([assets.get("server-worker.js")??server,
-      Buffer.from("\ndelete pulmuManifest.pages;\n")]));
-    log("Live Pulmu CPU · compiler changed · using JIT for DLLs in this session");
+    assets.set("server-worker.js",Buffer.concat([source.subarray(0,end),disabled]));
+    log("Live Pulmu CPU · using JIT for DLLs in this session");
   } else log("Live Pulmu CPU · reusing matching DLL packs");
   return assets;
 }

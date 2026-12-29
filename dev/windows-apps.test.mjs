@@ -422,6 +422,14 @@ test("live CPU updates both worker prefixes and leaves host code and packaged fi
   }
   assert.equal(readFileSync(server,"utf8"),old+host);
   assert.equal(readFileSync(client,"utf8"),old+process);
+  const marker="\ndelete pulmuManifest.pages;\n";
+  for (const prefix of [current,old]) for (const count of [1,3]) {
+    file("assets/server-worker.js",prefix+host+marker.repeat(count));
+    for (const compiler of [empty,changed])
+      assert.equal(load(compiler).get("server-worker.js").toString(),current+host+marker);
+    assert.equal(readFileSync(server,"utf8"),prefix+host+marker.repeat(count));
+  }
+  file("assets/server-worker.js",old+host);
   file("assets/process-worker.js",current+process);
   assert(!load(empty).has("process-worker.js"));
   for (const name of ["server-worker.js","process-worker.js"]) {
