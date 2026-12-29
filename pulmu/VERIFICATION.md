@@ -231,6 +231,11 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - 진단용 `count-` 모드의 [완전한 호출 루프](compiler/backend/wasm/arm_counts.mbt)에만 분기 순서별 길이와 계수를 붙인다. 고정된 명령 수를 증명한 경우에만 사용한다. `r`은 최단 예산 통과, `s`는 마지막 쓰기·세대 검사 도달, `q`와 분기 계수는 성공적으로 끝난 뒤 증가한다. 승인되지 않은 쓰기나 선택만 하고 이탈한 반환을 완료로 세지 않는다.
 - [프로세스 수집기](runtime/js/paged.mjs)와 [구간 차분](../dev/pulmu-body-times.mjs)은 스레드와 본문 ID로 중복 진입점을 합친다. 명령 수가 같은 분기도 순서로 구분한다. [보고서 검사](../dev/report-pulmu.test.mjs)에서 누계 역행, 구성 변경, 분기 합과 총계 불일치, 없는 구간·교체와 이전 형식을 확인한다. [강제 이탈](../lib/tests/pulmu-replay.mjs)에서 소유권 획득 직전의 페이지 변경이 완료 계수에 들어가지 않는지 확인한다. [실주행 표](PROGRESS.md#triangle-arms-269)의 분기 번호는 해당 본문에서만 유효하다.
 
+### 연속 반복 안에서 고정된 매핑만 유지하는 조건
+
+- [호출 루프 생성기](compiler/backend/wasm/float_leaf.mbt)는 `--cycle-pass translations`에서 내부 반복에 처음 들어갈 때 태그를 지운다. [페이지별 조회](compiler/backend/wasm/array_walk.mbt)는 매번 폭을 확인하고 실제 PE32 페이지 번호와 필요한 권한이 모두 일치할 때만 물리 프레임과 잠금 주소를 재사용한다. 하나의 진입에서 태그를 재사용할 수 있는 범위는 페이지 서비스와 스케줄링이 없는 내부 반복까지다. [매핑 읽기 구간](../lib/browser/threads.js)은 매핑 작성자와 겹치지 않는다. 태그가 달라지거나 범위를 벗어나면 원래 조회·정밀 실행을 따른다.
+- [공유 경로](compiler/backend/wasm/loop_snapshot.mbt)는 반복마다 새 데이터와 세대를 읽고 쓰기 전 검증 뒤 잠금을 해제한다. 단독 실행은 하위 인덱스를 우선하며 조회가 실패한 구간에서만 이 태그를 사용한다. [차등 검사](../lib/tests/pulmu-replay.mjs)의 `count-translations`는 커밋 직후 다음 입력과 세대를 바꿔 두 번째 분기와 최종 프레임이 달라지는지 확인한다. 두 번째 반복에서 매핑 없는 페이지로 넘어가면 첫 반복과 정밀 실행의 일부 효과만 남아야 한다. 같은 본문에서 재매핑, 읽기 철회와 가드 실패도 검사한다. [동적 조회와 시간 비교](PROGRESS.md#cycle-translations-270)를 따로 진행한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
