@@ -69,7 +69,7 @@ node dev/bench-pulmu-cycle.mjs --runtime DIR --page-loop 0xec4c50 --lengths 155 
 
 ### 준비된 JIT와 직접 작성한 Wasm의 격차
 
-`--calculation plane|triangle|vector|scan|stereo`는 검증한 [계산 구현](bench/calculation.mjs)을 대조군과 같은 라운드에 넣는다. `--compare-runtime`을 함께 주면 같은 실행 모듈을 가진 두 컴파일러를 한 번에 비교한다. `--loop-profile`은 원래 추적의 `entries` 또는 [재생 보고서](../dev/replay-pulmu.mjs)에 저장된 `callLoop` 순서를 받는다. 같은 공개 PC 집합도 정렬 순서가 다르면 다른 모듈이 생성될 수 있다.
+`--calculation plane|triangle|vector|sweep|scan|stereo`는 검증한 [계산 구현](bench/calculation.mjs)을 대조군과 같은 라운드에 넣는다. `--compare-runtime`을 함께 주면 같은 실행 모듈을 가진 두 컴파일러를 한 번에 비교한다. `--loop-profile`은 원래 추적의 `entries` 또는 [재생 보고서](../dev/replay-pulmu.mjs)에 저장된 `callLoop` 순서를 받는다. 같은 공개 PC 집합도 정렬 순서가 다르면 다른 모듈이 생성될 수 있다.
 
 ```sh
 node dev/bench-pulmu-cycle.mjs --runtime BEFORE --compare-runtime AFTER --loop-profile PROFILE --call-loop 0x9cc130,0x9cec2b --lengths 58,79 --calculation plane --memory exclusive --rounds 52 --warmup 768 --repeats 192 --out plane.json A01.json
@@ -82,6 +82,15 @@ node dev/bench-pulmu-cycle.mjs --runtime BEFORE --compare-runtime AFTER --page-l
 - 13조건이면 26라운드마다 첫 순서를 한 칸씩 회전한 순방향과 역방향이 모두 한 번씩 나온다. `gap.clock`은 같은 인자 수의 빈 Wasm 호출과 시계 비용을 별도로 측정한다. `perTripNs`는 호출 묶음 수/순환 수를 곱한 값이다. 이를 빼서 비율을 보정하지 않는다. `--limit 1`과 연속 순환, 단독·공유 메모리를 각각 비교한다. 컴파일·설치·첫 호출·입력 복원·결과 검사는 준비 본문 측정에서 제외한다.
 - `inputSha256`, `groupsSha256`, 컴파일러와 각 본문·직접 Wasm의 `sha256`으로 입력·코드 일치 여부를 확인한다. `audit`은 실제 처리한 티어·호출 수·완료량을 확인한다. 직접 계산이 없거나 비용 분해 중이면 `gap`을 만들지 않는다. `--rounds 0`이면 직접 구현의 이름과 해시만 남긴다. 직접 구현은 검증한 정상 입력에서만 게스트의 결과와 일치한다. 사전 확인한 매핑·권한·정밀도, 동시 접근 조정, 도중 중단·예외·무효화와 복구 비용의 차이를 개별 실험에 기록한다.
 - `--fixed-lengths`는 호출 루프의 고정 Tier 2를 구성할 때만 쓰는 순환 길이다. 020에서 `--lengths 117 --fixed-lengths 58,117,340,341,346,347,352,353`으로 전체 그래프를 유지한 채 거리 상한 분기만 잰다. 선택한 길이는 모두 외부 입력 없이 완료한 실제 순환이어야 하며 측정 범위를 포함해야 한다. 전체와 부분에서 고정 코드 해시가 같은지 대조한다. `--fixed-lengths`를 생략하면 측정할 순환만으로 고정 그래프를 만든다.
+
+### A01에서 호출까지 포함한 상자 순회
+
+- `--calculation sweep --lengths 52,53,73,74,94,95,115,116,140,141,159,160`으로 [직접 작성한 순회](bench/sweep.wat)와 [상자 판정](bench/vector.wat)을 함께 검사한다. 별도 루프 지정 없이 해당 녹화의 준비된 Tier 1에서 순환을 찾는다. 직전 반환 결과로 한 노드를 전진하거나 하위 트리를 건너뛰고, 배열 길이·종류를 읽어 다음 상자를 고른다. 위치와 이동 벡터의 주소를 밀어 넣고 CALL, 판정, `RET 8`까지 마친다. 인덱스 종료, 다른 종류의 물체, 중첩 호출과 외부 응답이 있는 순환에는 이 기준을 사용하지 않는다.
+- 각 입력을 한 순환씩 실행해 두 갈래의 길이와 실제 반환값을 대조하고, 같은 구간을 묶어서도 프레임·비활성 x87 셀·전체 페이지·완료량을 검사한다. 묶음 안에서 덮인 저장까지 확인하려면 `--limit 1 --check-cuts`로 각 명령에서 이탈하고 재개한 결과를 비교한다. [테스트](../lib/tests/pulmu-replay.mjs)의 `vector call control`은 이전 적중과 실패, 인자와 복귀 주소의 실제 쓰기, 중간 분기와 메모리 겹침 거부를 포함한다. `pruning a weighted loop`는 고정 경로에서 제거한 진입점의 양쪽에 있는 조건 분기와 관측 횟수의 대응을 검사한다.
+
+```sh
+node dev/bench-pulmu-cycle.mjs --runtime DIR --lengths 52,53,73,74,94,95,115,116,140,141,159,160 --calculation sweep --memory exclusive --check-cuts --limit 1 --rounds 0 --warmup 0 --out sweep.json A01-022.json
+```
 
 ### 고정된 x87 셀과 정밀 복구
 

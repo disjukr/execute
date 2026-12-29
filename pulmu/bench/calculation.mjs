@@ -8,19 +8,24 @@ import {sameState} from "./replay.mjs";
 import {fetchWindow} from "./interval.mjs";
 import {assemble, directMemory, summary} from "./cycle.mjs";
 
+const vectorSteps=[36,57,78,99,124,143];
+const vectorInputs={box:12,radii:12,position:12,motion:12,factor:8};
 const calculations={
   plane:{wide:false,lengths:[58,79],reads:{planes:4,plane:16,position:12,motion:12,objects:4,index:4},writes:{stack:144}},
   triangle:{wide:false,lengths:[58,79,117,340,341,346,347,352,353],
     reads:{planes:4,plane:28,position:12,motion:12,objects:4,index:4,points:4,vertex:12,bound:4,cutoff:8,scale:4},
     writes:{stack:144,scratch:32}},
-  vector:{wide:false,lengths:[36,57,78,99,124,143],
-    reads:{box:12,radii:12,position:12,motion:12,factor:8},writes:{args:28}},
+  vector:{wide:false,lengths:vectorSteps,reads:vectorInputs,writes:{args:28}},
+  sweep:{wide:false,lengths:vectorSteps.flatMap(n=>[n+16,n+17]),
+    reads:{...vectorInputs,skip:4,count:4,nodes:4,kind:4},writes:{args:28}},
   stereo:{wide:true,lengths:[155],reads:{stepWord:8,pcm:8},writes:{phaseWord:8,output:32}},
   scan:{wide:true,lengths:[7],reads:{record:8},writes:{}},
 };
 function source(name) {
-  const text=readFileSync(new URL("./"+name+".wat",import.meta.url),"utf8");
-  return name==="plane" || name==="vector" ? source("extended")+"\n"+text : text;
+  const read=file=>readFileSync(new URL("./"+file+".wat",import.meta.url),"utf8");
+  if (name==="vector" || name==="sweep")
+    return [read("extended"),read("vector"),name==="sweep"?read(name):'(export "f" (func $vector))'].join("\n");
+  return name==="plane"?read("extended")+"\n"+read(name):read(name);
 }
 const normal=x=>Number.isFinite(x) && (x===0 || Math.abs(x)>=2**-126);
 function checked(op) {
@@ -212,19 +217,34 @@ function compute(context,name,layout,file,exposure) {
   const body=face?projectedFace():exposure?publication(source(name),exposure.flags,exposure.late):source(name);
   const spec=[];
   if (face) spec.push(...projectionLayout(part,head));
-  const vector=name==="vector";
-  if (name==="plane" || face || vector) {
+  const sweep=name==="sweep",vector=name==="vector";
+  if (name==="plane" || face || vector || sweep) {
     for (const {before,entry} of windows) {
       if ((before[FCW]&0xf3fn)!==0x3fn || (before[FSW]&0x38a0n)!==32n ||
-          before[FTW]!==0xffffn || (!vector && part.pcs[entry+13]!==head+21n))
+          before[FTW]!==0xffffn || (!vector && !sweep && part.pcs[entry+13]!==head+21n))
         throw Error("Expected masked, nearest 24-bit x87, empty stack and sticky precision");
     }
-    if (vector) {
-      const exits=[head+0xdcn,head+0x1aen];
-      if (!exits.includes(site) || !windows.every(w=>w.lengths.length===1 &&
+    if (vector || sweep) {
+      const fn=sweep?site:head;
+      const exits=[fn+0xdcn,fn+0x1aen];
+      if (sweep) {
+        for (const {entry,lengths} of windows) {
+          let at=entry;
+          for (const n of lengths) {
+            const setup=part.pcs[at+2]===head+4n?17:16;
+            if (part.pcs[at]!==head || (setup===16 && part.pcs[at+2]!==head-0x35n) ||
+                part.pcs[at+setup-1]!==head-5n ||
+                part.pcs[at+setup]!==site || !exits.includes(part.pcs[at+n-1]) ||
+                !vectorSteps.includes(n-setup))
+              throw Error("Expected one traversal through the box test");
+            at+=n;
+          }
+        }
+        spec.push("(global $head i32 (i32.const "+head+"))","(global $callee i64 (i64.const "+site+"))");
+      } else if (!exits.includes(site) || !windows.every(w=>w.lengths.length===1 &&
           exits.includes(part.pcs[w.entry+w.lengths[0]-1])))
         throw Error("Expected one vector call and return");
-      const address=operandAt(part,head+0x41n,[0xdd,0x05]);
+      const address=operandAt(part,fn+0x41n,[0xdd,0x05]);
       spec.push("(global $halfAddress i64 (i64.const "+address+"))");
     } else spec.push("(global $site i32 (i32.const "+site+"))",
       "(global $return i32 (i32.const "+(head+21n)+"))",source("sub32"));
@@ -248,17 +268,22 @@ function compute(context,name,layout,file,exposure) {
   const verify={...proof.imports,mul:checked((a,b)=>a*b),sum:checked((a,b)=>a+b),div:checked((a,b)=>a/b)};
   const validator=new WebAssembly.Instance(new WebAssembly.Module(make(true)),{env,verify}).exports.f;
   for (const w of windows) {
-    if (face) {
+    if (face || sweep) {
       // An equal total need not have taken the same branches in order.
       data.reset(w);
       let retired=0n;
       for (const length of w.lengths) {
         const n=BigInt(length);
         const done=validator(0n,0n,0n,0n,n);
-        if (done!==n) throw Error("Unexpected projection path length");
+        if (done!==n) throw Error("Unexpected "+name+" path length");
         retired+=done;
+        if (sweep) {
+          const ret=part.pcs[w.entry+Number(retired)-1];
+          if (frame[0]!==BigInt(ret===site+0x1aen))
+            throw Error("Unexpected box test result at "+ret.toString(16));
+        }
       }
-      sameState({retired,frame,pages},w.expected,"triangle single trips @"+w.entry);
+      sameState({retired,frame,pages},w.expected,name+" single trips @"+w.entry);
       if (w.lengths.length===1 && retired===w.budget) continue;
     }
     data.reset(w);
@@ -277,7 +302,7 @@ function compute(context,name,layout,file,exposure) {
 
 export function calculation(name,file,exposure=false) {
   if (!Object.hasOwn(calculations,name)) throw Error("Unknown cycle calculation");
-  if (file && (name==="triangle" || name==="vector")) throw Error("No native control for "+name);
+  if (file && (name==="triangle" || name==="vector" || name==="sweep")) throw Error("No native control for "+name);
   return context=>{
     const rows=[compute(context,name,calculations[name],file)];
     if (exposure && name==="plane") for (const option of [

@@ -17,7 +17,7 @@
   (i64.store (i64.const 176) (i64.extend_i32_u
     (i32.lt_u (i32.add (local.get $sp) (i32.const 0x80000000)) (i32.const 16)))))
 
-(func (export "f") (param i64 i64 i64 i64 i64) (result i64)
+(func $vector (param i64 i64 i64 i64 i64) (result i64)
   (local $sp i32) (local $s i64) (local $p i64) (local $v i64) (local $b i64)
   (local $dx f32) (local $dy f32) (local $dz f32)
   (local $vx f32) (local $vy f32) (local $vz f32)

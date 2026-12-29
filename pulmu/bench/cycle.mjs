@@ -105,14 +105,30 @@ export function snapshots(reference,part,ranges,leaf) {
   });
 }
 
-// Pruning a PE32 call graph discards only nomination labels. The compiler
-// still decodes the same immutable pages and supplies every guard and exit.
-// A two-block scan can already be identical to its fixed path.
+// Prune nomination labels only. Neither transfer counts nor code
+// windows depend on the selected input's actual comparison results.
 function specialize(data,head,pcs) {
   const keep=data.entries.map(offset=>pcs.has(baseOf(head)+offset));
-  if (!data.callLoop || keep.every(Boolean)) return data;
-  check(keep[0] && keep[1] && !data.weights && !data.edges.length,"Expected unweighted call loop");
-  return {...data,entries:data.entries.filter((_,i)=>keep[i])};
+  if (keep.every(Boolean)) return data;
+  check(keep[0] && keep[1],"Missing a public crossing on the fixed path");
+  const entries=data.entries.filter((_,i)=>keep[i]);
+  if (data.callLoop) {
+    check(!data.weights && !data.edges.length,"Expected unweighted call loop");
+    return {...data,entries};
+  }
+  // Observed private loops use the ordinal of each root in both
+  // sections. Do not attach a dropped neighbour's votes to a RET.
+  const {advice,weights,pairCount}=data;
+  check(data.hotPath && advice?.length===keep.length && weights?.length===keep.length &&
+    advice.every((word,i)=>(word&4095)===i) &&
+    weights.every((word,i)=>(word&4095n)===BigInt(i)),"Unexpected private profile");
+  const targets=new Set(entries),edges=[];
+  for (let i=0;i<data.edges.length;i+=2)
+    if (targets.has(data.edges[i]) && targets.has(data.edges[i+1])) edges.push(data.edges[i],data.edges[i+1]);
+  const filter=(_,i)=>keep[i];
+  return {...data,entries,edges,pairCount:pairCount?keep.slice(0,pairCount).filter(Boolean).length:0,
+    advice:advice.filter(filter).map((v,i)=>(v&~4095)|i),
+    weights:weights.filter(filter).map((v,i)=>(v&~4095n)|BigInt(i))};
 }
 
 function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit,fixedLengths,options) {
