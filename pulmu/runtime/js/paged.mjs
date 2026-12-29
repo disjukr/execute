@@ -4,11 +4,13 @@ import { baselineProfile, bindEngine, keepPage } from "./engine.mjs";
 import { BaselineDemand } from "../../tier1/baseline/demand.mjs";
 import { expandTransfers, extendBoundaries, orderTransfers, TransferDemand } from "../../tier2/trace/demand.mjs";
 import { PathCandidates, pathShape, pathSource, pricePath, replacePath } from "../../tier2/promotion/candidates.mjs";
-import { FRAME_BYTES, PC, STOP, FAULT, LOCK, LOCK_MASK } from "./flat.mjs";
+import { FRAME_BYTES, PC, CODE_SELECTORS, DATA_BASES, STOP, FAULT, LOCK, LOCK_MASK } from "./flat.mjs";
 
 export const READ = 1, WRITE = 2, EXECUTE = 4, EXECUTE_FAULT = 10;
 const MASK = ~4095n;
 const NEXT = 1n, TRUNCATED = 2n, CODE_CHANGED = 9n, PROMOTE = 22n, DEOPT = 24n, GUARD = 25n, SPLIT = 26n, X87_GUARD = 27n;
+// On GUARD only, a specialization may report FACT + an entry budget bound.
+const FACT = 0x10000n;
 const unsigned = n => BigInt.asUintN(64, n);
 
 // A body can have many entry points. Attribute its cost once and
@@ -397,7 +399,8 @@ export class PagedCpu {
       this.#samples = [];
       const retry = () => ({exits:0, retired:0, retryMs:0});
       const repair = () => ({...retry(), eligible:0, recompiled:0, compileMs:0});
-      this.#retries = {budget:retry(), guard:{...repair(), restored:0}, split:repair(), x87:repair()};
+      const guard = {...repair(), restored:0, facts:0, redirected:0, available:0, short:0, attempts:0, tier1Retired:0, stalled:0, again:0};
+      this.#retries = {budget:retry(), guard, split:repair(), x87:repair()};
     }
     if (this.#warmup > 0 && (options.tier ?? 1) === 1) this.#baseline = options.baseline;
     this.#offload = this.#baseline?.offload && this.#warmGroups && options.deopt;
@@ -633,6 +636,9 @@ export class PagedCpu {
       }
     }
     result.guardRestored = this.#retries.guard.restored;
+    const g = this.#retries.guard;
+    Object.assign(result, {factExits:g.facts, factRedirected:g.redirected, factAvailable:g.available, factShort:g.short,
+      factAttempts:g.attempts, factRetired:g.tier1Retired, factStalled:g.stalled, factAgain:g.again});
     const replayKeys=["completedLoops","loopTrips","maxTrips","sampleRuns","sampleSteps",
       "sampleJumps","sampleBranches","sampleCalls","sampleReturns","sampleIndirect","sampleIndirectCalls",
       "sampleLoads","sampleStores","sampleGrouped","sampleStackOps","sampleCopies","sampleAddresses",
@@ -2179,6 +2185,53 @@ export class PagedCpu {
     ++this.#repairs;
   }
 
+  // Only a failed register fact can select a one-shot baseline. Neither
+  // a short slice nor a shared segment, memory or x87 precondition is
+  // a reason to try the same guard on another entry. Selection happens
+  // after the chain released its lease and before any link is updated.
+  #resumeBaseline(current, pc, epoch, budget, minimum, stats) {
+    const entry = current.entries.get(pc), base = pc & MASK;
+    const target = entry?.tier === 1 ? entry.bound ? {
+      run:entry.run, origin:this.#engine.boundValue(base,pc,true),
+      arg:this.#engine.boundValue(base,pc,false),
+    } : baselineBinding(entry, base) : entry?.baselines?.get(pc);
+    if (!target) return;
+    if (stats) ++stats.available;
+    // An unhinted lookup at a genuine public entry is sufficient.
+    // The CPU owns one execution mode, adapter, frame ABI and snapshot
+    // graph. Only the retained binding may supply a different origin.
+    // Always use the conservative poll period when code is mutable.
+    const slice = this.#env.epochAddress && budget > 64n ? 64n : budget;
+    if (slice < minimum) {
+      if (stats) ++stats.short;
+      return;
+    }
+    const f = this.frame;
+    // Flat-segment specialization is also used by the baseline.
+    if (!this.#longMode && ((f[CODE_SELECTORS] >> 32n) || f[DATA_BASES] ||
+        f[DATA_BASES+1] || f[DATA_BASES+2] || f[DATA_BASES+3])) return;
+    if (current.closed || current.epoch !== epoch || !this.#current(current, epoch) ||
+        current.entries.get(pc) !== entry || this.#space.epoch() !== epoch) return;
+    const run = target.run ?? target;
+    f[STOP] = f[FAULT] = 0n;
+    const n = unsigned(run(this.#frame, target.origin ?? base, epoch, target.arg ?? 0n, slice));
+    if (n > slice) throw Error("Baseline exceeded its retry budget");
+    if (stats) {
+      const body = this.#bodies.get(run);
+      const index = this.#samples.findLastIndex(row => row.body === body && row.pc === pc && row.tier === 1);
+      if (index < 0) throw Error("Missing baseline trace owner");
+      this.#engine.accountBaseline(index, n, Number(f[STOP]));
+      ++stats.attempts;
+      stats.tier1Retired += Number(n);
+      if (!n) ++stats.stalled;
+      if (f[STOP] >= DEOPT && f[STOP] <= X87_GUARD) ++stats.again;
+    }
+    if (n === slice && slice < budget && !f[STOP]) f[STOP] = NEXT;
+    // A refused entry may not lead immediately back to its owner.
+    if (!n && (!f[STOP] || f[STOP] === NEXT)) f[STOP] = DEOPT;
+    return n;
+  }
+
   #fetchFault(pc) {
     this.frame[STOP] = BigInt(EXECUTE_FAULT);
     this.frame[FAULT] = pc;
@@ -2191,7 +2244,8 @@ export class PagedCpu {
     if (budget < 0n || budget >= (1n << 64n)) throw new RangeError("Invalid instruction budget");
     if (advanced !== undefined && (advanced < 0n || advanced > budget))
       throw new RangeError("Invalid linked instruction count");
-    if (this.#pending.size) {
+    const installing = this.#pending.size > 0;
+    if (installing) {
       const epoch = this.#space.epoch();
       for (const [base, region] of this.#pending) {
         if (this.#regions.get(base) !== region) continue;
@@ -2210,10 +2264,11 @@ export class PagedCpu {
     // PC under the current lease, including any newly installed code.
     // Other stop reasons still need the precise original exit handler.
     let handback = advanced !== undefined && f[STOP] !== 0n;
-    if (!handback) f[STOP] = f[FAULT] = 0n;
+    if (!handback || (!budget && f[STOP] >= DEOPT && f[STOP] <= X87_GUARD)) f[STOP] = f[FAULT] = 0n;
     let retired = handback ? 0n : advanced ?? 0n;
     let blocked;
-    while (retired < budget) {
+    slice: while (retired < budget) {
+      const replaced = handback && installing;
       let epoch, n;
       if (handback) {
         // The host already tried the linked prefix. Process even a
@@ -2271,30 +2326,53 @@ export class PagedCpu {
         }
       }
       retired += n;
-      if (f[STOP] === DEOPT || f[STOP] === GUARD || f[STOP] === SPLIT || f[STOP] === X87_GUARD) {
-        // A typed chain can stop in a different module than its entry.
-        // The current PC and the exact remaining budget belong to that
-        // page. Neither the failing instruction nor its effects ran yet.
-        // A guard may land on an old snapshot even when the retry
-        // would stay on this page. Revalidate before any Tier 0 repair.
-        if (this.#env.epochAddress && this.#space.epoch() !== epoch) {
+      let attempted = false;
+      while (f[STOP] === DEOPT || f[STOP] === GUARD || f[STOP] === SPLIT || f[STOP] === X87_GUARD) {
+        // Epoch changes and an exhausted quantum take precedence over
+        // lookup. The committed PC may no longer have a live region.
+        const assumption = f[STOP] === GUARD && f[FAULT] > FACT && f[FAULT] <= FACT + 4096n;
+        if (retired > budget) throw Error("Invalid Pulmu deoptimization");
+        if (retired === budget || ((this.#env.epochAddress || assumption) && this.#space.epoch() !== epoch)) {
           f[STOP] = f[FAULT] = 0n;
-          continue;
+          continue slice;
         }
+        // The owner of a register assumption may be a different
+        // entry from both the chain head and the committed resume PC.
+        const fact = assumption && !attempted && typeof this.#engine.exitEntry === "function";
         const numeric = f[STOP] === X87_GUARD;
         const fallback = f[PC], split = numeric || f[STOP] === SPLIT, guard = f[STOP] !== DEOPT;
-        const source = split ? f[FAULT] : fallback;
+        const source = split ? f[FAULT] : fact ? unsigned(this.#engine.exitEntry()) : fallback;
         const at = fallback & MASK, current = this.#regions.get(at);
+        if (!current) throw Error("Missing Pulmu deoptimization page");
         if (guard) ++this.#misses;
         else ++this.#shortBudget;
-        if (!current || retired >= budget) throw Error("Invalid Pulmu deoptimization");
-        this.#activate(at, current);
         const retry = this.#retries?.[numeric ? "x87" : split ? "split" : guard ? "guard" : "budget"];
         const begin = (guard || retry) && performance.now();
+        let once;
+        if (fact) {
+          const owner = this.#regions.get(source & MASK);
+          if (!replaced && owner?.epoch === epoch && owner.entries.get(source)?.tier === 2) {
+            if (retry) {
+              ++retry.facts;
+              if (source !== fallback) ++retry.redirected;
+            }
+            if (this.#options.resumeTier1) {
+              once = this.#resumeBaseline(current, fallback, epoch, budget-retired, f[FAULT]-FACT, retry);
+            }
+          }
+          if (once === undefined && this.#space.epoch() !== epoch) {
+            f[STOP] = f[FAULT] = 0n;
+            continue slice;
+          }
+        }
+        if (once === undefined) {
+          if (assumption) f[FAULT] = 0n;
+          this.#activate(at, current);
+        }
         // A guard can follow successful blocks in the same chain.
         // Delay another attempt only if the failing entry itself
         // retired nothing. Never carry a delay past this CPU slice.
-        const stalled = guard && source === fallback && this.#linked &&
+        const stalled = !attempted && once === undefined && guard && source === fallback && this.#linked &&
           (!n || this.#engine.emptyEntry(fallback)) && current.entries.get(fallback);
         const repeated = stalled && blocked?.entry === stalled && blocked.pc === fallback &&
           blocked.epoch === epoch && blocked.reason === f[STOP];
@@ -2307,7 +2385,7 @@ export class PagedCpu {
           blocked = stalled ? {entry:stalled, pc:fallback, reason:f[STOP], epoch,
             visits:1, extra:0, pending:0, retry, record:undefined} : undefined;
         }
-        const resumed = unsigned(extra
+        const resumed = once ?? unsigned(extra
           ? this.#engine.retryBlock(fallback,budget-retired,extra)
           : this.#engine.runPage(budget-retired, guard ? -2 : -1, false));
         const same = f[STOP] === NEXT && f[PC] === fallback;
@@ -2317,7 +2395,7 @@ export class PagedCpu {
           if (!same && f[STOP] === NEXT) blocked.pending = extra - skipped;
         }
         let elapsed;
-        if (guard && resumed && f[STOP] !== CODE_CHANGED && this.#space.epoch() === epoch) {
+        if (!attempted && !replaced && guard && resumed && f[STOP] !== CODE_CHANGED && this.#space.epoch() === epoch) {
           const base = source & MASK, owner = this.#regions.get(base);
           if (owner) {
             elapsed = performance.now() - begin;
@@ -2333,7 +2411,15 @@ export class PagedCpu {
         }
         retired += resumed;
         n += resumed;
+        if (once !== undefined) {
+          // A second refusal, even after a store or a jump to another
+          // PC, goes directly to Tier 0. Never sample or repair the
+          // active Tier 2 as though it executed the baseline's work.
+          attempted = true;
+          continue;
+        }
         if (f[STOP] === TRUNCATED && current.code.length === 4096) this.#fetchFault(at + 4096n);
+        break;
       }
       if (f[STOP] === CODE_CHANGED) {
         if (this.#space.epoch() === epoch) this.invalidate();

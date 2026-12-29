@@ -56,6 +56,7 @@ export function createProcessor(module, core, memory, maximum, location, options
         versionedLocks: true, soleThread: privateCpu, execution,
         baseline: options.jit?.baseline, baselineStats, sampleClock:trace ? () => performance.now() : undefined,
         adaptiveBaseline: options.jit?.adaptiveBaseline ?? true,
+        resumeTier1: options.jit?.resumeTier1 ?? false,
         warmup, follow: "observed", deopt: true, pages: options.jit?.pages, trace: !!trace,
         onInstall: trace ? ({ms}) => { ++installed; installMs += ms; } : undefined });
       instances.set(key, machine);

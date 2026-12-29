@@ -109,6 +109,17 @@ fn Code::lookup(
         // Direct links bypass lookup entirely. Independently entered
         // blocks must prove the same assumptions or resume at this PC.
         c.raw(b"\x04\x40")
+        // A register fact is exclusive to the specializing tier. Give
+        // its independent caller a conservative entry cost. A baseline
+        // can split this straight line earlier but cannot cross the
+        // terminating guest branch. Otherwise allow an entire page.
+        let parts = flow[index].parts
+        let last = parts[parts.length() - 1]
+        let bound = if last.step.branches && last.end <= 4096 {
+          last.end
+        } else {
+          4096
+        }
         for fact in flow[index].guards {
           c.value(fact.slot)
           if fact.mask != 0xffffffffffffffffUL {
@@ -119,6 +130,10 @@ fn Code::lookup(
           c.raw(b"\x52\x04\x40")
           c.lit(25UL)
           c.set(STOP)
+          // GUARD has no guest fault address. Zero remains the generic
+          // segment or mapping guard, including older compiled modules.
+          c.lit(0x10000UL + bound.to_uint64())
+          c.set(FAULT)
           c.with_index(0x0c, depth + 4)
           c.op(0x0b)
         }

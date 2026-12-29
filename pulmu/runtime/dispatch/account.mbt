@@ -29,23 +29,43 @@ pub fn charge_short(slot : Int32, n : UInt64) -> Bool {
 }
 
 ///|
+fn trace_call(
+  tier : Int32,
+  sample : FixedArray[UInt64]?,
+  n : UInt64,
+  stop : Int32,
+) -> Unit {
+  counters[0] += 1UL
+  counters[tier] += n
+  if sample is Some(row) {
+    row[0] += 1UL
+    row[1] += n
+    row[2] = row[2].max(n)
+    if stop == 24 {
+      row[4] += 1UL
+    } else if stop is (25 | 26 | 27) {
+      row[3] += 1UL
+    }
+  }
+}
+
+///|
+/// A one-shot call is still a baseline call. Its old trace row lives
+/// independently of the link and of the current promotion trial.
+#export_name("accountBaseline")
+pub fn account_baseline(index : Int32, n : UInt64, stop : Int32) -> Unit {
+  if plan.trace {
+    trace_call(1, Some(records[index]), n, stop)
+  }
+}
+
+///|
 #export_name("account")
 pub fn account(slot : Int32, n : UInt64, stop : Int32) -> Unit {
   let entry = targets[slot].unwrap()
   entry.measure(slot, n)
   if plan.trace {
-    counters[0] += 1UL
-    counters[entry.tier] += n
-    if entry.sample is Some(row) {
-      row[0] += 1UL
-      row[1] += n
-      row[2] = row[2].max(n)
-      if stop == 24 {
-        row[4] += 1UL
-      } else if stop is (25 | 26 | 27) {
-        row[3] += 1UL
-      }
-    }
+    trace_call(entry.tier, entry.sample, n, stop)
   }
   if entry.remaining != 0UL {
     entry.remaining = @bounds.remaining(entry.remaining, n)

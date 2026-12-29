@@ -112,6 +112,12 @@
   (global $empty (mut i64) (i64.const -1))
   (func (export "emptyEntry") (param $pc i64) (result i32)
     (i64.eq (global.get $empty) (local.get $pc)))
+  ;; After a nonempty body $next can replace the local PC with -1.
+  ;; Keep the owner of that call separate from the committed resume PC.
+  (global $previousEntry (mut i64) (i64.const -1))
+  (func (export "exitEntry") (result i64)
+    (select (global.get $previousEntry) (global.get $empty)
+      (i64.eq (global.get $empty) (i64.const -1))))
   (global $lastEpoch (mut i64) (i64.const 0))
   (global $lastMapping (mut i64) (i64.const 0))
   (func (export "resetDispatch")
@@ -268,6 +274,7 @@
                   (i32.load8_u $state offset=44 (local.get $p)) (local.get $n))))))
           (br $edge)))
       (call $miss (local.get $previous) (local.get $pc) (local.get $epoch)))
+    (global.set $previousEntry (local.get $previous))
     (global.set $empty (select (local.get $pc) (i64.const -1) (i64.eqz (local.get $n))))
     (call $endLease (i64.sub (local.get $budget) (local.get $left)))
     (global.set $tick (local.get $tick))
