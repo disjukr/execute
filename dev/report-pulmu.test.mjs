@@ -58,6 +58,24 @@ test("body intervals keep actual work separate from timing samples and active bl
   assert.throws(()=>bodyTimes(run({entries:[{...final,pc:"8192"}],ms:2}),start),/counter identity/);
 });
 
+test("body intervals count completed function trips once even without timing samples",()=>{
+  const row={thread:"a",tier:"tier2",instance:1,bodyId:9,pc:"8200",functionCommits:14};
+  const snap=(entries,ms=2)=>runInNewContext("("+captureBodyTimes+")(input)",{
+    input:{session:"s",capturedMs:ms,threads:[],entries}});
+  const start=snap([{...row,functionCommits:10}],1);
+  const end=snap([row,{...row,pc:"8208",instance:2},{...row,bodyId:10,instance:3,functionCommits:1},
+    {...row,thread:"b",functionCommits:0},{...row,bodyId:12,functionCommits:undefined}]);
+  assert.deepEqual(bodyTimes(end,start).functions,[
+    {thread:"a",body:9,pcs:["8200","8208"],commits:4},
+    {thread:"a",body:10,pcs:["8200"],commits:1},
+    {thread:"b",body:9,pcs:["8200"],commits:0},
+  ]);
+  assert.throws(()=>bodyTimes(snap([row,{...row,functionCommits:13}]),start),/Inconsistent/);
+  assert.throws(()=>bodyTimes(snap([{...row,functionCommits:8}]),start),/cumulative/);
+  assert.throws(()=>bodyTimes(snap([{...row,bodyId:undefined}]),start),/Invalid/);
+  assert.equal(bodyTimes(snap([]),start).functions,undefined);
+});
+
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(),"pulmu-report-"));
   t.after(() => rmSync(root,{recursive:true,force:true}));

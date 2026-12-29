@@ -10,6 +10,10 @@ export function captureBodyTimes({session,capturedMs,threads,entries}) {
     })),
     counts:entries.filter(e=>e.calls!==undefined && (e.tier==="tier1" || e.tier==="tier2"))
       .map(e=>[e.thread,e.instance,e.tier,e.pc,+e.calls,+e.retired,+e.misses,+e.shortBudget]),
+    // The optional q global belongs to a body, even if several
+    // bindings refer to it. Keep it independent of timing samples.
+    functions:entries.filter(e=>e.functionCommits!==undefined)
+      .map(e=>[e.thread,e.bodyId,e.pc,e.functionCommits]),
     blocks:entries.flatMap(e=>(e.blockCounts??[]).map(([offset,size,visits,direction])=>
       [e.thread,e.bodyId,String((BigInt(e.pc)&-4096n)+BigInt(offset)),size,visits,direction])),
     entries:entries.filter(e=>e.timing && (e.tier==="tier1" || e.tier==="tier2")).map(
@@ -54,6 +58,32 @@ function intervalCounts(end,start) {
     if (visits) blocks.push({thread,body,pc,size,visits,taken});
   }
   return {work,blocks};
+}
+
+function intervalFunctions(end,start) {
+  // Count a body once and retain its observed labels. A replacement
+  // at the same PC gets a fresh counter and an independent identity.
+  function byBody(snapshot) {
+    const result=new Map();
+    for (const [thread,body,pc,total] of snapshot?.functions??[]) {
+      if (!Number.isSafeInteger(body) || !Number.isSafeInteger(total) || total<0)
+        throw Error("Invalid function completion count");
+      const key=thread+"/"+body;
+      const row=result.get(key);
+      if (row) {
+        if (row.total!==total) throw Error("Inconsistent function counter");
+        if (!row.pcs.includes(pc)) row.pcs.push(pc);
+      } else result.set(key,{thread,body,pcs:[pc],total});
+    }
+    return result;
+  }
+  const previous=byBody(start),functions=[];
+  for (const [key,{thread,body,pcs,total}] of byBody(end)) {
+    const commits=total-(previous.get(key)?.total??0);
+    if (commits<0) throw Error("Invalid cumulative function completions");
+    functions.push({thread,body,pcs,commits});
+  }
+  return functions;
 }
 
 // Linked calls are sampled at jittered intervals. Estimate the time
@@ -110,6 +140,8 @@ export function bodyTimes(end,start) {
     const counts=work.get([row.thread,row.tier,row.pc].join("/"));
     entries.push({...row,...counts,sampledNs:ns,estimatedMs:corrected*basis.factor,percent:100*corrected/basis.ns});
   }
+  const functions=intervalFunctions(end,start);
   return {fromMs:start?.capturedMs??0,toMs:end.capturedMs,totals,blocks,
+    ...(functions.length && {functions}),
     entries:entries.sort((a,b)=>b.estimatedMs-a.estimatedMs)};
 }
