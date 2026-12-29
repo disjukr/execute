@@ -1475,7 +1475,7 @@ pub fn emit(
       None
     }
     if array is Some(plan) {
-      c.open_array_walk(plan, block.steps.length())
+      c.start_array_walk(plan, block.steps.length())
     }
     if cycle {
       c.raw(b"\x03\x40")
@@ -1548,6 +1548,7 @@ pub fn emit(
     if array is Some(plan) {
       array_loops += 1
       c.block_budget(block.steps.length(), depth, checked is Some(_))
+      c.renew_array_walk(plan, block.steps.length())
       c.array_trip(plan, depth)
     } else if optimize && !short_access {
       let parts = if plans is Some(flow) {

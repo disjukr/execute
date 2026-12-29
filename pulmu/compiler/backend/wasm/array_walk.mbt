@@ -194,8 +194,43 @@ fn Code::array_cache(c : Code, walk : @optimize.ArrayWalk) -> Int32 {
 }
 
 ///|
+/// -1 requests a metadata-only probe at the next actual trip. Zero
+/// keeps the scalar path. Positive counts are byte positions certified
+/// for every range. A cold tag, split element or callback gets one
+/// retry after scalar execution can populate the cache. Do not probe
+/// at an exit or pre-fault the first byte of a later iteration.
+fn Code::start_array_walk(
+  c : Code,
+  walk : @optimize.ArrayWalk,
+  count : Int32,
+) -> Unit {
+  if walk.partial {
+    c.lit(0xffffffffffffffffUL)
+    c.set(RANGE_ROOM)
+    c.lit(1UL)
+    c.set(c.array_cache(walk) + 3)
+  } else {
+    c.open_array_walk(walk, count)
+  }
+}
+
+///|
+fn Code::renew_array_walk(
+  c : Code,
+  walk : @optimize.ArrayWalk,
+  count : Int32,
+) -> Unit {
+  if walk.partial {
+    c.get(RANGE_ROOM)
+    c.raw(b"\x42\x00\x53\x04\x40")
+    c.open_array_walk(walk, count)
+    c.op(0x0b)
+  }
+}
+
+///|
 /// No write moves across any access. A failed translation or a split
-/// sends this access and every remaining trip to the scalar adapters.
+/// sends the rest of this trip to the scalar adapters.
 fn Code::array_trip(
   c : Code,
   walk : @optimize.ArrayWalk,
@@ -285,6 +320,24 @@ fn Code::array_trip(
       c.op(0x7c)
       c.set(c.slot(span.pointer))
     }
+  }
+  if walk.partial {
+    c.get(RANGE_ROOM)
+    c.lit(walk.distance.to_uint64())
+    c.raw(b"\x56\x04\x7e")
+    c.get(RANGE_ROOM)
+    c.lit(walk.distance.to_uint64())
+    c.raw(b"\x7d\x05")
+    // Exhaustion of a proven range gives the next page one retry
+    // even if the previous one itself needed a warmup trip.
+    c.get(RANGE_ROOM)
+    c.get(cache + 3)
+    c.raw(b"\x84\x50\x04\x7e\x42\x00\x05")
+    c.get(RANGE_ROOM)
+    c.set(cache + 3)
+    c.raw(b"\x42\x7f\x0b\x0b")
+    c.set(RANGE_ROOM)
+    return
   }
   c.get(RANGE_ROOM)
   c.lit(walk.distance.to_uint64())
