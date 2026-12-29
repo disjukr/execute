@@ -9,8 +9,8 @@ import { buildCompilerImage } from "../pulmu/runtime/js/build.mjs";
 
 const root = resolve(import.meta.dirname, "../pulmu");
 const files = new Map([["/", ["text/html", "<!doctype html><title>Pulmu</title>"]]]);
-for (const file of ["compiler.mjs", "flat.mjs"])
-  files.set("/" + file, ["text/javascript", readFileSync(join(root, "runtime/js", file))]);
+for (const file of ["runtime/js/compiler.mjs", "runtime/js/flat.mjs", "tier2/specialize/function-options.mjs"])
+  files.set("/" + file, ["text/javascript", readFileSync(join(root, file))]);
 const targets = ["wasm", "wasm-gc"];
 for (const target of targets) {
   files.set("/" + target, ["application/wasm", buildCompilerImage(target)]);
@@ -35,8 +35,8 @@ const server = createServer((req, res) => {
 
 async function measure(targets, inputs) {
   if (!crossOriginIsolated) throw Error("Shared memory unavailable");
-  const { Compiler } = await import("/compiler.mjs");
-  const { FlatCpu } = await import("/flat.mjs");
+  const { Compiler } = await import("/runtime/js/compiler.mjs");
+  const { FlatCpu } = await import("/runtime/js/flat.mjs");
   const read = async name => new Uint8Array(await (await fetch("/" + name)).arrayBuffer());
   const rows = [];
   for (const target of targets) {

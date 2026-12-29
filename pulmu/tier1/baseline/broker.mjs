@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { pulmuFunctionBits } from "../../tier2/specialize/function-options.mjs";
 import { pulmuPageKey, samePulmuPage } from "../../runtime/memory/page-key.mjs";
 
 // The guest only yields to the worker message loop when a notification
@@ -162,15 +163,9 @@ export function createPulmuBaselineBroker(compile,notify=postPulmuUpdate) {
       const layout=request.windows.map(({delta,length})=>delta+":"+length);
       // Branch direction can select a different hot spine from the
       // same immutable inputs and labels. Keep these jobs distinct.
-      if (request.fpFunctions) {
-        const mode=request.fpFunctions;
-        if (request.tier!=="tier2" || longMode) return finish();
-        if (mode==="spine" || mode==="count-spine") {
-          if (!request.callLoop) return finish();
-        } else if (!request.hotPath ||
-          ![true,"count","loop","count-loop","local","count-local","retry","count-retry"].includes(mode))
-          return finish();
-      }
+      if (request.fpFunctions && (request.tier!=="tier2" || longMode ||
+          !pulmuFunctionBits(request.fpFunctions,request.hotPath,request.callLoop)))
+        return finish();
       if (request.loopBody && (request.tier!=="tier2" || !longMode || request.hotPath ||
           request.callLoop || request.windows.length!==1 || entries.length!==1 ||
           request.edges.length || request.weights?.length!==1)) return finish();

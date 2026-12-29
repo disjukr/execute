@@ -99,7 +99,7 @@ export function addPulmuCpu(assets, target = "wasm-gc") {
 export const pulmuWorkerModules = [
   "runtime/memory/page-key.mjs", "runtime/memory/page-cache.mjs", "runtime/profile/history.mjs",
   "tier2/promotion/profile.mjs", "tier3/pack/lookup.mjs", "runtime/js/pages.mjs",
-  "tier1/baseline/broker.mjs", "runtime/js/scheduler.mjs",
+  "tier2/specialize/function-options.mjs", "tier1/baseline/broker.mjs", "runtime/js/scheduler.mjs",
 ];
 
 function inlineModule(file) {
@@ -121,6 +121,8 @@ export function pulmuRunnerSources(processImage) {
     "tier2/promotion/candidates.mjs",
     "tier1/baseline/demand.mjs", "tier2/trace/demand.mjs", "runtime/js/paged.mjs",
   ].map(inlineModule);
+  // Keep shared pass selection in both generated programs and in the build key.
+  runtime[0] = inlineModule("tier2/specialize/function-options.mjs") + "\n" + runtime[0];
   const optimizer = read(join(import.meta.dirname, "optimize.mjs"));
   const build = createHash("sha256").update("pulmu:memory64:pages:v2")
     .update(processImage).update(runtime[0]).update(optimizer).digest("hex");

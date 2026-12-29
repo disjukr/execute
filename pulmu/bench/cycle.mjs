@@ -9,6 +9,7 @@ import {Compiler, VERSIONED_LOCKS} from "../runtime/js/compiler.mjs";
 import {createPulmuOptimizer} from "../runtime/js/optimize.mjs";
 import {bindEngine} from "../runtime/js/engine.mjs";
 import {pathShape} from "../tier2/promotion/candidates.mjs";
+import {pulmuCyclePasses} from "../tier2/specialize/function-options.mjs";
 import {decodeRecording, describePart, fetchWindow} from "./interval.mjs";
 import {bind, trainPath, loopTrips, sameState} from "./replay.mjs";
 import {loopVariants,recordedPageLoop,pageTransfer,importLimit} from "./call-loop.mjs";
@@ -525,13 +526,16 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
     fixedLengths.every(n=>Number.isSafeInteger(n) && n>=1 && n<=512)),"Expected fixed lengths on a call loop");
   check(!(frameCells || deferTags) || (compare && pageLoop===undefined && (!pageCall || leafProfile)),
     "Compare x87 cells on a private path");
-  const inline=["loop","count-loop","local","count-local","retry","count-retry"].includes(fpFunctions);
-  check(!inlineBaseline || inline && (inlineBaseline==="loop" && !fpFunctions.endsWith("loop") ||
-    inlineBaseline==="local" && fpFunctions.endsWith("retry")),
+  const pass=String(fpFunctions).replace(/^count-/,"");
+  const inline=["loop","local","retry"].includes(pass);
+  const cycle=pulmuCyclePasses.includes(pass);
+  check(!inlineBaseline ||
+    inline && (inlineBaseline==="loop" && pass!=="loop" || inlineBaseline==="local" && pass==="retry") ||
+    cycle && pulmuCyclePasses.includes(inlineBaseline) &&
+      pulmuCyclePasses.indexOf(inlineBaseline)<pulmuCyclePasses.indexOf(pass),
     "Select an earlier caller pass as a baseline");
   check(!fpFunctions || (compare && !frameCells && !deferTags && !floatArms &&
-    (fpFunctions==="spine" || fpFunctions==="count-spine" ? groups :
-      inline ? !groups && pageCall===undefined && pageLoop===undefined : pageCall)),
+    (cycle ? groups : inline ? !groups && pageCall===undefined && pageLoop===undefined : pageCall)),
     "Compare whole x87 functions on a page call or a profiled caller loop");
   check((!String(fpFunctions).startsWith("count")) || (!rounds && !warmup),
     "Count function commits separately from timing");

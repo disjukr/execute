@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { pulmuFunctionBits } from "../../tier2/specialize/function-options.mjs";
 import { Compiler, VERSIONED_LOCKS } from "./compiler.mjs";
 import { baselineProfile, bindEngine, keepPage } from "./engine.mjs";
 import { BaselineDemand } from "../../tier1/baseline/demand.mjs";
@@ -1583,13 +1584,9 @@ export class PagedCpu {
     const returns = path ? returnLinks(path.selected) : [];
     const message = this.#regionJob(origin, chunks, roots, returns, "tier2");
     if (callLoop) message.callLoop = true;
-    if (!this.#longMode && this.#options.fpFunctions) {
-      const mode=this.#options.fpFunctions;
-      // Only the verified call layout exposes cumulative edge budgets.
-      // It can be selected before a weighted path has enough samples.
-      if (mode==="spine" || mode==="count-spine" ? callLoop : path)
-        message.fpFunctions=mode;
-    }
+    const functions=this.#options.fpFunctions;
+    if (!this.#longMode && functions && pulmuFunctionBits(functions,path,callLoop))
+      message.fpFunctions=functions;
     const crosses = counts ? Math.min(counts[0].visits, counts[1].visits) : 0;
     const pending = pool && pool.start(a, b, one, two, roots.length, crosses, evidence, roots);
     if (pool && !pending) return;

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { pulmuFunctionBits } from "../../tier2/specialize/function-options.mjs";
 
 // The sharing mode is part of the page cache key. 0 and 1 are private
 // and word-locked pages. Versioned pages use an aligned i64 per stripe.
@@ -16,23 +17,6 @@ function loopBodyFlags(mode) {
     case "carry": return flag | 4 | 8 | 16 | 32;
     case "slp": return flag | 4 | 8 | 64;
     case "slp-carry": return flag | 4 | 8 | 16 | 32 | 64;
-    default: return 0;
-  }
-}
-
-function functionFlags(mode,hotPath,callLoop) {
-  if (mode==="spine" || mode==="count-spine")
-    return callLoop ? 16 | (mode==="spine"?1:2) : 0;
-  if (mode===true) return 1;
-  if (mode==="count") return 2;
-  if (!hotPath) return 0;
-  switch(mode) {
-    case "loop": return 4 | 1;
-    case "count-loop": return 4 | 2;
-    case "local": return 8 | 4 | 1;
-    case "count-local": return 8 | 4 | 2;
-    case "retry": return 16 | 8 | 4 | 1;
-    case "count-retry": return 16 | 8 | 4 | 2;
     default: return 0;
   }
 }
@@ -210,13 +194,13 @@ export class Compiler {
     if (follow === "observed" && this.#profiles)
       vm.observeBranches(Number(across && paged && tier <= 2), Number(regroup));
     // Bits 3..9 count initial owner labels ahead of a borrowed suffix.
-    // Only explicit comparisons request the passes in bits 10..28.
+    // Only explicit comparisons request the passes in bits 10..30.
     const passes = (foldRegion === true ? 1024 : 0) |
       (pruneStores === true ? 2048 : 0) | (arrayWalks === true ? 4096 : 0) |
       (extendExit === true ? 8192 : 0) | (frameCells === true ? 16384 : 0) |
       (floatArms === true ? 32768 : 0) | (frameCells === "transient" ? 65536 : 0) |
       (tier === 2 ? loopBodyFlags(loopBodies) << 17 : 0) |
-      (tier === 2 ? functionFlags(fpFunctions,hotPath,callLoop) << 24 : 0);
+      (tier === 2 ? pulmuFunctionBits(fpFunctions,hotPath,callLoop,!hotPath && !callLoop) << 24 : 0);
     const initial = hotPath && Number.isInteger(pairCount) && pairCount >= 2 &&
       pairCount < entries.length && pairCount < 128 ? pairCount : 0;
     const size = vm.compile(Number(!!follow), maximum, tier, Number(shared), Number(paged), Number(relocate),
