@@ -185,6 +185,11 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [그래프 검사](compiler/optimize/float_cycle_wbtest.mbt)는 어긋난 예산과 간선, 저장된 인자에 대한 부분 겹침을 거부한다. [실행 검사](../lib/tests/pulmu-replay.mjs)의 `call loop inlining`은 내부 CALL 직후 같은 스택 주소로 읽는 입력, 다른 RET, 세대 변경, 루프 종료, 수치 가드와 짧은 예산에서 PC·명령 수·종료 사유·모든 프레임과 메모리를 대조한다.
 - [재생 도구](../dev/bench-pulmu-cycle.mjs)에서 `--loop-profile FILE --call-loop 0x9cc130,0x9cec2b --spine-functions --calculation triangle --limit 128`과 020의 `--lengths 58,117,340,341,346,347,352,353` 또는 022·023의 `--lengths 58,79,346`을 사용한다. 020에서 거리 상한과 투영을 따로 볼 때도 `--fixed-lengths 58,117,340,341,346,347,352,353`로 대조군을 고정한다. 평면은 `--calculation plane --lengths 58,79`다. 예열·라운드 0에서 `--count-functions`로 첫 실행과 예열 후의 완료를 비교하고, `--slots --check-cuts`와 [시간 측정](PROGRESS.md#triangle-spine-261)을 따로 실행한다.
 
+### 게임의 호출자 승급과 본문별 완료 수
+
+- [수집기](../lib/tests/pulmu-trace.ts)에서 `functionCommits`의 부재와 0회를 구분한다. [구간별 결과](../dev/pulmu-body-times.mjs)의 `functions`는 같은 스레드의 같은 본문에 속한 진입들이 공유하는 카운터를 한 번만 차분한다. 계수가 없던 과거 실행의 완료 수는 복원하지 않는다. `4f76eae7`과 `0ed1d2d7`의 구간 검사 21건, 워커 관련 검사 2건, `pnpm check`와 `pnpm exec tsc -p lib/tsconfig.json --noEmit`를 통과했다.
+- [두 게임 비교](PROGRESS.md#sweep-games-260)에서 완료 계수는 `jit.fpFunctions="count-retry"`와 상세 추적을 켠 별도 실행으로 확인한다. 시간 측정에서는 계수를 끄고 `installedLoops`에서 실제 헤더와 설치 시점·닫힌 블록 수·용량을 본다. 호출자의 인라인 경로와 피호출자부터 시작하는 다른 순환을 별도로 기록한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
