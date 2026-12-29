@@ -20,6 +20,21 @@ function loopBodyFlags(mode) {
   }
 }
 
+function functionFlags(mode,hotPath) {
+  if (mode===true) return 1;
+  if (mode==="count") return 2;
+  if (!hotPath) return 0;
+  switch(mode) {
+    case "loop": return 4 | 1;
+    case "count-loop": return 4 | 2;
+    case "local": return 8 | 4 | 1;
+    case "count-local": return 8 | 4 | 2;
+    case "retry": return 16 | 8 | 4 | 1;
+    case "count-retry": return 16 | 8 | 4 | 2;
+    default: return 0;
+  }
+}
+
 // Each instance owns an immutable snapshot until load() replaces it.
 // Guest state and the guest's Memory64 are separate from compiler memory.
 export class Compiler {
@@ -193,14 +208,13 @@ export class Compiler {
     if (follow === "observed" && this.#profiles)
       vm.observeBranches(Number(across && paged && tier <= 2), Number(regroup));
     // Bits 3..9 count initial owner labels ahead of a borrowed suffix.
-    // Only explicit comparisons request the passes in bits 10..26.
+    // Only explicit comparisons request the passes in bits 10..28.
     const passes = (foldRegion === true ? 1024 : 0) |
       (pruneStores === true ? 2048 : 0) | (arrayWalks === true ? 4096 : 0) |
       (extendExit === true ? 8192 : 0) | (frameCells === true ? 16384 : 0) |
       (floatArms === true ? 32768 : 0) | (frameCells === "transient" ? 65536 : 0) |
       (tier === 2 ? loopBodyFlags(loopBodies) << 17 : 0) |
-      (tier === 2 ? (fpFunctions===true?1:fpFunctions==="count"?2:
-        !hotPath?0:fpFunctions==="loop"?5:fpFunctions==="count-loop"?6:0) << 24 : 0);
+      (tier === 2 ? functionFlags(fpFunctions,hotPath) << 24 : 0);
     const initial = hotPath && Number.isInteger(pairCount) && pairCount >= 2 &&
       pairCount < entries.length && pairCount < 128 ? pairCount : 0;
     const size = vm.compile(Number(!!follow), maximum, tier, Number(shared), Number(paged), Number(relocate),

@@ -520,16 +520,19 @@ export function compareCycles(rows,windows,{rounds,repeats,warmup}) {
 }
 
 export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode="exclusive",limit=128,rounds=12,repeats=32,warmup=16,
-  extra,costs,save,inspect,probe,compare,arrayWalks=false,frameCells=false,deferTags=false,loopBodies=false,loopBaseline=false,fixedLengths,pageProfile,leafProfile,leafSite,floatArms=false,fpFunctions=false,callerEntry,checkpoints=false}={}) {
+  extra,costs,save,inspect,probe,compare,arrayWalks=false,frameCells=false,deferTags=false,loopBodies=false,loopBaseline=false,fixedLengths,pageProfile,leafProfile,leafSite,floatArms=false,fpFunctions=false,inlineBaseline=false,callerEntry,checkpoints=false}={}) {
   check(fixedLengths===undefined || (groups && Array.isArray(fixedLengths) && fixedLengths.length>0 &&
     fixedLengths.every(n=>Number.isSafeInteger(n) && n>=1 && n<=512)),"Expected fixed lengths on a call loop");
   check(!(frameCells || deferTags) || (compare && pageLoop===undefined && (!pageCall || leafProfile)),
     "Compare x87 cells on a private path");
-  const inline=fpFunctions==="loop" || fpFunctions==="count-loop";
+  const inline=["loop","count-loop","local","count-local","retry","count-retry"].includes(fpFunctions);
+  check(!inlineBaseline || inline && (inlineBaseline==="loop" && !fpFunctions.endsWith("loop") ||
+    inlineBaseline==="local" && fpFunctions.endsWith("retry")),
+    "Select an earlier caller pass as a baseline");
   check(!fpFunctions || (compare && !frameCells && !deferTags && !floatArms &&
     (inline ? pageCall===undefined && pageLoop===undefined : pageCall)),
     "Compare whole x87 functions on a page call or a profiled caller loop");
-  check((fpFunctions!=="count" && fpFunctions!=="count-loop") || (!rounds && !warmup),
+  check((!String(fpFunctions).startsWith("count")) || (!rounds && !warmup),
     "Count function commits separately from timing");
   check(!String(loopBodies).startsWith("count") || (!rounds && !warmup),"Count loop commits separately from timing");
   check(!loopBaseline || (loopBodies && [true,"shared","window","fields","carry","slp","slp-carry"].includes(loopBaseline)),"Unknown baseline loop body");
@@ -572,7 +575,7 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
   // With both switches, isolate the tag proof on top of fixed cells.
   const passes=candidate=>({
     loopBodies:candidate ? loopBodies : loopBaseline,
-    fpFunctions:candidate && fpFunctions,
+    fpFunctions:candidate ? fpFunctions : inlineBaseline,
     floatArms:floatArms && (candidate || frameCells || deferTags),
     frameCells:candidate && deferTags?"transient":frameCells && (candidate || deferTags),
   });

@@ -145,6 +145,7 @@ fn Code::float_leaf(
   entry : UInt64,
   count : Bool,
   rejoin : UInt64?,
+  exit_depth~ : Int32 = 0,
 ) -> Unit {
   c.publish_word()
   c.raw(b"\x02\x40")
@@ -247,6 +248,7 @@ fn Code::float_leaf(
     }
   }
   c.loop_publish(snapshot)
+  let mut pending = 0UL
   for i, out in plan.outputs {
     match out.target {
       Register(slot) => {
@@ -255,7 +257,24 @@ fn Code::float_leaf(
       }
       Image(cell) => {
         c.leaf_present(homes, out.bit)
-        c.fp_expand(VALUE + @ir.ST + 2 * cell, homes.first + i, false)
+        if exit_depth > 0 {
+          // Both returns have empty TOP-zero stacks. Use the same
+          // compressed cell representation as the adjoining x87
+          // expressions, including cells vacated by an earlier trip.
+          c.get(homes.first + i)
+          c.set(VALUE + @ir.ST + 2 * cell)
+          let bit = 1UL << (cell * 8)
+          if out.bit == 0UL {
+            pending = pending | bit
+          } else {
+            c.get(FP_PENDING)
+            c.lit(bit)
+            c.op(0x84)
+            c.set(FP_PENDING)
+          }
+        } else {
+          c.fp_expand(VALUE + @ir.ST + 2 * cell, homes.first + i, false)
+        }
         if out.bit != 0UL {
           c.op(0x0b)
         }
@@ -264,6 +283,12 @@ fn Code::float_leaf(
     }
   }
 
+  if pending != 0UL {
+    c.get(FP_PENDING)
+    c.lit(pending)
+    c.op(0x84)
+    c.set(FP_PENDING)
+  }
   if count {
     c.with_index(0x23, c.imported_globals())
     c.raw(b"\x42\x01\x7c")
@@ -284,21 +309,50 @@ fn Code::float_leaf(
     c.op(0x52)
     c.get(FUEL)
     c.raw(b"\x50\x45\x71\x04\x40")
-    c.get(FRAME)
-    c.lit(9UL)
-    c.mem(0x37, 3, @ir.SLOTS * 8)
-    c.get(FRAME)
-    c.lit(0UL)
-    c.mem(0x37, 3, (@ir.SLOTS + 1) * 8)
-    c.get(BUDGET)
-    c.get(FUEL)
-    c.raw(b"\x7d\x0f\x0b")
+    if exit_depth > 0 {
+      c.lit(9UL)
+      c.set(STOP)
+      c.with_index(0x0c, exit_depth + 4)
+    } else {
+      c.get(FRAME)
+      c.lit(9UL)
+      c.mem(0x37, 3, @ir.SLOTS * 8)
+      c.get(FRAME)
+      c.lit(0UL)
+      c.mem(0x37, 3, (@ir.SLOTS + 1) * 8)
+      c.get(BUDGET)
+      c.get(FUEL)
+      c.raw(b"\x7d\x0f")
+    }
+    c.op(0x0b)
     c.value(@ir.PC)
     c.address(p.return_pc)
     c.op(0x51)
     c.get(FUEL)
     c.lit(shortest.to_uint64())
     c.raw(b"\x5a\x71\x0d\x01\x0b\x0b")
+    if exit_depth > 0 {
+      // The graph and the precise labels share the same locals.
+      // On a miss only the actual head and RET continuation may
+      // resume inside the component. All other PCs use dispatch.
+      c.yield_if_spent(exit_depth + 1)
+      c.value(@ir.PC)
+      c.address(entry)
+      c.op(0x52)
+      if rejoin is Some(pc) {
+        c.value(@ir.PC)
+        c.address(pc)
+        c.raw(b"\x52\x71")
+      }
+      c.raw(b"\x04\x40")
+      c.lit(1UL)
+      c.set(STOP)
+      c.with_index(0x0c, exit_depth + 2)
+      c.op(0x0b)
+      c.open_stack(c.stack_fields, true)
+      c.op(0x0b)
+      return
+    }
     c.get(BUDGET)
     c.get(FUEL)
     c.op(0x52)

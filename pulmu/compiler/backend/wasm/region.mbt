@@ -755,6 +755,7 @@ pub fn emit(
   loop_bodies~ : Int32 = 0,
   float_functions~ : Int32 = 0,
   function_pages~ : Map[UInt64, @ir.Image]? = None,
+  call_state~ : Int32 = 0,
   frame_cells~ : Bool = false,
   defer_tags~ : Bool = false,
   cache~ : @baseline.WorkerCache? = None,
@@ -1121,7 +1122,17 @@ pub fn emit(
   }
   // The graph consumes its own inputs. All register, memory and
   // physical x87 outputs are ready before the first commitment.
-  let preface = if leaf is Some(plan) {
+  let local_body = if call_state != 0 &&
+    !frame_cells &&
+    !defer_tags &&
+    loop_edges is Some([]) &&
+    leaf is Some(plan) &&
+    plan.prefix is Some(_) {
+    Some((plan, float_functions == 2, (call_state & 2) != 0))
+  } else {
+    None
+  }
+  let preface = if leaf is Some(plan) && local_body is None {
     c.sparse = Some(FixedArray::make(@ir.SLOTS, 1))
     c.float_leaf(plan, blocks[0].pc, float_functions == 2, rejoin)
     c.sparse = None
@@ -1140,6 +1151,21 @@ pub fn emit(
       entry_layout &&
       blocks.length() >= 4,
   )
+  // A complete graph can write slots only seen on a cold arm
+  // outside the observed blocks. Include all such architectural
+  // outputs in the common exit, even on a zero-iteration miss.
+  if local_body is Some((plan, _, _)) {
+    for out in plan.outputs {
+      match out.target {
+        Register(r) => dirty[r] = 1
+        Image(cell) => {
+          dirty[@ir.ST + 2 * cell] = 1
+          dirty[@ir.ST + 2 * cell + 1] = 1
+        }
+        Word(_, _) => ()
+      }
+    }
+  }
   if compact_moves && pe32 {
     if traced {
       c.stack_fields = stack_layout(blocks)
@@ -1201,7 +1227,17 @@ pub fn emit(
       blocks,
       flow.map(p => p.parts),
       edges,
-      flow.map(p => p.guards.map(g => g.slot)),
+      // A fast trip can read all incoming flags at either root.
+      // Demand those values in SSA, just like a guard at the label.
+      Array::makei(flow.length(), i => {
+        let slots = flow[i].guards.map(g => g.slot)
+        if local_body is Some(_) && blocks[i].root {
+          for f in @ir.CF..<(@ir.OF + 1) {
+            slots.push(f)
+          }
+        }
+        slots
+      }),
       scan_range=shared &&
         versioned &&
         outline &&
@@ -1305,7 +1341,7 @@ pub fn emit(
     if cursor is Some(_) {
       c.leased = true
     }
-    c.loop_entry(blocks, edges, order, cursor, rejoin)
+    c.loop_entry(blocks, edges, order, cursor, rejoin, local_body)
   } else {
     c.dispatch(
       blocks,

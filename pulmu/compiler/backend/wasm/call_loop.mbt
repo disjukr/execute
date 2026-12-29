@@ -270,6 +270,7 @@ fn Code::loop_entry(
   order : LoopOrder?,
   cursor : @optimize.RegionRange?,
   rejoin : UInt64?,
+  local_body : (@optimize.FloatLeaf, Bool, Bool)?,
 ) -> (Map[UInt64, Int32], Bool, FixedArray[Int32]?, Bool) {
   let labels = Map([])
   for index, block in blocks {
@@ -292,11 +293,16 @@ fn Code::loop_entry(
   c.lit(1UL)
   c.set(STOP)
   c.raw(b"\x0c\x02\x0b")
-  c.open_stack(c.stack_fields, false)
+  match local_body {
+    Some((plan, count, false)) =>
+      c.float_leaf(plan, blocks[0].pc, count, rejoin, exit_depth=1)
+    Some(_) => ()
+    None => c.open_stack(c.stack_fields, false)
+  }
   if cursor is Some(plan) {
     c.open_range(plan, edges[edges.length() - 1].retired)
   }
-  if rejoin is Some(pc) && order is None {
+  if rejoin is Some(pc) && order is None && !(local_body is Some((_, _, true))) {
     c.lit(labels[pc].to_uint64())
     c.lit(0UL)
     c.value(@ir.PC)
@@ -305,6 +311,19 @@ fn Code::loop_entry(
     c.set(DISPATCH)
   }
   c.raw(b"\x03\x40")
+  if local_body is Some((plan, count, true)) {
+    // The precise path can warm a missing translation. Reconsider
+    // the fast loop only after the real backedge reaches its head.
+    c.float_leaf(plan, blocks[0].pc, count, rejoin, exit_depth=2)
+    if rejoin is Some(pc) && order is None {
+      c.value(@ir.PC)
+      c.address(pc)
+      c.raw(b"\x51\x04\x40")
+      c.lit(labels[pc].to_uint64())
+      c.set(DISPATCH)
+      c.op(0x0b)
+    }
+  }
   let count = match order {
     Some(o) => o.sources.length()
     None => blocks.length()
