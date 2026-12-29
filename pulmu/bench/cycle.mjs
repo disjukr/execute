@@ -164,12 +164,13 @@ function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit,fixedLe
   let plans,route;
   if (nested) {
     // Use the real hot-path selector and its Tier 1 observations.
-    // The inner call is the seed. A whole trip also has to return
-    // through the continuation and cross the caller's latch.
-    const seed={head:nested.head,site:nested.inner};
+    // Start at the outer callee or the continuation that actually
+    // receives its result. Require both calls in either orientation.
+    const seed=nested.atLatch ? {head:nested.latch,site:nested.head,handoff:true}
+      : {head:nested.head,site:nested.inner};
     const trained=trainPath(module,part,wide,desc,mode,undefined,compile,seed);
     plans=trained?.plans;
-    route={head:seed.head,site:nested.latch};
+    route={head:seed.head,site:nested.atLatch?nested.head:nested.latch};
   } else if (groups) {
     const ids=loopVariants(module,groups,undefined,compile);
     plans=ids.map(id=>id.prepare(part,maximum));
@@ -220,7 +221,7 @@ function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit,fixedLe
           const afterReturn=caller && name==="tier1" && pc===head ? caller.afterReturn : undefined;
           check(afterReturn===undefined || body.starts.includes(Number(afterReturn-at)),
             "Expected the continuation on the same baseline page");
-          const back=nested && name==="tier1" && pc===head ? nested.back : undefined;
+          const back=nested && name==="tier1" && pc===nested.head ? nested.back : undefined;
           check(back===undefined || body.starts.includes(Number(back-at)),
             "Missing baseline continuation after nested call");
           bindings.push({pc,afterReturn,back,base:at,module:body.module,bytes:body.wasmBytes});
@@ -356,8 +357,9 @@ function pairDriver(maximum,bindings,leaf) {
       (local $done i64) (local $n i64)
       (loop $again
         ${call("first",first)}
-        ${inner?call("inner",inner)+call("first",{...first,pc:first.back}):""}
+        ${inner && first.back!==undefined?call("inner",inner)+call("first",{...first,pc:first.back}):""}
         ${leaf?`(if (i64.lt_u (local.get $done) (local.get $budget)) (then ${call("second",second)}))`:call("second",second)}
+        ${inner && second.back!==undefined?call("inner",inner)+call("second",{...second,pc:second.back}):""}
         ${leaf?"":"(br_if $again (i64.lt_u (local.get $done) (local.get $budget)))"})
       (local.get $done)))`));
 }
@@ -585,10 +587,15 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
   check(nestedEntry===undefined || (!wide && !groups && pageCall===undefined &&
     pageLoop===undefined && callerEntry===undefined && !costs &&
     Array.isArray(nestedEntry) && nestedEntry.length===4 && nestedEntry.every(valid) &&
-    baseOf(nestedEntry[0])===baseOf(nestedEntry[2]) && nestedEntry[0]!==nestedEntry[2] &&
+    new Set(nestedEntry).size===4 &&
+    (baseOf(nestedEntry[0])===baseOf(nestedEntry[2]) || baseOf(nestedEntry[1])===baseOf(nestedEntry[3])) &&
     new Set(nestedEntry.map(baseOf)).size===3),
     "Expected three PE32 pages and a continuation on the outer callee's page");
-  const nested=nestedEntry && {head:nestedEntry[0],inner:nestedEntry[1],back:nestedEntry[2],latch:nestedEntry[3]};
+  // The caller's continuation can be the installed Tier 2 entry.
+  // Keep its live return value in the input and stop at the next one.
+  const nested=nestedEntry && (baseOf(nestedEntry[0])===baseOf(nestedEntry[2]) ?
+    {head:nestedEntry[0],inner:nestedEntry[1],back:nestedEntry[2],latch:nestedEntry[3]} :
+    {head:nestedEntry[1],inner:nestedEntry[2],back:nestedEntry[3],latch:nestedEntry[0],atLatch:true});
   const caller=callerEntry && {head:callerEntry[0],site:callerEntry[1],afterReturn:callerEntry[2]};
   const observed=pageProfile===undefined?undefined:recordedPageLoop(pageProfile,pageLoop);
   check(!observed || lengths.every(n=>n===observed.size),"Unexpected observed loop length");
@@ -669,6 +676,7 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
   if (other) verify(compare,other.variants,identify);
   return {mode,wide,candidate,costs:comparison?.stats,head:head.toString(16),site:site.toString(16),observed,
     ...(caller && {afterReturn:caller.afterReturn.toString(16)}),
+    ...(nested && {nestedEntry:nestedEntry.map(pc=>pc.toString(16))}),
     ...(leaf && {leaf:{...leaf.evidence,site:leafSite.toString(16)}}),
     ...(pageCall && {returnSites:pageCall.slice(1).map(pc=>pc.toString(16))}),counts,ranges,tier1,tier2,fixed,identical,
     instructions:ranges.reduce((n,r)=>n+r.end-r.entry,0),total:part.retired,

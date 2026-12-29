@@ -80,10 +80,29 @@ export function pathTraining(module,part,wide,desc,compare) {
       const {head,site}=seed;
       const row=rows.get(head);
       if (!row || !rows.has(site) || page(head)===page(site)) return;
-      let count=0;
-      for (let i=0;i+row.size<part.retired;i++)
-        if (part.pcs[i]===head && part.pcs[i+row.size]===site) count++;
-      count=Math.min(count,row.visits,rows.get(site).visits);
+      // A continuation can branch twice on its own baseline page
+      // before actually handing off to the next module. Require the
+      // transition observed in the training run in that case.
+      let count;
+      if(seed.handoff) {
+        // A same-page CALL label can also be a public entry. Walk
+        // to the first page crossing and count that handoff once.
+        count=0;
+        let pending=false;
+        for (const pc of part.pcs) {
+          if(pc===head) pending=true;
+          else if(pending && page(pc)!==page(head)) {
+            if(pc===site) count++;
+            pending=false;
+          }
+        }
+        count=Math.min(count,row.entries,rows.get(site).entries);
+      } else {
+        count=0;
+        for(let i=0;i+row.size<part.retired;i++)
+          if (part.pcs[i]===head && part.pcs[i+row.size]===site) count++;
+        count=Math.min(count,row.visits,rows.get(site).visits);
+      }
       if (count<4) return;
       seeds.length=0;
       seeds.push({head,site,count,entries:row.entries});

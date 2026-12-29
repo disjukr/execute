@@ -27,7 +27,7 @@ const {values,positionals}=parseArgs({allowPositionals:true,options:{
 }});
 if (values.help) {
   console.log("node dev/bench-pulmu-cycle.mjs --runtime DIR [--compare-runtime DIR] [--array-walks | --loop-bodies | --count-loops] [--shared-loop | --loop-window] [--loop-pass fields|carry|slp|slp-carry] [--loop-baseline private|shared|window|fields|carry|slp|slp-carry] [--float-arms | --float-functions | --inline-functions | --local-functions | --retry-functions | --spine-functions | --cycle-pass "+pulmuCyclePasses.join("|")+"] [--inline-baseline | --local-baseline | --cycle-baseline MODE] [--count-functions] [--frame-cells] [--defer-tags] [--check-cuts] --lengths N[,N...] [--fixed-lengths N[,N...]] "+
-    "[--loop-profile FILE --call-loop HEAD,SITE | --caller-entry BLOCK,CALLEE,RETURN | --nested-entry HEAD,INNER,RETURN,LATCH | --page-loop HEAD [--loop-profile FILE] | --page-call HEAD,RET[,RET...] [--loop-profile FILE --leaf-site PC]] [--calculation plane|triangle|vector|sweep|bounds|scan|stereo] [--native EXE] [--costs | --boundaries | --widths] [--limit TRIPS] [--memory exclusive|shared|checked] "+
+    "[--loop-profile FILE --call-loop HEAD,SITE | --caller-entry BLOCK,CALLEE,RETURN | --nested-entry HEAD,INNER,RETURN,LATCH|LATCH,HEAD,INNER,RETURN | --page-loop HEAD [--loop-profile FILE] | --page-call HEAD,RET[,RET...] [--loop-profile FILE --leaf-site PC]] [--calculation plane|triangle|vector|sweep|bounds|scan|stereo] [--native EXE] [--costs | --boundaries | --widths] [--limit TRIPS] [--memory exclusive|shared|checked] "+
     "[--rounds N] [--warmup N] [--repeats N] [--out FILE] [--slots] [--count-mappings] [--save-wasm NEW_DIR] RECORDING\n"+
     "With neither loop option, train the path on one Tier 1 pass. Times are ns per complete cycle or leaf call.\n"+
     "For x87 cells, --float-arms fixes the same leaf in both runs. Add --defer-tags to --frame-cells to compare tag handling.\n"+
@@ -101,7 +101,7 @@ if (values.help) {
     if (values.calculation && values.calculation!=="bounds" || values.boundaries || values.costs || values.widths)
       throw Error("Use nested-entry for nested cycle comparisons");
     const labels=values["nested-entry"].split(",");
-    if (labels.length!==4 || labels.some(s=>!s.trim())) throw Error("Expected head, nested callee, return and latch");
+    if (labels.length!==4 || labels.some(s=>!s.trim())) throw Error("Expected the four nested labels in execution order");
     options.nestedEntry=labels.map(BigInt);
   }
   if (values["page-call"]!==undefined) {

@@ -220,26 +220,32 @@ function projectionLayout(part,head) {
 // Match two nested calls and both returns on every complete trip.
 // Only input data, including the result of the box test, determines
 // the executed branches in the timed control.
-function boundsLayout({head,site,part,windows,nested}) {
-  const pc=i=>part.pcs[i],back=head+0x72n;
-  const fn=pc(windows[0].entry+36);
-  if (!nested || nested.inner!==fn || nested.back!==back) throw Error("Missing nested bounds call");
+function boundsLayout({part,windows,nested}) {
+  if (!nested) throw Error("Missing nested bounds call");
+  const {head,inner:fn,back,latch:site,atLatch=false}=nested;
+  const pc=i=>part.pcs[i],start=atLatch?site:head;
+  if (back!==head+0x72n) throw Error("Unexpected bounds return");
   for (const {entry,lengths} of windows) {
     let at=entry;
     for (const n of lengths) {
-      const skip=pc(at+n-14)===site+4n;
-      const depth=n-(skip?54:56),ret=at+36+depth;
-      if (!vectorSteps.includes(depth) || pc(at)!==head || pc(at+35)!==back-5n || pc(at+36)!==fn ||
+      const latch=atLatch?at:at+n-(pc(at+n-16)===site?16:18);
+      const skip=pc(latch+2)===site+4n;
+      const next=latch+(skip?16:18),call=atLatch?next:at;
+      const depth=n-(skip?54:56),ret=call+36+depth;
+      if (!vectorSteps.includes(depth) || pc(at)!==start ||
+          pc(call)!==head || pc(call+35)!==back-5n || pc(call+36)!==fn ||
           ![fn+0xdcn,fn+0x1aen].includes(pc(ret-1)) ||
           pc(ret)!==back || pc(ret+1)!==back+3n || pc(ret+2)!==site ||
-          pc(ret+4)!==site+(skip?4n:8n) || pc(at+n-10)!==site-29n ||
-          pc(at+n-1)!==site-5n || pc(at+n)!==head)
+          pc(latch)!==site || pc(latch+2)!==site+(skip?4n:8n) ||
+          pc(next-10)!==site-29n || pc(next-1)!==site-5n ||
+          pc(next)!==head || pc(at+n)!==start)
         throw Error("Unexpected nested bounds traversal at instruction "+at);
       at+=n;
     }
   }
   return [
-    "(global $entry i64 (i64.const "+head+"))",
+    "(global $entry i64 (i64.const "+start+"))",
+    "(global $atLatch i32 (i32.const "+Number(atLatch)+"))",
     "(global $site i32 (i32.const "+site+"))",
     "(global $back i32 (i32.const "+back+"))",
     "(global $callee i64 (i64.const "+fn+"))",
