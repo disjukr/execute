@@ -208,6 +208,12 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [실행 검사](../lib/tests/pulmu-replay.mjs)의 `call loop inlining checks products and division`은 같은 입력을 즉시 검사와 분기별 검사로 실행한다. 분모가 매핑되지 않았거나 페이지를 넘거나 스택과 겹쳐도 짧은 분기는 실행할 수 있다. 분모를 사용하는 긴 분기에서의 오류는 기존 Tier 2의 중단 상태와 대조한다.
 - [37블록 녹화](PROGRESS.md#triangle-deferred-264)에서 `--cycle-pass deferred --cycle-baseline checked`를 사용한다. 평면 분기만 고른 020은 `--lengths 58`, 022와 023은 `--lengths 58,79`를 지정한다. 계수와 시간 측정을 분리한다.
 
+### 긴 투영 경로와 같은 리프의 여러 반환 위치
+
+- [경로 구성](compiler/optimize/float_cycle.mbt)은 루프 안에서 같은 함수를 다시 호출할 때 블록과 복귀 PC의 쌍을 구분한다. 48블록, 384명령, 총 384회 탐색, 그래프 생성 2,048명령, 최대 20경로로 제한한다. 반환은 실제 스택 값 또는 별칭이 배제된 앞선 CALL 저장에서 검증한다. 신규 계산을 증명하지 못하면 더 작은 경로 집합을 시도한다.
+- [값 분석](compiler/optimize/float_leaf.mbt)은 32비트 상수 인덱스를 변위로 흡수하고 서로 다른 페이지의 절대 상수를 별도 입력으로 취급한다. 정수 나눗셈은 모든 예외 조건이 거짓이고 결과와 쓰이는 나머지가 상수로 접힐 때만 허용한다. [컴파일 검사](compiler/optimize/float_cycle_wbtest.mbt)는 0으로 나누기, 부호 있는 오버플로, 런타임 피제수와 잘못된 반환을 거부한다. [실행 검사](../lib/tests/pulmu-replay.mjs)의 `call loop inlining distinguishes different returns`는 같은 중첩 함수를 두 위치에서 호출하고 각 명령에서 중단·재개한다.
+- [37블록 녹화](PROGRESS.md#triangle-complete-265)의 `--cycle-pass complete --cycle-baseline deferred`가 긴 경로의 추가 효과를 비교한다. `--cycle-pass deep`은 최대 7경로를 선택한다. `--cycle-baseline deep`으로 같은 입력에서 그 차이를 확인한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
