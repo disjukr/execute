@@ -82,6 +82,21 @@ node dev/bench-pulmu-cycle.mjs --runtime DIR --page-loop 0xec4c50 --lengths 155 
 - `node dev/bench-pulmu-cycle.mjs --runtime DIR --array-walks --page-loop 0xeeb710 --lengths 10 --rounds 0 --warmup 0 RECORDING`으로 헬테이커 초기화의 정수 배열 루프를 검사한다. 변환 루프는 `--page-loop 0xeeb740 --lengths 12`다. 실제 PC와 길이는 기록에서 확인한다. 같은 빌드의 후보에만 다중 배열 범위 검사를 적용하고 단독·공유 각각 프레임과 페이지를 확인한다. `candidate`의 `arrayLoops`는 생성한 위치 수다. 기본 게임 실행은 이 옵션을 사용하지 않는다.
 - `private array walks`는 두 ISA에서 전진·후진, 여러 가상 주소로 겹친 저장, 페이지 끝, 읽기·쓰기 권한, 주소 순환, 예산, 실행 코드 별칭과 임대 회수를 검증한다. `leased array walks require`는 재생의 두 조건에서 같은 명령 수와 티어를 확인한다. `single and packed narrowing`과 `direct SSE narrowing`은 변환의 누적 플래그, 마스킹하지 않은 예외, 후속 레인 실패와 상위 레인을 검사한다.
 
+### 루프 마지막 분기의 프레임 왕복
+
+[이탈 구간 비교](../dev/bench-pulmu-exit.mjs)는 진입 PC, 첫 블록의 직후 PC, 마지막 블록 PC와 그 직후 PC를 받는다. 예를 들어 로컬 A01 기록 하나에서 다음처럼 비교한다.
+
+```sh
+node dev/bench-pulmu-exit.mjs --runtime OLD --compare-runtime NEW --edge 0x9cec52,0x9b73d0,0x9cec13,0x9cc130 --pair-only --memory exclusive --checkpoints --slots --rounds 0 --warmup 0 A01.json
+node dev/bench-pulmu-exit.mjs --runtime OLD --compare-runtime NEW --edge 0x9cec52,0x9b73d0,0x9cec13,0x9cc130 --pair-only --memory shared --rounds 60 --warmup 256 --repeats 64 A01.json
+```
+
+- [경로 선정](bench/hot-path.mjs)은 해당 기록을 Tier 1으로 실행해 얻은 방문 수, 처음 두 블록의 연속 실행과 분기 방향을 사용한다. `--pair-only`는 두 페이지의 진입점만 후보에 제공한다. 생략하면 다른 호출 관계도 탐색한다. 실행 모듈, 훈련용과 일반 Tier 1 본문, Tier 2 진입점과 마지막 블록을 제외한 경로가 같아야 한다. 실제 승급은 게임에서 따로 확인한다.
+- [구간 선택](bench/exit.mjs)은 외부 쓰기·다음 순환·다른 마지막 블록을 건너지 않는다. `--checkpoints`는 원래 입력에서 명령 단위로 예산을 끊고, 끝까지 재개한 뒤 참조와 완료량·CPU 상태·전체 페이지를 비교한다. 중단 때에는 짧은 예산 처리도 허용한다. 전체 예산으로 실행한 `audit`은 처리 티어와 완료량을 확인하고 복구·실패·짧은 예산이 생기면 거부한다.
+- `audit.inputs/outputs`는 본문 호출 수와 정적 배치의 곱이다. [`--slots`](bench/slots.mjs)는 시간 측정 후 별도 실행에서 생성된 JIT 본문과 그 안의 헬퍼가 실제로 접근한 프레임의 8바이트 슬롯을 센다. PC·정지·오류를 포함하며 잠금 메타데이터 두 슬롯과 공통 실행 모듈의 접근은 제외한다. 카운터는 재생 메타데이터의 빈 영역에 둔다. 계수 전후의 호출·티어·완료량과 결과가 같아야 한다.
+- `--save-wasm NEW_DIR`은 진입·상대·마지막 블록에 대응하는 Tier 1 페이지와 두 Tier 2 본문을 별도로 보관한다. 동일한 Tier 1 페이지가 두 역할을 맡을 수 있다. 재생 검사 `exit ranges`, `replay checks a loop departure`와 컴파일러 검사 `a busy loop exits`에서 중간 편집, 잘못된 분기, 예산, 게스트 스택 경계와 드문 이탈을 확인한다.
+- [세 조건 동시 비교](../dev/compare-trackmania.mjs)의 `--promotion-builds`는 첫 라운드에 후보 빌드의 `worker`, 이전 빌드의 `paths`, 후보 빌드의 `paths`를 순서대로 두고 A·B·C로 부른다. ABC, BCA, CAB, CBA, ACB, BAC 순으로 얻은 `tm.json` 18개씩을 실행 순서대로 전달한다. 두 비교축의 빌드와 정책, 같은 게임·설정·입력, 독립 실행과 고정 HUD를 요구한다. 설치된 루프가 0개인 경우도 포함한다.
+
 ## 시작 구간의 프로필과 코드 재사용
 
 [실험 도구](../dev/pulmu-reuse.mjs)는 빌드 결과를 메모리에서만 수정한다. 선행 실행은 프로필과 함께 실제 컴파일에 쓰인 코드 바이트와 Wasm을 **로컬 전용** PLM4 팩에 담는다. 게임과 DLL의 코드가 포함되므로 공유·커밋하지 않는다. 직접 생성하고 신뢰하는 디렉터리만 지정한다. 해시는 파일 변조를 인증하는 서명이 아니다.
