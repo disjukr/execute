@@ -304,6 +304,42 @@ test "region SSA shares one updated index between a checked comparison and an ar
 }
 
 ///|
+test "only differing reaching definitions need block parameters" {
+  for mode in [false, true] {
+    let blocks = [
+      // The load and TEST dominate the split, the join and its backedge.
+      ssa_block(0UL, b"\x8b\x03\x85\xf6\x74\x0a", [16UL, 6UL], long_mode=mode),
+      ssa_block(6UL, b"\x89\xc1\xeb\x16", [32UL], long_mode=mode),
+      ssa_block(16UL, b"\x89\xd1\xeb\x0c", [32UL], long_mode=mode),
+      ssa_block(32UL, b"\xff\xc9\x75\xfc", [32UL, 36UL], long_mode=mode),
+    ]
+    let parts = blocks.map(b => optimize(b.steps))
+    let g = region_graph(blocks, parts, []).unwrap()
+    let header = g.code[3][0].before.slots
+    for slot in [0, @ir.CF, @ir.SLOTS] {
+      assert_eq(header[slot], g.out[0][slot])
+      assert_false(g.phis.contains(header[slot]))
+    }
+    for slot in [1, @ir.ZF, @ir.PC] {
+      let phi = g.phis[header[slot]]
+      assert_eq(phi.block, 3)
+      assert_eq(phi.args, [g.out[1][slot], g.out[2][slot], g.out[3][slot]])
+    }
+    // A separately callable arm sees the original frame and memory.
+    // Its merged value must then propagate to the next join too.
+    blocks[1] = { ..blocks[1], root: true, }
+    let fork = region_graph(blocks, parts, []).unwrap()
+    for slot in [0, @ir.SLOTS] {
+      let branch = fork.code[1][0].before.slots[slot]
+      assert_true(fork.phis[branch].args.contains(slot))
+      let merged = fork.code[3][0].before.slots[slot]
+      assert_true(fork.phis[merged].args.contains(branch))
+      assert_true(fork.phis[merged].args.contains(fork.out[0][slot]))
+    }
+  }
+}
+
+///|
 test "a join propagates normal and guard uses to both incoming versions" {
   let blocks = [
     ssa_block(0UL, b"\x75\x0e", [16UL, 2UL]),

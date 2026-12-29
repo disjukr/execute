@@ -11,6 +11,16 @@ fn graph(edges : Array[Array[Int32]], roots : Array[Int32]) -> Array[Block] {
 }
 
 ///|
+test "dominance frontiers include loop headers and independent entries" {
+  let nested = graph([[1], [7, 2], [4, 3], [2], [5, 6], [1], [1], []], [0])
+  let (_, _, _, joins) = merge_order(nested)
+  assert_eq(joins, [[], [1], [1, 2], [2], [1], [1], [1], []])
+  let split = graph([[1], [2], [1], [3], [5, 6], [7], [7], []], [0, 2, 4])
+  let (_, _, _, independent) = merge_order(split)
+  assert_eq(independent, [[1], [2], [1], [3], [], [7], [7], []])
+}
+
+///|
 test "dominators distinguish joins and nested loops with several latches" {
   // The inner loop, 2 -> 3 -> 2, exits to 4. Both arms at 4
   // return to 1. Reaching 7 requires visiting 1 but not 2.

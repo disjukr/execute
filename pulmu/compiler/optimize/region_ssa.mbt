@@ -117,20 +117,48 @@ fn region_graph(
       b
     }
   })
-  let (_, pred, order) = @cfg.flow_order(graph)
+  let (pred, order, idom, frontier) = @cfg.merge_order(graph)
   let input = FixedArray::makei(@ir.SLOTS + 1, i => i)
-  let written = FixedArray::make(@ir.SLOTS + 1, false)
-  let mut next = @ir.SLOTS + 1
-  for group in parts {
-    guard !group.is_empty() else { return None }
-    for part in group {
-      for (slot, _) in part.step.writes {
-        guard slot >= 0 && slot < @ir.SLOTS else { return None }
-        written[slot] = true
+  // A definition reaches the joins in its dominance frontier. Each
+  // new block parameter is a definition in turn. Propagate to a fixed
+  // point, including values live solely for a precise exit.
+  let joins = Array::makei(n, i => {
+    FixedArray::make(
+      if pred[i].length() > 1 {
+        @ir.SLOTS + 1
+      } else {
+        0
+      },
+      false,
+    )
+  })
+  let work = []
+  fn place_phis(block : Int32, slot : Int32) -> Unit {
+    for dst in frontier[block] {
+      if !joins[dst][slot] {
+        joins[dst][slot] = true
+        work.push((dst, slot))
       }
     }
   }
-  written[@ir.SLOTS] = true
+  let ordered_steps = parts.map(group => group.map(p => ordered(p.step)))
+  for block, group in parts {
+    guard !group.is_empty() else { return None }
+    for i, part in group {
+      for (slot, _) in part.step.writes {
+        guard slot >= 0 && slot < @ir.SLOTS else { return None }
+        place_phis(block, slot)
+      }
+      if !ordered_steps[block][i].is_empty() {
+        place_phis(block, @ir.SLOTS)
+      }
+    }
+  }
+  for i = 0; i < work.length(); i = i + 1 {
+    let (block, slot) = work[i]
+    place_phis(block, slot)
+  }
+  let mut next = @ir.SLOTS + 1
   let out = FixedArray::make(n + 1, input)
   let code : Array[Array[RegionStep]] = Array::makei(n, _ => [])
   let phis : Map[Int32, Phi] = Map([])
@@ -141,8 +169,10 @@ fn region_graph(
     let incoming = match pred[index] {
       [p] => out[p]
       _ => {
-        let args = input.copy()
-        for slot, changed in written {
+        // The immediate dominator has already been numbered. A back
+        // edge can supply an argument, never the default definition.
+        let args = out[idom[index]].copy()
+        for slot, changed in joins[index] {
           if changed {
             args[slot] = next
             phis[next] = { block: index, slot, args: [], }
@@ -153,7 +183,7 @@ fn region_graph(
       }
     }
     let mut point : Point = { slots: incoming, retired: 0, }
-    for part in parts[index] {
+    for k, part in parts[index] {
       let step = part.step
       let first = next
       next += step.nodes.length()
@@ -162,7 +192,7 @@ fn region_graph(
         slots[slot] = next
         next += 1
       }
-      let effects = ordered(step)
+      let effects = ordered_steps[index][k]
       if !effects.is_empty() {
         next += effects.length()
         slots[@ir.SLOTS] = next - 1

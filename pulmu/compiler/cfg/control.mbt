@@ -74,7 +74,7 @@ fn Control::common(self : Control, x : Int32, y : Int32) -> Int32 {
 
 ///|
 /// The same synthetic root and edge ordering feed the layout pass and
-/// Tier 2's block arguments. A private path does not need dominators.
+/// Tier 2's block arguments, including the synthetic entry.
 pub fn flow_order(
   blocks : Array[Block],
 ) -> (Array[Array[Int32]], Array[Array[Int32]], Array[Int32]) {
@@ -102,7 +102,7 @@ pub fn flow_order(
 }
 
 ///|
-fn control(blocks : Array[Block]) -> Control {
+fn dominators(blocks : Array[Block]) -> Control {
   let n = blocks.length()
   let (succ, pred, order) = flow_order(blocks)
   let rank = FixedArray::make(n + 1, 0)
@@ -132,28 +132,62 @@ fn control(blocks : Array[Block]) -> Control {
       }
     }
   }
+  g
+}
+
+///|
+/// Where a definition may meet another one. Stop at the immediate
+/// dominator of the join. Different predecessors can share a suffix
+/// of this walk, so traverse each suffix just once per join.
+pub fn merge_order(
+  blocks : Array[Block],
+) -> (Array[Array[Int32]], Array[Int32], FixedArray[Int32], Array[Array[Int32]]) {
+  let g = dominators(blocks)
+  let n = blocks.length()
+  let frontier = Array::makei(n, _ => [])
+  let marked = FixedArray::make(n, -1)
+  for join in 0..<n {
+    if g.pred[join].length() < 2 {
+      continue
+    }
+    for parent in g.pred[join] {
+      let mut at = parent
+      while at != g.idom[join] && marked[at] != join {
+        marked[at] = join
+        frontier[at].push(join)
+        at = g.idom[at]
+      }
+    }
+  }
+  (g.pred, g.order, g.idom, frontier)
+}
+
+///|
+fn control(blocks : Array[Block]) -> Control {
+  let g = dominators(blocks)
+  let n = blocks.length()
   // Join all latches of a header before counting its natural loop.
   // Irreducible cycles have no single dominating header and stay generic.
   let marked = FixedArray::make(n + 1, -1)
   let stack = []
   for h in 0..<n {
     marked[h] = h
-    for p in pred[h] {
-      if rank[p] >= rank[h] && g.common(h, p) == h {
+    for p in g.pred[h] {
+      if g.rank[p] >= g.rank[h] && g.common(h, p) == h {
         stack.push(p)
       }
     }
     if stack.is_empty() {
       continue
     }
-    depth[h] += 1
+    g.depth[h] += 1
     while stack.pop() is Some(vertex) {
       if marked[vertex] == h {
         continue
       }
       marked[vertex] = h
-      depth[vertex] += 1
-      for p in pred[vertex] {
+      g.depth[vertex] += 1
+      for p in g.pred[vertex] {
         if marked[p] != h {
           stack.push(p)
         }
