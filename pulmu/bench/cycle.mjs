@@ -26,14 +26,15 @@ function check(ok,reason) {
 // a CALL to the entry. Other incoming edges can have different stacks.
 // A nested call cancels the outer interval. Never time a prefix with the
 // return address or stack effects missing from the final comparison.
-function* leafTrips(part,events,head,site) {
+function* leafTrips(part,events,head,returns) {
+  const sites=new Set(returns);
   let entry=-1;
   for (const [i,type] of events) {
     if (i>=part.retired) break;
     if (type==="call" || type==="indirectCall") {
       entry=part.pcs[i+1]===head?i+1:-1;
     } else if (type==="return" || type==="system") {
-      if (entry>=0 && type==="return" && part.pcs[i]===site && i-entry<512)
+      if (entry>=0 && type==="return" && sites.has(part.pcs[i]) && i-entry<512)
         yield {entry,length:i+1-entry};
       entry=-1;
     }
@@ -170,13 +171,13 @@ function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret,arrayW
   const base=baseOf(head), bytes=fetchWindow(part,base);
   check(bytes && part.map.get(base).immutable &&
     (bytes.length===4096 || part.map.get(base+4096n).immutable),"Expected immutable loop page");
-  let site=ret;
+  let site=ret?.[0];
   if (site===undefined) {
     const edge=desc.events.find(([i,type])=>type==="branch" && part.pcs[i+1]===head && part.pcs[i]>=head);
     check(edge,"Missing backward branch to page loop");
     site=part.pcs[edge[0]];
   }
-  const trips=ret===undefined?loopTrips(part,{head,site}):leafTrips(part,desc.events,head,site);
+  const trips=ret===undefined?loopTrips(part,{head,site}):leafTrips(part,desc.events,head,ret);
   const {ranges,counts}=selectedRanges(part,trips,lengths,limit);
   check(ranges.length && ranges.every(r=>part.pcs.subarray(r.entry,r.end).every(pc=>baseOf(pc)===base)),
     "No complete cycles or calls within the requested page");
@@ -403,14 +404,14 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
   const [part]=parts,desc=describePart(part,wide);
   const reference=bind(module,part,wide,-1,desc,false,mode);
   const valid=pc=>typeof pc==="bigint" && pc===BigInt.asUintN(wide?64:32,pc);
-  check(pageCall===undefined || (Array.isArray(pageCall) && pageCall.length===2 &&
-    valid(pageCall[0]) && valid(pageCall[1]) && pageLoop===undefined && !groups),
+  check(pageCall===undefined || (Array.isArray(pageCall) && pageCall.length>=2 &&
+    pageCall.every(valid) && pageLoop===undefined && !groups),
     "Supply one valid page call");
   check(pageLoop===undefined || (!groups && valid(pageLoop)),"Supply one valid page loop");
   const entry=pageCall?.[0]??pageLoop;
   const build=(compiler,candidate=false)=>entry===undefined?
     prepare(compiler,part,wide,desc,mode,reference.maximum,groups,lengths,limit):
-    preparePage(compiler,part,wide,desc,reference.maximum,entry,lengths,limit,pageCall?.[1],candidate && arrayWalks);
+    preparePage(compiler,part,wide,desc,reference.maximum,entry,lengths,limit,pageCall?.slice(1),candidate && arrayWalks);
   const plan=build(module);
   const {head,site,ranges,counts,variants,tier1,tier2,fixed,identical}=plan;
   const windows=snapshots(reference,part,ranges,!!pageCall);
@@ -465,7 +466,8 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
   }
   verify(module,variants,key=>key);
   if (other) verify(compare,other.variants,identify);
-  return {mode,wide,candidate,costs:comparison?.stats,head:head.toString(16),site:site.toString(16),counts,ranges,tier1,tier2,fixed,identical,
+  return {mode,wide,candidate,costs:comparison?.stats,head:head.toString(16),site:site.toString(16),
+    ...(pageCall && {returnSites:pageCall.slice(1).map(pc=>pc.toString(16))}),counts,ranges,tier1,tier2,fixed,identical,
     instructions:ranges.reduce((n,r)=>n+r.end-r.entry,0),total:part.retired,
     ...timing,gap,audit:checked,slots:probe?slots:undefined,
     inspection:inspect?.(context),

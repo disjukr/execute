@@ -311,7 +311,7 @@ function cycleRow(context,name,bytes) {
 }
 
 export function decompose(name) {
-  check(name==="plane" || name==="triangle" || name==="stereo","Choose a call loop or a stereo calculation for --costs");
+  check(["plane","triangle","vector","stereo"].includes(name),"Choose a call loop or a stereo calculation for --costs");
   return context=>{
     check(context.mode==="exclusive","Counterfactuals require an isolated exclusive replay");
     const plane=name!=="stereo";

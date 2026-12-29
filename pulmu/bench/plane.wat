@@ -3,18 +3,6 @@
 ;; record. The plane control accepts the two early rejections. The
 ;; triangle control also checks the range and projected coordinates.
 ;; PC-relative return values are supplied by the captured call graph.
-(func $extended (param $slot i64) (param $value f32)
-  (local $bits i64) (local $nonzero i32)
-  (local.set $bits (i64.reinterpret_f64 (f64.promote_f32 (local.get $value))))
-  (local.set $nonzero (f32.ne (local.get $value) (f32.const 0)))
-  (i64.store (local.get $slot)
-    (select (i64.or (i64.shl (local.get $bits) (i64.const 11)) (i64.const 0x8000000000000000))
-            (i64.const 0) (local.get $nonzero)))
-  (i64.store offset=8 (local.get $slot) (i64.or
-    (i64.and (i64.shr_u (local.get $bits) (i64.const 48)) (i64.const 0x8000))
-    (select (i64.add (i64.and (i64.shr_u (local.get $bits) (i64.const 52)) (i64.const 2047))
-                     (i64.const 15360)) (i64.const 0) (local.get $nonzero)))))
-
 (func (export "f") (param i64 i64 i64 i64) (param $budget i64) (result i64)
   (local $s i64) (local $table i64) (local $p i64) (local $v i64)
   (local $obj i32) (local $sp i32) (local $bp i32) (local $a i32) (local $c i32)

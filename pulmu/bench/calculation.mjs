@@ -13,10 +13,15 @@ const calculations={
   triangle:{wide:false,lengths:[58,79,117,340,341,346,347,352,353],
     reads:{planes:4,plane:28,position:12,motion:12,objects:4,index:4,points:4,vertex:12,bound:4,cutoff:8,scale:4},
     writes:{stack:144,scratch:32}},
+  vector:{wide:false,lengths:[36,57,78,99,124,143],
+    reads:{box:12,radii:12,position:12,motion:12,factor:8},writes:{args:28}},
   stereo:{wide:true,lengths:[155],reads:{stepWord:8,pcm:8},writes:{phaseWord:8,output:32}},
   scan:{wide:true,lengths:[7],reads:{record:8},writes:{}},
 };
-const source=name=>readFileSync(new URL("./"+name+".wat",import.meta.url),"utf8");
+function source(name) {
+  const text=readFileSync(new URL("./"+name+".wat",import.meta.url),"utf8");
+  return name==="plane" || name==="vector" ? source("extended")+"\n"+text : text;
+}
 const normal=x=>Number.isFinite(x) && (x===0 || Math.abs(x)>=2**-126);
 function checked(op) {
   return (a,b)=>{
@@ -31,8 +36,8 @@ function checked(op) {
 // No data, condition outcome or result is embedded in the timed function.
 function addressProof(part,pages,layout) {
   const slots=[],imports={};
-  // The projected control can reload the stack arguments using local
-  // pointers only if its writes cannot modify the input geometry.
+  // Hoisted arguments must stay independent of stack stores, even
+  // through a second mapping of the same physical page.
   let spills;
   for (const [name,size] of Object.entries({...layout.reads,...layout.writes})) {
     const rights=name==="output"?2:Object.hasOwn(layout.writes,name)?3:1;
@@ -45,6 +50,11 @@ function addressProof(part,pages,layout) {
         throw Error("Unproven range for "+name+" at "+va.toString(16));
       const bias=BigInt(pages[row.index].byteOffset)-base;
       const host=va+bias;
+      if (layout.writes.args) {
+        if (name==="args") spills=[[host,host+28n]];
+        else if (spills.some(([lo,hi])=>host<hi && lo<host+BigInt(size)))
+          throw Error("Vector input overlaps a spill");
+      }
       if (layout.writes.scratch) {
         if (name==="stack") {
           const low=va-32n,previous=part.map.get(low&-4096n);
@@ -168,18 +178,19 @@ function projectedFace() {
   return source("triangle")+"\n"+body;
 }
 
-// Resolve the three addresses from the relocated code in the recording.
-// The data values, page translations, branches and counts still come
-// from each input. No machine code or guest data enters the test tree.
+// Resolve operands from the relocated code in the recording. No
+// machine code or guest data enters the test tree.
+function operandAt(part,pc,prefix) {
+  const base=pc&-4096n;
+  const bytes=fetchWindow(part,base);
+  const at=Number(pc-base);
+  if(!bytes || !part.map.get(base)?.immutable || !prefix.every((byte,i)=>bytes[at+i]===byte))
+    throw Error("Unexpected recorded projection instruction at "+pc.toString(16));
+  return BigInt(bytes.readUInt32LE(at+prefix.length));
+}
+
 function projectionLayout(part,head) {
-  function operand(pc,prefix) {
-    const base=pc&-4096n;
-    const bytes=fetchWindow(part,base);
-    const at=Number(pc-base);
-    if(!bytes || !part.map.get(base)?.immutable || !prefix.every((byte,i)=>bytes[at+i]===byte))
-      throw Error("Unexpected recorded projection instruction at "+pc.toString(16));
-    return BigInt(bytes.readUInt32LE(at+prefix.length));
-  }
+  const operand=(pc,prefix)=>operandAt(part,pc,prefix);
   const target=offset=>BigInt.asUintN(32,head+offset+5n+operand(head+offset,[0xe8]));
   const constants={
     distanceScale:operand(target(0xa7n)+0x20n,[0xdc,0x0d]),
@@ -201,13 +212,21 @@ function compute(context,name,layout,file,exposure) {
   const body=face?projectedFace():exposure?publication(source(name),exposure.flags,exposure.late):source(name);
   const spec=[];
   if (face) spec.push(...projectionLayout(part,head));
-  if (name==="plane" || face) {
+  const vector=name==="vector";
+  if (name==="plane" || face || vector) {
     for (const {before,entry} of windows) {
       if ((before[FCW]&0xf3fn)!==0x3fn || (before[FSW]&0x38a0n)!==32n ||
-          before[FTW]!==0xffffn || part.pcs[entry+13]!==head+21n)
+          before[FTW]!==0xffffn || (!vector && part.pcs[entry+13]!==head+21n))
         throw Error("Expected masked, nearest 24-bit x87, empty stack and sticky precision");
     }
-    spec.push("(global $site i32 (i32.const "+site+"))",
+    if (vector) {
+      const exits=[head+0xdcn,head+0x1aen];
+      if (!exits.includes(site) || !windows.every(w=>w.lengths.length===1 &&
+          exits.includes(part.pcs[w.entry+w.lengths[0]-1])))
+        throw Error("Expected one vector call and return");
+      const address=operandAt(part,head+0x41n,[0xdd,0x05]);
+      spec.push("(global $halfAddress i64 (i64.const "+address+"))");
+    } else spec.push("(global $site i32 (i32.const "+site+"))",
       "(global $return i32 (i32.const "+(head+21n)+"))",source("sub32"));
   }
   if (name==="stereo") {
@@ -258,7 +277,7 @@ function compute(context,name,layout,file,exposure) {
 
 export function calculation(name,file,exposure=false) {
   if (!Object.hasOwn(calculations,name)) throw Error("Unknown cycle calculation");
-  if (file && name==="triangle") throw Error("No native control for triangle");
+  if (file && (name==="triangle" || name==="vector")) throw Error("No native control for "+name);
   return context=>{
     const rows=[compute(context,name,calculations[name],file)];
     if (exposure && name==="plane") for (const option of [
