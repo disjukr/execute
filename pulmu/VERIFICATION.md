@@ -220,6 +220,12 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [고정 입력 검증](../dev/compare-trackmania.mjs)의 `--check-reference`로 주행 161시점, 메뉴 복귀와 종료 코드 0을 확인했다. 계수는 `"count-complete"`와 `--trace-pulmu`에서만 읽었다. 자세한 관측은 실행 조건을 바꿔 시간 비교에서 제외했다.
 - 실행 중인 데모 번들의 [수집기](../lib/tests/pulmu-trace.ts)가 본문별 `functionCommits`의 0과 양수를 전달해야 한다. 재사용한 패키지에서 CPU 파일만 갱신하면 이전 수집기가 남을 수 있다. [구간 차분](../dev/pulmu-body-times.mjs)의 `functions`에서 같은 본문에 연결된 여러 PC를 한 번만 센다. [실게임 측정](PROGRESS.md#triangle-games-265)에서 확인한 값은 37블록 본문의 모든 성공한 순환을 합친 것이다.
 
+### 한 반복 안에서 두 읽기가 매핑을 공유하는 조건
+
+- [페이지 후보](compiler/optimize/leaf_pages.mbt)는 모든 분기에서 먼저 확인한 읽기 가능 구간만 고른다. [생성기](compiler/backend/wasm/leaf_pages.mbt)가 실제 두 PE32 베이스의 동등성과 합산 폭, 또는 SP에서 얻은 포인터의 유효 주소와 스택 페이지 일치를 확인한다. 주소 덧셈에는 32비트 순환을 먼저 적용한다. 불일치하면 해당 접근만 원래 방식으로 검사한다. 고정 변위를 접어도 부분 겹침은 이동 전의 실제 물리 구간으로 검사한다.
+- 이 구간에서 매핑을 고정한 실행기는 메타데이터 조회만 호출할 수 있다. 페이지 서비스나 재진입 전에 이탈하며 일반 반복은 매번 첫 구간을 재검증한다. 페이지와 잠금 주소를 재사용해도 데이터 세대는 매번 새로 읽고 쓰기 직전에 재검증한다. [단위 검사](compiler/optimize/leaf_pages_wbtest.mbt)는 쓰기 전용, 다른 반환에서만 유효한 구간과 범위를 넘는 필드를 제외한다. [공유 실행 검사](../lib/tests/pulmu-replay.mjs)의 `verifySecondRead`는 재매핑, 스택과의 물리 별칭, 권한 철회, 다른 객체, 페이지 끝, 첫 잠금 직전 데이터 갱신을 강제한다.
+- [같은 15경로 비교](PROGRESS.md#leaf-pages-268)는 `--cycle-baseline complete --cycle-pass reuse`와 `--cycle-baseline reuse --cycle-pass offset`을 분리한다. [동적 조회 검사](bench/mapping-probes.mjs)는 `--count-functions --count-mappings --rounds 0 --warmup 0`일 때 별도 모듈에서 실행한다. x87 진입 조건을 통과한 후부터 커밋까지의 수다. 정밀 경로 전체의 비용은 시간 측정에 포함한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
