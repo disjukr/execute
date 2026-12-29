@@ -16,6 +16,8 @@ const calculations={
     reads:{planes:4,plane:28,position:12,motion:12,objects:4,index:4,points:4,vertex:12,bound:4,cutoff:8,scale:4},
     writes:{stack:144,scratch:32}},
   vector:{wide:false,lengths:vectorSteps,reads:vectorInputs,writes:{args:28}},
+  bounds:{wide:false,lengths:vectorSteps.flatMap(n=>[n+54,n+56]),
+    reads:{...vectorInputs,lower:12,upper:12,skip:4,child:4,count:4,root:4,nodes:4},writes:{args:28,outer:64}},
   sweep:{wide:false,lengths:vectorSteps.flatMap(n=>[n+16,n+17]),
     reads:{...vectorInputs,skip:4,count:4,nodes:4,kind:4},writes:{args:28}},
   stereo:{wide:true,lengths:[155],reads:{stepWord:8,pcm:8},writes:{phaseWord:8,output:32}},
@@ -23,6 +25,7 @@ const calculations={
 };
 function source(name) {
   const read=file=>readFileSync(new URL("./"+file+".wat",import.meta.url),"utf8");
+  if (name==="bounds") return ["extended","vector","bounds"].map(read).join("\n");
   if (name==="vector" || name==="sweep")
     return [read("extended"),read("vector"),name==="sweep"?read(name):'(export "f" (func $vector))'].join("\n");
   return name==="plane"?read("extended")+"\n"+read(name):read(name);
@@ -55,7 +58,15 @@ function addressProof(part,pages,layout) {
         throw Error("Unproven range for "+name+" at "+va.toString(16));
       const bias=BigInt(pages[row.index].byteOffset)-base;
       const host=va+bias;
-      if (layout.writes.args) {
+      if (layout.writes.outer) {
+        if(name==="outer") spills=host;
+        else if(name==="args" || name==="position" || name==="motion") {
+          // The inner call owns the low 28 bytes of the outer
+          // frame. Its two arguments are the following 24 bytes.
+          const delta={args:0n,position:28n,motion:40n}[name];
+          if(host!==spills+delta) throw Error("Unexpected bounds argument");
+        } else if(host<spills+64n && spills<host+BigInt(size)) throw Error("Aliased bounds stack");
+      } else if (layout.writes.args) {
         if (name==="args") spills=[[host,host+28n]];
         else if (spills.some(([lo,hi])=>host<hi && lo<host+BigInt(size)))
           throw Error("Vector input overlaps a spill");
@@ -206,6 +217,38 @@ function projectionLayout(part,head) {
     ...Object.entries(constants).map(([name,va])=>"(global $"+name+" i64 (i64.const "+va+"))")];
 }
 
+// Match two nested calls and both returns on every complete trip.
+// Only input data, including the result of the box test, determines
+// the executed branches in the timed control.
+function boundsLayout({head,site,part,windows,nested}) {
+  const pc=i=>part.pcs[i],back=head+0x72n;
+  const fn=pc(windows[0].entry+36);
+  if (!nested || nested.inner!==fn || nested.back!==back) throw Error("Missing nested bounds call");
+  for (const {entry,lengths} of windows) {
+    let at=entry;
+    for (const n of lengths) {
+      const skip=pc(at+n-14)===site+4n;
+      const depth=n-(skip?54:56),ret=at+36+depth;
+      if (!vectorSteps.includes(depth) || pc(at)!==head || pc(at+35)!==back-5n || pc(at+36)!==fn ||
+          ![fn+0xdcn,fn+0x1aen].includes(pc(ret-1)) ||
+          pc(ret)!==back || pc(ret+1)!==back+3n || pc(ret+2)!==site ||
+          pc(ret+4)!==site+(skip?4n:8n) || pc(at+n-10)!==site-29n ||
+          pc(at+n-1)!==site-5n || pc(at+n)!==head)
+        throw Error("Unexpected nested bounds traversal at instruction "+at);
+      at+=n;
+    }
+  }
+  return [
+    "(global $entry i64 (i64.const "+head+"))",
+    "(global $site i32 (i32.const "+site+"))",
+    "(global $back i32 (i32.const "+back+"))",
+    "(global $callee i64 (i64.const "+fn+"))",
+    "(global $halfAddress i64 (i64.const "+operandAt(part,fn+0x41n,[0xdd,0x05])+"))",
+    "(global $midpoint i64 (i64.const "+operandAt(part,head+0x29n,[0xdd,0x05])+"))",
+    source("sub32"),
+  ];
+}
+
 function compute(context,name,layout,file,exposure) {
   const {module,part,wide,mode,head,site,windows,save}=context;
   const atCall=!!context.caller && name==="sweep";
@@ -215,18 +258,19 @@ function compute(context,name,layout,file,exposure) {
   const data=directMemory(module,part,wide,mode);
   const {env,pages,maximum,frame}=data;
   const proof=addressProof(part,pages,layout);
-  const face=name==="triangle";
+  const face=name==="triangle",bounds=name==="bounds";
   const body=face?projectedFace():exposure?publication(source(name),exposure.flags,exposure.late):source(name);
   const spec=[];
   if (face) spec.push(...projectionLayout(part,head));
   const sweep=name==="sweep",vector=name==="vector";
-  if (name==="plane" || face || vector || sweep) {
+  if (name==="plane" || face || vector || sweep || bounds) {
     for (const {before,entry} of windows) {
       if ((before[FCW]&0xf3fn)!==0x3fn || (before[FSW]&0x38a0n)!==32n ||
-          before[FTW]!==0xffffn || (!vector && !sweep && part.pcs[entry+13]!==head+21n))
+          before[FTW]!==0xffffn || (!vector && !sweep && !bounds && part.pcs[entry+13]!==head+21n))
         throw Error("Expected masked, nearest 24-bit x87, empty stack and sticky precision");
     }
-    if (vector || sweep) {
+    if (bounds) spec.push(...boundsLayout(context));
+    else if (vector || sweep) {
       const fn=sweep?site:head;
       const exits=[fn+0xdcn,fn+0x1aen];
       if (sweep) {
@@ -274,7 +318,7 @@ function compute(context,name,layout,file,exposure) {
   const verify={...proof.imports,mul:checked((a,b)=>a*b),sum:checked((a,b)=>a+b),div:checked((a,b)=>a/b)};
   const validator=new WebAssembly.Instance(new WebAssembly.Module(make(true)),{env,verify}).exports.f;
   for (const w of windows) {
-    if (face || sweep) {
+    if (face || sweep || bounds) {
       // An equal total need not have taken the same branches in order.
       data.reset(w);
       let retired=0n;
@@ -308,7 +352,7 @@ function compute(context,name,layout,file,exposure) {
 
 export function calculation(name,file,exposure=false) {
   if (!Object.hasOwn(calculations,name)) throw Error("Unknown cycle calculation");
-  if (file && (name==="triangle" || name==="vector" || name==="sweep")) throw Error("No native control for "+name);
+  if (file && (name==="triangle" || name==="vector" || name==="sweep" || name==="bounds")) throw Error("No native control for "+name);
   return context=>{
     const rows=[compute(context,name,calculations[name],file)];
     if (exposure && name==="plane") for (const option of [

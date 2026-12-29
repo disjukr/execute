@@ -148,7 +148,7 @@ function startAtCall(part,ranges,head,site) {
   });
 }
 
-function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit,fixedLengths,options,caller) {
+function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit,fixedLengths,options,caller,nested) {
   const optimize=createPulmuOptimizer(module,options);
   const bodies=new WeakMap();
   let job,original;
@@ -162,7 +162,15 @@ function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit,fixedLe
     return result;
   };
   let plans,route;
-  if (groups) {
+  if (nested) {
+    // Use the real hot-path selector and its Tier 1 observations.
+    // The inner call is the seed. A whole trip also has to return
+    // through the continuation and cross the caller's latch.
+    const seed={head:nested.head,site:nested.inner};
+    const trained=trainPath(module,part,wide,desc,mode,undefined,compile,seed);
+    plans=trained?.plans;
+    route={head:seed.head,site:nested.latch};
+  } else if (groups) {
     const ids=loopVariants(module,groups,undefined,compile);
     plans=ids.map(id=>id.prepare(part,maximum));
     route=ids[0];
@@ -204,18 +212,22 @@ function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit,fixedLe
     // Recover the actual binding for either entry from the prepared
     // page client. Baseline siblings keep their original module.
     const bindings=[];
-    for (const pc of name==="tier1"?[head,site]:[head]) {
+    const entries=name==="tier1"?(nested?[head,site,nested.inner]:[head,site]):[head];
+    for (const pc of entries) {
       const at=baseOf(pc);
       channel.observe(fetchWindow(part,at),wide,maximum,body=>{
         if (body.starts.includes(Number(pc-at))) {
           const afterReturn=caller && name==="tier1" && pc===head ? caller.afterReturn : undefined;
           check(afterReturn===undefined || body.starts.includes(Number(afterReturn-at)),
             "Expected the continuation on the same baseline page");
-          bindings.push({pc,afterReturn,base:at,module:body.module,bytes:body.wasmBytes});
+          const back=nested && name==="tier1" && pc===head ? nested.back : undefined;
+          check(back===undefined || body.starts.includes(Number(back-at)),
+            "Missing baseline continuation after nested call");
+          bindings.push({pc,afterReturn,back,base:at,module:body.module,bytes:body.wasmBytes});
         }
       },VERSIONED_LOCKS,at);
     }
-    check(bindings.length===(name==="tier1"?2:1),"Missing or ambiguous entry");
+    check(bindings.length===entries.length,"Missing or ambiguous entry");
     variants.push({name,prepare:()=>channel,bindings});
   }
   function shape(data,result) {
@@ -319,7 +331,7 @@ export function assemble(wat) {
 // return once to any public continuation in its own Tier 1 page. Its
 // entry lookup checks the PC and the audit checks the actual owner.
 function pairDriver(maximum,bindings,leaf) {
-  const [first,second]=bindings;
+  const [first,second,inner]=bindings;
   const guard=b=>{
     if(b.pc===undefined) return "";
     const start="(i64.const "+b.pc+")";
@@ -339,10 +351,12 @@ function pairDriver(maximum,bindings,leaf) {
     (import "env" "memory" (memory i64 1 ${maximum} shared))
     (import "env" "first" (func $first (type $f)))
     (import "env" "second" (func $second (type $f)))
+    ${inner?'(import "env" "inner" (func $inner (type $f)))':""}
     (func (export "f") (param i64 i64) (param $epoch i64) (param i64) (param $budget i64) (result i64)
       (local $done i64) (local $n i64)
       (loop $again
         ${call("first",first)}
+        ${inner?call("inner",inner)+call("first",{...first,pc:first.back}):""}
         ${leaf?`(if (i64.lt_u (local.get $done) (local.get $budget)) (then ${call("second",second)}))`:call("second",second)}
         ${leaf?"":"(br_if $again (i64.lt_u (local.get $done) (local.get $budget)))"})
       (local.get $done)))`));
@@ -406,8 +420,8 @@ function standalone(module,part,wide,mode,{name,bindings,leafPath}) {
   const {env,epoch,maximum}=data;
   const driver=bindings.length>1 && pairDriver(maximum,bindings,leafPath);
   const start=now();
-  const [{f:first,q:tripCounter},{f:second}={}]=bindings.map(body=>new WebAssembly.Instance(body.module,{env}).exports);
-  const f=driver?new WebAssembly.Instance(driver,{env:{memory:env.memory,first,second}}).exports.f:first;
+  const [{f:first,q:tripCounter},{f:second}={},{f:inner}={}]=bindings.map(body=>new WebAssembly.Instance(body.module,{env}).exports);
+  const f=driver?new WebAssembly.Instance(driver,{env:{memory:env.memory,first,second,inner}}).exports.f:first;
   const base=bindings[0].base;
   return {...data,name,tripCounter,installMs:now()-start,run:budget=>f(0n,base,epoch,0n,budget)};
 }
@@ -521,7 +535,7 @@ export function compareCycles(rows,windows,{rounds,repeats,warmup}) {
 }
 
 export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode="exclusive",limit=128,rounds=12,repeats=32,warmup=16,
-  extra,costs,save,inspect,probe,compare,arrayWalks=false,frameCells=false,deferTags=false,loopBodies=false,loopBaseline=false,fixedLengths,pageProfile,leafProfile,leafSite,floatArms=false,fpFunctions=false,inlineBaseline=false,callerEntry,checkpoints=false}={}) {
+  extra,costs,save,inspect,probe,compare,arrayWalks=false,frameCells=false,deferTags=false,loopBodies=false,loopBaseline=false,fixedLengths,pageProfile,leafProfile,leafSite,floatArms=false,fpFunctions=false,inlineBaseline=false,callerEntry,nestedEntry,checkpoints=false}={}) {
   check(fixedLengths===undefined || (groups && Array.isArray(fixedLengths) && fixedLengths.length>0 &&
     fixedLengths.every(n=>Number.isSafeInteger(n) && n>=1 && n<=512)),"Expected fixed lengths on a call loop");
   check(!(frameCells || deferTags) || (compare && pageLoop===undefined && (!pageCall || leafProfile)),
@@ -568,6 +582,13 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
     Array.isArray(callerEntry) && callerEntry.length===3 && callerEntry.every(valid) &&
     baseOf(callerEntry[0])===baseOf(callerEntry[2]) && baseOf(callerEntry[0])!==baseOf(callerEntry[1]) &&
     callerEntry[0]!==callerEntry[2]),"Expected CALL block, callee and distinct local return");
+  check(nestedEntry===undefined || (!wide && !groups && pageCall===undefined &&
+    pageLoop===undefined && callerEntry===undefined && !costs &&
+    Array.isArray(nestedEntry) && nestedEntry.length===4 && nestedEntry.every(valid) &&
+    baseOf(nestedEntry[0])===baseOf(nestedEntry[2]) && nestedEntry[0]!==nestedEntry[2] &&
+    new Set(nestedEntry.map(baseOf)).size===3),
+    "Expected three PE32 pages and a continuation on the outer callee's page");
+  const nested=nestedEntry && {head:nestedEntry[0],inner:nestedEntry[1],back:nestedEntry[2],latch:nestedEntry[3]};
   const caller=callerEntry && {head:callerEntry[0],site:callerEntry[1],afterReturn:callerEntry[2]};
   const observed=pageProfile===undefined?undefined:recordedPageLoop(pageProfile,pageLoop);
   check(!observed || lengths.every(n=>n===observed.size),"Unexpected observed loop length");
@@ -585,14 +606,14 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
     frameCells:candidate && deferTags?"transient":frameCells && (candidate || deferTags),
   });
   const build=(compiler,candidate=false)=>entry===undefined?
-    prepare(compiler,part,wide,desc,mode,reference.maximum,groups,lengths,limit,fixedLengths,passes(candidate),caller):
+    prepare(compiler,part,wide,desc,mode,reference.maximum,groups,lengths,limit,fixedLengths,passes(candidate),caller,nested):
     preparePage(compiler,part,wide,desc,reference.maximum,entry,lengths,limit,pageCall?.slice(1),candidate && arrayWalks,observed,leaf,passes(candidate));
   const plan=build(module);
   const {head,site,ranges,counts,variants,tier1,tier2,fixed,identical}=plan;
   const windows=snapshots(reference,part,ranges,!!pageCall || !!caller);
   check(mode!=="exclusive" || windows.every(w=>w.budget<=50000n),"Window exceeds exclusive lease budget");
   for (const id of variants) id.seed=windows[0];
-  const context={module,part,wide,mode,desc,head,site,windows,save,plan,caller};
+  const context={module,part,wide,mode,desc,head,site,windows,save,plan,caller,nested};
   const additional=extra?.(context)??[];
   save?.(plan.wasm);
   const comparison=costs?.(context,additional);
