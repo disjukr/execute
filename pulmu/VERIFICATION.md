@@ -226,6 +226,11 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - 이 구간에서 매핑을 고정한 실행기는 메타데이터 조회만 호출할 수 있다. 페이지 서비스나 재진입 전에 이탈하며 일반 반복은 매번 첫 구간을 재검증한다. 페이지와 잠금 주소를 재사용해도 데이터 세대는 매번 새로 읽고 쓰기 직전에 재검증한다. [단위 검사](compiler/optimize/leaf_pages_wbtest.mbt)는 쓰기 전용, 다른 반환에서만 유효한 구간과 범위를 넘는 필드를 제외한다. [공유 실행 검사](../lib/tests/pulmu-replay.mjs)의 `verifySecondRead`는 재매핑, 스택과의 물리 별칭, 권한 철회, 다른 객체, 페이지 끝, 첫 잠금 직전 데이터 갱신을 강제한다.
 - [같은 15경로 비교](PROGRESS.md#leaf-pages-268)는 `--cycle-baseline complete --cycle-pass reuse`와 `--cycle-baseline reuse --cycle-pass offset`을 분리한다. [동적 조회 검사](bench/mapping-probes.mjs)는 `--count-functions --count-mappings --rounds 0 --warmup 0`일 때 별도 모듈에서 실행한다. x87 진입 조건을 통과한 후부터 커밋까지의 수다. 정밀 경로 전체의 비용은 시간 측정에 포함한다.
 
+### 반복 안의 분기별 실제 완료량
+
+- 진단용 `count-` 모드의 [완전한 호출 루프](compiler/backend/wasm/arm_counts.mbt)에만 분기 순서별 길이와 계수를 붙인다. 고정된 명령 수를 증명한 경우에만 사용한다. `r`은 최단 예산 통과, `s`는 마지막 쓰기·세대 검사 도달, `q`와 분기 계수는 성공적으로 끝난 뒤 증가한다. 승인되지 않은 쓰기나 선택만 하고 이탈한 반환을 완료로 세지 않는다.
+- [프로세스 수집기](runtime/js/paged.mjs)와 [구간 차분](../dev/pulmu-body-times.mjs)은 스레드와 본문 ID로 중복 진입점을 합친다. 명령 수가 같은 분기도 순서로 구분한다. [보고서 검사](../dev/report-pulmu.test.mjs)에서 누계 역행, 구성 변경, 분기 합과 총계 불일치, 없는 구간·교체와 이전 형식을 확인한다. [강제 이탈](../lib/tests/pulmu-replay.mjs)에서 소유권 획득 직전의 페이지 변경이 완료 계수에 들어가지 않는지 확인한다. [실주행 표](PROGRESS.md#triangle-arms-269)의 분기 번호는 해당 본문에서만 유효하다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
