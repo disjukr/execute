@@ -161,7 +161,7 @@ function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit) {
 // handoff. Keep only block boundaries visited by the selected trips.
 // Both arms of a split can lead back to the same latch. An unvisited
 // exit still returns to the ordinary dispatcher.
-function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret) {
+function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret,arrayWalks) {
   const base=baseOf(head), bytes=fetchWindow(part,base);
   check(bytes && part.map.get(base).immutable &&
     (bytes.length===4096 || part.map.get(base+4096n).immutable),"Expected immutable loop page");
@@ -180,7 +180,7 @@ function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret) {
   for (const {entry,end} of ranges) for (const pc of part.pcs.subarray(entry,end)) {
     if (roots.has(pc)) labels.add(pc-base);
   }
-  const optimize=createPulmuOptimizer(module);
+  const optimize=createPulmuOptimizer(module,{arrayWalks});
   function build(name) {
     const fixed=name==="fixed";
     const offset=Number(head-base);
@@ -198,7 +198,8 @@ function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret) {
       return {publish(){},close(){}};
     }});
     return {name,wasm,prepare,bindings:[{pc:head,base,module:body,bytes:size}],
-      info:{blocks:metrics.blocks,bytes:size,compileMs,emitMs:metrics.emitMs,wasmMs:metrics.browserMs}};
+      info:{blocks:metrics.blocks,bytes:size,compileMs,emitMs:metrics.emitMs,wasmMs:metrics.browserMs,
+        ...(arrayWalks && {arrayLoops:metrics.arrayLoops})}};
   }
   const variants=["tier1","tier2","fixed"].map(build);
   const [first,current,pruned]=variants;
@@ -371,7 +372,8 @@ export function compareCycles(rows,windows,{rounds,repeats,warmup}) {
 }
 
 export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode="exclusive",limit=128,rounds=12,repeats=32,warmup=16,
-  extra,costs,save,inspect,compare}={}) {
+  extra,costs,save,inspect,compare,arrayWalks=false}={}) {
+  check(!arrayWalks || (compare && pageLoop!==undefined),"Compare array walks on a single page loop");
   check(!compare || (!costs && !inspect),"Compare code generators separately from diagnostic variants");
   check(["exclusive","shared","checked"].includes(mode),"Invalid memory policy");
   check(Number.isSafeInteger(rounds) && rounds>=0 && rounds<=10000 &&
@@ -388,9 +390,9 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
     "Supply one valid page call");
   check(pageLoop===undefined || (!groups && valid(pageLoop)),"Supply one valid page loop");
   const entry=pageCall?.[0]??pageLoop;
-  const build=compiler=>entry===undefined?
+  const build=(compiler,candidate=false)=>entry===undefined?
     prepare(compiler,part,wide,desc,mode,reference.maximum,groups,lengths,limit):
-    preparePage(compiler,part,wide,desc,reference.maximum,entry,lengths,limit,pageCall?.[1]);
+    preparePage(compiler,part,wide,desc,reference.maximum,entry,lengths,limit,pageCall?.[1],candidate && arrayWalks);
   const plan=build(module);
   const {head,site,ranges,counts,variants,tier1,tier2,fixed,identical}=plan;
   const windows=snapshots(reference,part,ranges,!!pageCall);
@@ -410,7 +412,7 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
     const a=runtime(module),b=runtime(compare);
     check(a.length===1 && b.length===1 && Buffer.from(a[0]).equals(Buffer.from(b[0])),
       "Code generator comparison requires the same execution module");
-    other=build(compare);
+    other=build(compare,true);
     check(head===other.head && site===other.site && JSON.stringify(ranges)===JSON.stringify(other.ranges),
       "Code generators did not select the same cycles");
     candidate={tier1:other.tier1,tier2:other.tier2,fixed:other.fixed,identical:other.identical};

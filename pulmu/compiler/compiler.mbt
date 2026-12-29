@@ -530,6 +530,7 @@ pub fn compile(
       loop_edges=route.map(path => path.edges),
       fold_region=private_path && (path_kind & 1024) != 0,
       prune_stores=private_path && (path_kind & 2048) != 0,
+      array_walks=(path_kind & 4096) != 0,
       cache~,
       optimize=tier >= 2,
       measure~,

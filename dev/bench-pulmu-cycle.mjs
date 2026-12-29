@@ -14,10 +14,10 @@ import {decompose} from "../pulmu/bench/costs.mjs";
 const {values,positionals}=parseArgs({allowPositionals:true,options:{
   ...Object.fromEntries(["runtime","compare-runtime","loop-profile","call-loop","page-loop","page-call","lengths","limit","memory","rounds",
     "repeats","warmup","out","save-wasm","calculation","native","profile-v8","v8-ms"].map(key=>[key,{type:"string"}])),costs:{type:"boolean"},
-  widths:{type:"boolean"},boundaries:{type:"boolean"},help:{type:"boolean"},
+  widths:{type:"boolean"},boundaries:{type:"boolean"},"array-walks":{type:"boolean"},help:{type:"boolean"},
 }});
 if (values.help) {
-  console.log("node dev/bench-pulmu-cycle.mjs --runtime DIR [--compare-runtime DIR] --lengths N[,N...] "+
+  console.log("node dev/bench-pulmu-cycle.mjs --runtime DIR [--compare-runtime DIR] [--array-walks] --lengths N[,N...] "+
     "[--loop-profile FILE --call-loop HEAD,SITE | --page-loop HEAD | --page-call HEAD,RET] [--calculation plane|scan|stereo] [--native EXE] [--costs | --boundaries | --widths] [--limit TRIPS] [--memory exclusive|shared|checked] "+
     "[--rounds N] [--warmup N] [--repeats N] [--out FILE] [--save-wasm NEW_DIR] RECORDING\n"+
     "With neither loop option, train the path on one Tier 1 pass. Times are ns per complete cycle or leaf call.\n"+
@@ -32,8 +32,10 @@ if (values.help) {
     if (pcs?.length!==2 || !values["loop-profile"]) throw Error("Expected --loop-profile and --call-loop HEAD,SITE");
     groups=loopEntries(read(values["loop-profile"]).entries,...pcs.map(BigInt));
   }
-  const candidate=values["compare-runtime"] && recordingCompiler(values["compare-runtime"]);
+  const candidate=values["compare-runtime"] ? recordingCompiler(values["compare-runtime"]) :
+    values["array-walks"] ? {module,sha256} : undefined;
   const options={groups,compare:candidate?.module,lengths:values.lengths?.split(",").map(Number),mode:values.memory};
+  if (values["array-walks"]) options.arrayWalks=true;
   for (const key of ["rounds","repeats","warmup","limit"]) if (values[key]!==undefined)
     options[key]=Number(values[key]);
   if (values["page-loop"]!==undefined) options.pageLoop=BigInt(values["page-loop"]);

@@ -732,6 +732,7 @@ pub fn emit(
   loop_edges~ : Array[@ir.LoopEdge]? = None,
   fold_region~ : Bool = false,
   prune_stores~ : Bool = false,
+  array_walks~ : Bool = false,
   cache~ : @baseline.WorkerCache? = None,
   measure~ : ((Int32, Int32) -> Unit)? = None,
   epoch_address~ : UInt64 = 0UL,
@@ -1072,7 +1073,8 @@ pub fn emit(
   let field_copies = region_values(region)
   // Select before numbering the optional per-block observation globals.
   let arrays : Map[Int32, @optimize.ArrayWalk] = Map([])
-  if short_access &&
+  if array_walks &&
+    short_access &&
     versioned &&
     shared &&
     !mapped &&

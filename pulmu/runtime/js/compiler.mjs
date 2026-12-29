@@ -136,7 +136,7 @@ export class Compiler {
 
   // Load the origin last. Its base is the relocation anchor for all
   // emitted code, including calls made through a different page.
-  compileRegion(bytes, windows, edges, entries, maximum, { shared, longMode, atomicEpoch, tier = 2, installed, advice, weights, callLoop, hotPath, pairCount, foldRegion, pruneStores }) {
+  compileRegion(bytes, windows, edges, entries, maximum, { shared, longMode, atomicEpoch, tier = 2, installed, advice, weights, callLoop, hotPath, pairCount, foldRegion, pruneStores, arrayWalks }) {
     const vm = this.#vm;
     let end = bytes.length;
     try {
@@ -150,7 +150,7 @@ export class Compiler {
       const regionProfile = tier === 2 && advice instanceof Uint32Array && weights instanceof BigUint64Array &&
         advice.length === weights.length && advice.length <= 128 ? {advice,weights} : undefined;
       return this.compile(entries, maximum, { tier, shared, paged: true, relocate: true, deopt: true,
-        installed, advice:tier === 1 ? advice : false, regionProfile, callLoop, hotPath, pairCount, foldRegion, pruneStores });
+        installed, advice:tier === 1 ? advice : false, regionProfile, callLoop, hotPath, pairCount, foldRegion, pruneStores, arrayWalks });
     } finally {
       vm.clearRegion();
     }
@@ -159,7 +159,7 @@ export class Compiler {
   compile(entries, maximum, { follow = true, tier = 1, shared = false, paged = false, relocate = false,
     deopt = false, privateMemory = false, installed, hints, weights, advice, regionProfile, across = false, regroup = false,
     bindTemplates = false, planRegion = false, splitRepair = false, callLoop = false, hotPath = false, pairCount = 0,
-    foldRegion = false, pruneStores = false } = {}) {
+    foldRegion = false, pruneStores = false, arrayWalks = false } = {}) {
     const vm = this.#vm;
     if (hints) for (const hint of hints) vm.applyBaselineHint(hint);
     if (weights && vm.applyWeight) for (const weight of weights) vm.applyWeight(weight);
@@ -177,9 +177,9 @@ export class Compiler {
     if (follow === "observed" && this.#profiles)
       vm.observeBranches(Number(across && paged && tier <= 2), Number(regroup));
     // Bits 3..9 count initial owner labels ahead of a borrowed suffix.
-    // Only the offline comparison requests the passes in bits 10 and 11.
+    // Only offline comparisons request the passes in bits 10..12.
     const passes = (foldRegion === true ? 1024 : 0) |
-      (pruneStores === true ? 2048 : 0);
+      (pruneStores === true ? 2048 : 0) | (arrayWalks === true ? 4096 : 0);
     const initial = hotPath && Number.isInteger(pairCount) && pairCount >= 2 &&
       pairCount < entries.length && pairCount < 128 ? pairCount : 0;
     const size = vm.compile(Number(!!follow), maximum, tier, Number(shared), Number(paged), Number(relocate),
