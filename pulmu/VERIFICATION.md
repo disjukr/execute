@@ -253,6 +253,12 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [후보 보관](tier2/promotion/candidates.mjs)과 [설치](runtime/js/paged.mjs)에서 호출 목적지만 공개 진입점으로 요구한다. 비공개 복귀 위치에 링크를 만들지 않는다. 요청이 밀리거나 외부 레이블이 더 필요하면 소유자와 관측을 다시 읽고, 응답이 도착하면 코드 세대·추가 입력·공개 바인딩·잔여 실행량·결과 본문을 확인한다. 같은 본문 사이의 디스패치 절감은 0으로 두고 기존 후보를 밀어내지 않는다.
 - [관측 단위 검사](../lib/tests/pulmu-workers.mjs)는 방문 수 부족·다른 소유자·다른 반환의 높은 빈도·재시도·무효화를 포함한다. [실행 검사](../lib/tests/pulmu-moonbit.mjs)의 `an internal call`은 두 페이지를 걸친 Tier 1과 외부 하위 호출을 만든다. 옵션을 끈 경우, 실제 Tier 2로 진입한 경우, 응답 전에 실행량을 소진한 경우와 페이지를 해제한 경우에 명령 수·PC·레지스터·메모리·승급 결과를 확인한다. [앱 검증](PROGRESS.md#internal-calls-276)에서는 설치, 실제 완료, 계측을 끈 시간 측정을 분리한다.
 
+### 비교와 복사만 하는 x87 입력의 범위
+
+- `jit.fpFunctions="comparisons"`로 PE32 호출 루프를 컴파일한다. [입력 분류](compiler/optimize/float_leaf.mbt)의 `leaf_operands`는 모든 분기의 사칙연산에서 출발해 SSA 정의를 역순으로 따라간다. 부호 반전이나 저장값 전달을 거쳐 산술에 기여하는 입력도 기존 범위인 0 또는 절댓값 2⁻³²~2²⁴를 유지한다.
+- [가드](compiler/backend/wasm/float_leaf.mbt)의 `leaf_inputs`는 비교·복사·셀 복원만 필요한 경우 양쪽 부호의 0과 모든 binary32 정규수를 허용한다. binary64 입력은 binary32로 변환한 뒤 다시 binary64로 되돌려 원값과 일치해야 한다. 사용 결과가 죽은 읽기도 비정규수·무한대·NaN이면 원래 명령에서 다시 실행한다.
+- [두 분기와 세 분기 검사](../lib/tests/pulmu-replay.mjs)에서 `count-comparisons`로 최소·최대 정규수, ±0, 비정규수, 무한대와 두 종류의 NaN을 넣는다. 비교 결과, 저장 바이트, 비워진 x87 셀까지 참조 프레임과 대조한다. 다른 분기에서 산술에 사용하는 값은 짧은 반환을 택해도 범위 검사를 유지한다. [재생과 실제 완료량](PROGRESS.md#cycle-comparisons-273)에 결과를 기록한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
