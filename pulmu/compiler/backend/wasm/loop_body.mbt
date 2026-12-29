@@ -156,7 +156,7 @@ fn Code::loop_spans(
           s.pages + 2 * i
         }
         let resident = definitions is Some((leaf, _)) && leaf.resident_pages
-        c.span_probe(span, s.words[i].0, fail, cache~, resident~, held=s.held)
+        c.span_probe(span, s.words[i].0, fail, cache~, resident~)
       }
     } else {
       c.range_pointer(width, span.rights)
