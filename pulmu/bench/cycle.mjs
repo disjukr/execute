@@ -530,7 +530,8 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
     inlineBaseline==="local" && fpFunctions.endsWith("retry")),
     "Select an earlier caller pass as a baseline");
   check(!fpFunctions || (compare && !frameCells && !deferTags && !floatArms &&
-    (inline ? pageCall===undefined && pageLoop===undefined : pageCall)),
+    (fpFunctions==="spine" || fpFunctions==="count-spine" ? groups :
+      inline ? !groups && pageCall===undefined && pageLoop===undefined : pageCall)),
     "Compare whole x87 functions on a page call or a profiled caller loop");
   check((!String(fpFunctions).startsWith("count")) || (!rounds && !warmup),
     "Count function commits separately from timing");
