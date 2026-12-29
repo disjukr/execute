@@ -32,6 +32,7 @@ pub(all) struct FloatLeaf {
   pages : Array[LeafPage?]
   cache_pages : Bool
   resident_pages : Bool
+  arithmetic_inputs : FixedArray[Bool]?
   outputs : Array[LeafOutput]
   forwarded : Int32
   reused : Int32
@@ -872,6 +873,23 @@ fn LeafBuilder::branch_inputs(g : LeafBuilder) -> Array[UInt64] {
 }
 
 ///|
+/// Only arithmetic uses depend on the narrower entry interval.
+/// Mark their complete backward slice across all arms, including
+/// sign changes and words forwarded through an inlined call. Loads
+/// used solely for comparison, copies and state images still need
+/// the finite normal-or-zero and exact conversion checks.
+fn leaf_operands(nodes : Array[@ir.Node]) -> FixedArray[Bool] {
+  let needs = FixedArray::make(nodes.length(), false)
+  for i = nodes.length() - 1; i >= 0; i = i - 1 {
+    let node = nodes[i]
+    if needs[i] || node is FloatBinary(FAdd | FSub | FMul | FDiv, _, _, _) {
+      node.each_input(id => if id >= @ir.SLOTS { needs[id - @ir.SLOTS] = true })
+    }
+  }
+  needs
+}
+
+///|
 fn LeafBuilder::finish_leaf(
   g : LeafBuilder,
   flow : LeafFlow,
@@ -890,8 +908,13 @@ fn LeafBuilder::finish_leaf(
     prefix,
     counts: g.exits.map(e => e.count),
     span_masks,
-    cache_pages: reuse == 3 || reuse == 4,
-    resident_pages: reuse == 4,
+    cache_pages: reuse >= 3,
+    resident_pages: reuse >= 4,
+    arithmetic_inputs: if reuse >= 5 {
+      Some(leaf_operands(g.v.nodes))
+    } else {
+      None
+    },
     pages: if reuse > 0 {
       leaf_pages(g.spans, g.reads, span_masks, reuse == 2)
     } else {

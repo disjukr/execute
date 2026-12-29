@@ -267,7 +267,7 @@ pub fn float_cycle(
   let count = match limit {
     4 => 3
     5 => 7
-    6 | 7 | 8 | 9 | 10 => 20
+    6 | 7 | 8 | 9 | 10 | 11 => 20
     _ => limit.min(3)
   }
   let paths = cycle_routes(blocks, primary, count)
