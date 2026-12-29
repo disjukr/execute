@@ -21,7 +21,7 @@ const {values,positionals}=parseArgs({allowPositionals:true,options:{
 }});
 if (values.help) {
   console.log("node dev/bench-pulmu-cycle.mjs --runtime DIR [--compare-runtime DIR] [--array-walks | --frame-cells] --lengths N[,N...] [--fixed-lengths N[,N...]] "+
-    "[--loop-profile FILE --call-loop HEAD,SITE | --page-loop HEAD | --page-call HEAD,RET[,RET...]] [--calculation plane|triangle|vector|scan|stereo] [--native EXE] [--costs | --boundaries | --widths] [--limit TRIPS] [--memory exclusive|shared|checked] "+
+    "[--loop-profile FILE --call-loop HEAD,SITE | --page-loop HEAD [--loop-profile FILE] | --page-call HEAD,RET[,RET...]] [--calculation plane|triangle|vector|scan|stereo] [--native EXE] [--costs | --boundaries | --widths] [--limit TRIPS] [--memory exclusive|shared|checked] "+
     "[--rounds N] [--warmup N] [--repeats N] [--out FILE] [--slots] [--save-wasm NEW_DIR] RECORDING\n"+
     "With neither loop option, train the path on one Tier 1 pass. Times are ns per complete cycle or leaf call.\n"+
     "Keep recordings and generated modules private.");
@@ -29,15 +29,17 @@ if (values.help) {
   if (!values.runtime || positionals.length!==1) throw Error("Supply a runtime and one recording");
   const read=file=>JSON.parse(readFileSync(file,"utf8"));
   const {module,sha256}=recordingCompiler(values.runtime);
-  let groups;
-  if (values["loop-profile"] || values["call-loop"]) {
+  let groups,pageProfile;
+  if (values["loop-profile"] && values["page-loop"] && !values["call-loop"]) {
+    pageProfile=read(values["loop-profile"]);
+  } else if (values["loop-profile"] || values["call-loop"]) {
     const pcs=values["call-loop"]?.split(",");
     if (pcs?.length!==2 || !values["loop-profile"]) throw Error("Expected --loop-profile and --call-loop HEAD,SITE");
     groups=recordedLoop(read(values["loop-profile"]),...pcs.map(BigInt));
   }
   const candidate=values["compare-runtime"] ? recordingCompiler(values["compare-runtime"]) :
     values["array-walks"] || values["frame-cells"] ? {module,sha256} : undefined;
-  const options={groups,compare:candidate?.module,lengths:values.lengths?.split(",").map(Number),mode:values.memory};
+  const options={groups,pageProfile,compare:candidate?.module,lengths:values.lengths?.split(",").map(Number),mode:values.memory};
   if (values["fixed-lengths"]!==undefined) options.fixedLengths=values["fixed-lengths"].split(",").map(Number);
   if (values["array-walks"]) options.arrayWalks=true;
   if (values["frame-cells"]) options.frameCells=true;
@@ -82,7 +84,7 @@ if (values.help) {
   const result=benchCycles(module,JSON.parse(recording.toString("utf8")),options);
   const json=JSON.stringify({sha256,candidateSha256:candidate?.sha256,inputSha256,groupsSha256,
     engine:process.versions.v8,arch:process.arch,
-    options:{...options,compare:undefined,costs:values.costs,boundaries:values.boundaries,widths:values.widths,groups:undefined,pageLoop:values["page-loop"],pageCall:values["page-call"],calculation:values.calculation},...result},null,2)+"\n";
+    options:{...options,pageProfile:undefined,compare:undefined,costs:values.costs,boundaries:values.boundaries,widths:values.widths,groups:undefined,pageLoop:values["page-loop"],pageCall:values["page-call"],calculation:values.calculation},...result},null,2)+"\n";
   if (values.out) writeFileSync(values.out,json);
   else process.stdout.write(json);
 }

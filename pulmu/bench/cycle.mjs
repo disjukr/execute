@@ -11,7 +11,7 @@ import {bindEngine} from "../runtime/js/engine.mjs";
 import {pathShape} from "../tier2/promotion/candidates.mjs";
 import {decodeRecording, describePart, fetchWindow} from "./interval.mjs";
 import {bind, trainPath, loopTrips, sameState} from "./replay.mjs";
-import {loopVariants} from "./call-loop.mjs";
+import {loopVariants,recordedPageLoop,pageTransfer,importLimit} from "./call-loop.mjs";
 import {memoryFor} from "./replay-memory.mjs";
 
 export {summary};
@@ -176,7 +176,7 @@ function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit,fixedLe
 // handoff. Keep only block boundaries visited by the selected trips.
 // Both arms of a split can lead back to the same latch. An unvisited
 // exit still returns to the ordinary dispatcher.
-function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret,arrayWalks) {
+function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret,arrayWalks,observed) {
   const base=baseOf(head), bytes=fetchWindow(part,base);
   check(bytes && part.map.get(base).immutable &&
     (bytes.length===4096 || part.map.get(base+4096n).immutable),"Expected immutable loop page");
@@ -195,15 +195,23 @@ function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret,arrayW
   for (const {entry,end} of ranges) for (const pc of part.pcs.subarray(entry,end)) {
     if (roots.has(pc)) labels.add(pc-base);
   }
-  const optimize=createPulmuOptimizer(module,{arrayWalks});
+  const optimize=createPulmuOptimizer(module,{arrayWalks:observed && arrayWalks?"tier2":arrayWalks});
+  maximum=importLimit(bytes,wide,maximum,observed?.pageKey);
+  let transfer;
   function build(name) {
     const fixed=name==="fixed";
     const offset=Number(head-base);
     const result=optimize({tier:name==="tier1"?"tier1":"tier2",longMode:wide,shared:VERSIONED_LOCKS,
       maximum,measure:true,bytes,entries:fixed?[...labels]:[offset],
+      ...(observed && !fixed && {hints:Uint32Array.of(offset),
+        ...(name==="tier1"?{advice:"returns"}:transfer)}),
       ...(fixed && {windows:[{delta:0n,length:bytes.length}],edges:[],atomicEpoch:true})});
     check(result.module && result.starts.includes(fixed?head-base:offset),"Cannot compile page entry");
     const {module:body,wasmBytes:size,compileMs,metrics,wasm}=result;
+    if (observed && !fixed) {
+      check(metrics.blocks===1 && result.starts.length===1,"Expected the single observed loop header");
+      if (name==="tier1") transfer=pageTransfer(observed,body);
+    }
     const artifact={...result,starts:result.starts.map(Number)};
     const prepare=()=>({promotions:false,observe(code,_wide,_max,offer,_shared,at) {
       if (at===base) {
@@ -400,7 +408,7 @@ export function compareCycles(rows,windows,{rounds,repeats,warmup}) {
 }
 
 export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode="exclusive",limit=128,rounds=12,repeats=32,warmup=16,
-  extra,costs,save,inspect,probe,compare,arrayWalks=false,frameCells=false,fixedLengths}={}) {
+  extra,costs,save,inspect,probe,compare,arrayWalks=false,frameCells=false,fixedLengths,pageProfile}={}) {
   check(fixedLengths===undefined || (groups && Array.isArray(fixedLengths) && fixedLengths.length>0 &&
     fixedLengths.every(n=>Number.isSafeInteger(n) && n>=1 && n<=512)),"Expected fixed lengths on a call loop");
   check(!frameCells || (compare && pageLoop===undefined && !pageCall),"Compare x87 cells on a private path");
@@ -420,10 +428,13 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
     pageCall.every(valid) && pageLoop===undefined && !groups),
     "Supply one valid page call");
   check(pageLoop===undefined || (!groups && valid(pageLoop)),"Supply one valid page loop");
+  check(pageProfile===undefined || pageLoop!==undefined,"A page profile needs a page loop");
+  const observed=pageProfile===undefined?undefined:recordedPageLoop(pageProfile,pageLoop);
+  check(!observed || lengths.every(n=>n===observed.size),"Unexpected observed loop length");
   const entry=pageCall?.[0]??pageLoop;
   const build=(compiler,candidate=false)=>entry===undefined?
     prepare(compiler,part,wide,desc,mode,reference.maximum,groups,lengths,limit,fixedLengths,candidate?{frameCells}:undefined):
-    preparePage(compiler,part,wide,desc,reference.maximum,entry,lengths,limit,pageCall?.slice(1),candidate && arrayWalks);
+    preparePage(compiler,part,wide,desc,reference.maximum,entry,lengths,limit,pageCall?.slice(1),candidate && arrayWalks,observed);
   const plan=build(module);
   const {head,site,ranges,counts,variants,tier1,tier2,fixed,identical}=plan;
   const windows=snapshots(reference,part,ranges,!!pageCall);
@@ -478,7 +489,7 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
   }
   verify(module,variants,key=>key);
   if (other) verify(compare,other.variants,identify);
-  return {mode,wide,candidate,costs:comparison?.stats,head:head.toString(16),site:site.toString(16),
+  return {mode,wide,candidate,costs:comparison?.stats,head:head.toString(16),site:site.toString(16),observed,
     ...(pageCall && {returnSites:pageCall.slice(1).map(pc=>pc.toString(16))}),counts,ranges,tier1,tier2,fixed,identical,
     instructions:ranges.reduce((n,r)=>n+r.end-r.entry,0),total:part.retired,
     ...timing,gap,audit:checked,slots:probe?slots:undefined,

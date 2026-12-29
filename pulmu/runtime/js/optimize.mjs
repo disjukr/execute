@@ -40,7 +40,7 @@ export function preparePulmuEntry(module) {
 
 // A private compiler per background worker, with no guest memory imports.
 // The virtual base is an arbitrary origin. Relocations are applied at run time.
-export function createPulmuOptimizer(module, {foldRegion = false, pruneStores = false, arrayWalks = false,
+export function createPulmuOptimizer(module, {foldRegion = false, pruneStores = false, arrayWalks:walks = false,
   extendExit = false, frameCells = false} = {}) {
   const compiler = new Compiler(module);
   const base = 0x10000000n;
@@ -53,6 +53,8 @@ export function createPulmuOptimizer(module, {foldRegion = false, pruneStores = 
     // A promoted graph can carry exactly the same observations as its
     // baseline. Direct callers predating explicit tiers still use hints.
     const tier = requested === "tier2" ? 2 : requested === "tier1" ? 1 : hints ? 1 : 2;
+    // Keep the profiled Tier 1 bytecode and its counters fixed in replay.
+    const arrayWalks = walks === "tier2" ? tier === 2 : walks;
     let wasm, cachedSteps=0;
     if (windows) {
       const pages = windows.map(({delta,length}) => ({base:at(delta),length}));

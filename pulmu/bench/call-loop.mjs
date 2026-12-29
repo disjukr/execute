@@ -2,7 +2,9 @@
 import {VERSIONED_LOCKS} from "../runtime/js/compiler.mjs";
 import {createPulmuOptimizer} from "../runtime/js/optimize.mjs";
 import {fetchWindow} from "./interval.mjs";
+import {pulmuPageKey} from "../runtime/memory/page-key.mjs";
 import {packTransfer,returnLinks} from "../runtime/js/paged.mjs";
+import {promotionProfile,promotionWeights} from "../tier2/promotion/profile.mjs";
 
 const page = pc => pc & -4096n;
 
@@ -46,6 +48,56 @@ export function recordedLoop(profile,head,site) {
   if (groups[0][0]!==head || groups[1][0]!==site || page(head)===page(site) ||
       groups.some(g=>new Set(g).size!==g.length)) throw Error("Unexpected saved loop entries");
   return groups;
+}
+
+// Keep the original import limit in the compiled module while the
+// validation arena itself stays small. A key is a negative filter,
+// never permission to reuse executable code or an old translation.
+export function importLimit(bytes,wide,minimum,key) {
+  if (key===undefined) return minimum;
+  const limit=String(key).split("/")[2];
+  if (!/^[1-9]\d{0,14}$/.test(limit) || BigInt(limit)<minimum || BigInt(limit)>2n**48n ||
+      pulmuPageKey(bytes,wide,BigInt(limit),VERSIONED_LOCKS).key!==key)
+    throw Error("Changed loop window or incompatible memory limit");
+  return BigInt(limit);
+}
+
+// Replay the single public loop actually observed in Tier 1. An
+// interior entry in the recording can be a slice boundary. Keep it
+// available to the independent fixed graph without adding it to the
+// observed page job. Neither bytes nor permissions come from the trace.
+export function recordedPageLoop(profile,head) {
+  if (!Array.isArray(profile?.entries)) throw Error("Expected a Tier 1 page trace");
+  let best;
+  for (const row of profile.entries) {
+    if ((row?.tier!=="tier1" && row?.tier!==1) || row.bodyId==null ||
+        String(row.pc)!==String(head) || row.links!==1 ||
+        !Array.isArray(row.blockCounts) || row.blockCounts.length!==1) continue;
+    const [record]=row.blockCounts;
+    if (!Array.isArray(record) || record.length!==4 || !record.every(Number.isSafeInteger)) continue;
+    const [offset,size,visits,taken]=record;
+    if (offset!==Number(head&4095n) || size<=0 || size>255 || visits<=0 ||
+        visits>0xffffffff || taken<=0 || taken>visits || !(visits>(best?.visits??0))) continue;
+    best={offset,size,visits,taken,
+      ...(row.pageKey!==undefined && {pageKey:row.pageKey}),
+      ...(Number.isSafeInteger(row.bodyBytes) && row.bodyBytes>0 && {bodyBytes:row.bodyBytes})};
+  }
+  if (!best) throw Error("Missing a single-entry Tier 1 page loop with measured branches");
+  return best;
+}
+
+// Recreate the baseline summary from the current immutable image.
+// Only supply weights through the normal advice validation path.
+export function pageTransfer(observed,module) {
+  const {offset,size,visits,taken}=observed;
+  const body={tier:1,module};
+  const page={entries:new Map([[offset,body]])};
+  const {advice}=promotionProfile(page,[offset],{blocked:()=>false});
+  const word=packTransfer(offset,size,visits,visits+taken);
+  const weights=promotionWeights(undefined,new Map([[offset,word]]),advice);
+  if (!weights || weights.length!==1 || weights[0]!==word)
+    throw Error("Tier 1 page advice does not match the recorded loop");
+  return {advice,weights};
 }
 
 // Recreate both existing regions once. Replace only the callee binding
