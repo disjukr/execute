@@ -244,6 +244,20 @@ export function comparePolicies(reports) {
   return compareSquare(reports,modes,[[0,1],[0,2],[1,2]],true);
 }
 
+// Both controls belong to the same round. The worker-only arm must
+// use the candidate binary. The other control must run the old binary
+// with exactly the same promotion policy as the candidate.
+export function comparePromotionBuilds(reports) {
+  if (!reports.length || reports.length%18)
+    throw Error("Supply whole six-round promotion squares in launch order");
+  const policies={worker:"worker",previous:"paths",candidate:"paths"};
+  const [worker,previous,candidate]=reports.slice(0,3).map(r=>r.engine?.sha256);
+  if (candidate!==worker || previous===candidate)
+    throw Error("Expected worker and candidate on one build and previous on another");
+  return compareSquare(reports,Object.keys(policies),[[0,1],[0,2],[1,2]],true,
+    {policies,builds:{worker,previous,candidate}});
+}
+
 // Compare successive changes or a two-factor experiment while keeping
 // the CPU policy fixed. The first round identifies the builds. Use the
 // puzzle benchmark's order even for four arms (A, B, D, C on round one).
@@ -268,7 +282,8 @@ function compareSquare(reports,modes,comparisons,orders=false,variants) {
     if (checkTrackMania(report,i).changed) throw Error("A01 differs from the fixed HUD reference");
     const mode=launchOrder(modes,Math.floor(i/n))[i%n];
     const {cpu,metrics}=run;
-    if (variants ? cpu.mode!==variants.mode || cpu.sha256!==variants.builds[mode] : cpu.mode!==mode)
+    const policy=variants?.policies?.[mode]??variants?.mode??mode;
+    if (cpu.mode!==policy || (variants && cpu.sha256!==variants.builds[mode]))
       throw Error("Expected "+mode+" at launch "+(i+1));
     signature??=run.signature;
     build??=cpu.sha256;
@@ -348,13 +363,15 @@ if (import.meta.main) {
   const startup=paths[0]==="--startup";
   const policies=paths[0]==="--policies";
   const builds=paths[0]==="--builds";
-  if (check || views || startup || policies || builds) paths.shift();
+  const promotion=paths[0]==="--promotion-builds";
+  if (check || views || startup || policies || builds || promotion) paths.shift();
   const count=builds?Number(paths.shift()):0;
   if (!paths.length) throw Error("Supply a fixed A01 report");
   const reports=paths.map(p=>JSON.parse(readFileSync(p,"utf8")));
   const result=views ? compareTrackManiaViews(reports) : check ? reports.map(checkTrackMania) :
     startup ? compareStartup(reports) : policies ? comparePolicies(reports) :
-      builds ? compareBuilds(reports,count) : compareTrackMania(reports);
+    promotion ? comparePromotionBuilds(reports) : builds ? compareBuilds(reports,count) :
+    compareTrackMania(reports);
   console.log(JSON.stringify(result,null,2));
   if ((check || views) && result.some(r=>r.changed || r.views?.changed ||
     (views && (r.hud.speed.changed || r.hud.distance.changed)))) process.exitCode=1;

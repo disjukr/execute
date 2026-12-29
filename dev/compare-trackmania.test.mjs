@@ -2,7 +2,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {checkTrackMania,compareBuilds,comparePolicies,compareStartup,compareTrackMania,compareTrackManiaViews} from "./compare-trackmania.mjs";
+import {checkTrackMania,compareBuilds,comparePolicies,comparePromotionBuilds,
+  compareStartup,compareTrackMania,compareTrackManiaViews} from "./compare-trackmania.mjs";
 import {driveSimulation} from "./trackmania-clock.mjs";
 import {fixedInputs} from "./trackmania-solo.mjs";
 
@@ -87,11 +88,11 @@ test("A01 build comparisons hold the policy fixed across three and four arms",()
   }
 });
 
-test("policy comparisons include missing installations and keep both launch orders",()=>{
+function policySquare(modes,builds) {
   const reference=JSON.parse(readFileSync(new URL("./fixtures/trackmania-a01.json",import.meta.url)));
-  const modes=["worker","loop","paths"];
-  const rows=["012","120","201","210","021","102"].flatMap((order,round)=>[...order].map(d=>{
+  return ["012","120","201","210","021","102"].flatMap((order,round)=>[...order].map(d=>{
     const mode=modes[d],report=fixture(mode,210+round*7-Number(d));
+    if (builds) report.engine.sha256=builds[d].repeat(64);
     report.sha256=reference.executable;
     report.systemConfigSha256=reference.settings;
     report.probe.promotions=mode==="worker"?false:mode;
@@ -102,6 +103,24 @@ test("policy comparisons include missing installations and keep both launch orde
     }
     return report;
   }));
+}
+
+test("a promotion change has a same-build worker and a same-policy paths control",()=>{
+  const rows=policySquare(["worker","paths","paths"],"121");
+  const {pairs,predecessorsBalanced}=comparePromotionBuilds(rows);
+  assert(predecessorsBalanced);
+  assert.deepEqual(pairs.map(p=>[p.from,p.to,p.metrics.wallMs.difference.median,p.wins]),
+    [["worker","previous",-160,6],["worker","candidate",-320,6],["previous","candidate",-160,6]]);
+  assert.throws(()=>comparePromotionBuilds(rows.slice(0,9)),/six-round/);
+  assert.throws(()=>comparePromotionBuilds(policySquare(["worker","paths","paths"],"123")),/one build/);
+  assert.throws(()=>comparePromotionBuilds(policySquare(["worker","paths","paths"],"111")),/another/);
+  assert.throws(()=>comparePromotionBuilds(policySquare(["worker","loop","paths"],"121")),/Expected/);
+  [rows[3],rows[4]]=[rows[4],rows[3]];
+  assert.throws(()=>comparePromotionBuilds(rows),/Expected/);
+});
+
+test("policy comparisons include missing installations and keep both launch orders",()=>{
+  const rows=policySquare(["worker","loop","paths"]);
   const result=comparePolicies(rows),pair=result.pairs[1];
   assert(result.predecessorsBalanced);
   assert.equal(result.rounds,6);
