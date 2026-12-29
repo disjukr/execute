@@ -676,31 +676,12 @@ fn Code::field_offset(c : Code, address : Int32, bytes : Int32) -> Int32? {
 }
 
 ///|
-/// Only the single-entry loop installs this range. A nonzero pointer
-/// implies an active private lease. A section or library mapping may
-/// release it inside page(), a scalar adapter or the epoch callback.
-/// Check at these boundaries, in the slow arms of the loop. Probes,
-/// locks and arithmetic are local Wasm and cannot release the lease.
-/// A new lease can only be acquired outside this invocation.
-fn Code::recheck_stack(c : Code) -> Unit {
-  if c.stack_lease {
-    c.get(STACK_PTR)
-    c.lit(0UL)
-    c.with_index(0x23, c.epoch_global.to_int())
-    c.op(0x1b)
-    c.set(STACK_PTR)
-  }
-}
-
-///|
 /// The pointer lives only in this activation. Revoking the private
 /// mapping lease forces every following field onto its precise path.
 fn Code::field_pointer(c : Code) -> Unit {
   let tags = c.epoch_global.to_int()
-  if !c.stack_lease {
-    c.with_index(0x23, tags)
-    c.raw(b"\x45\x0d\x00")
-  }
+  c.with_index(0x23, tags)
+  c.raw(b"\x45\x0d\x00")
   if c.stack_fields is Some(_) {
     // The preheader has either validated the whole range or left
     // the sentinel. A dropped lease still takes the scalar arm.
@@ -779,7 +760,7 @@ fn Code::indexed_dword(
   result : Int32,
   word : (Int32, Int32?)?,
   from_stack : @optimize.SavedWord?,
-) -> Bool {
+) -> Unit {
   let bound = if from_stack is Some(saved) {
     Some(saved.offset)
   } else {
@@ -847,10 +828,6 @@ fn Code::indexed_dword(
     c.value(a)
     c.set(MOVE_ADDRESS)
   }
-  // With a single stack proof the only miss is the zero sentinel.
-  // A raw SP also has a high-word guard, so its slow arm can still
-  // receive a live pointer. Recheck it after the adapter returns.
-  c.stack_lease && bound is Some(_) && a != @ir.SP
 }
 
 ///|
@@ -869,10 +846,8 @@ fn Code::move_call(
 ) -> Unit {
   c.publish_word()
   let direct = retry_lease && indexed && bytes == 4 && c.low_index()
-  let stack_missed = if direct {
+  if direct {
     c.indexed_dword(a, store, result, word, from_stack)
-  } else {
-    false
   }
   c.get(FRAME)
   if direct {
@@ -904,9 +879,6 @@ fn Code::move_call(
   }
   c.move_calls.push((c.bytes.length(), index, retry_lease))
   c.op(0)
-  if !stack_missed {
-    c.recheck_stack()
-  }
   c.set(STOP)
   if store is None {
     if high is Some(hi) {
