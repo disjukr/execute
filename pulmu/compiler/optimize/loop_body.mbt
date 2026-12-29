@@ -153,6 +153,17 @@ fn LoopMemory::read(
 }
 
 ///|
+/// Split labels do not require a second implementation of the loop.
+/// Run the same proof once over the complete fallthrough chain.
+pub fn close_loop_bodies(
+  blocks : Array[@cfg.Block],
+  fields~ : Bool = false,
+  carry~ : Bool = false,
+) -> (Array[@cfg.Block], Map[Int32, LoopBody]) {
+  close_trips(blocks, merged => loop_body(merged, fields~, carry~))
+}
+
+///|
 /// Rebuild a scalar dataflow graph from the region, using the
 /// architectural slots only for header parameters. No intermediate
 /// version is written to the frame. The emitter must certify a

@@ -269,7 +269,22 @@ fn walk_spans(
 pub fn close_array_walks(
   blocks : Array[@cfg.Block],
 ) -> (Array[@cfg.Block], Map[Int32, ArrayWalk]) {
-  let walks : Map[Int32, ArrayWalk] = Map([])
+  close_trips(blocks, merged => {
+    guard array_walk(merged.steps, partial=true) is Some(plan) && plan.partial else {
+      return None
+    }
+    Some(plan)
+  })
+}
+
+///|
+/// Keep the public suffixes and their own assumptions intact. A
+/// failed analysis must leave even the original header unchanged.
+fn[T] close_trips(
+  blocks : Array[@cfg.Block],
+  select : (@cfg.Block) -> T?,
+) -> (Array[@cfg.Block], Map[Int32, T]) {
+  let walks : Map[Int32, T] = Map([])
   let labels = Map([])
   for i, b in blocks {
     labels[b.pc] = i
@@ -315,15 +330,14 @@ pub fn close_array_walks(
           steps.push(step)
         }
       }
-      guard array_walk(steps, partial=true) is Some(plan) && plan.partial else {
-        continue
-      }
+      let merged = { ..header, steps, successors: tail.successors, }
+      guard select(merged) is Some(plan) else { continue }
       if walks.is_empty() {
         result = blocks.copy()
       }
       extra += cost
       walks[index] = plan
-      result[index] = { ..header, steps, successors: tail.successors, }
+      result[index] = merged
     }
   }
   (result, walks)

@@ -879,14 +879,39 @@ pub fn emit(
   } else {
     (blocks, Map([]))
   }
-  let reuse = if closed_walks.is_empty() { reuse } else { None }
+  let pe32 = relocate is Some((_, false))
+  let try_bodies = loop_bodies != 0 &&
+    paged &&
+    versioned &&
+    shared &&
+    deopt &&
+    !traced &&
+    !mapped &&
+    !pe32 &&
+    parameters == 0 &&
+    series is None
+  let fields = (loop_bodies & 16) != 0
+  let carry = (loop_bodies & 32) != 0
+  let (blocks, closed_bodies) = if try_bodies &&
+    (loop_bodies & 8) != 0 &&
+    !eligible &&
+    optimize &&
+    blocks.length() > 1 {
+    @optimize.close_loop_bodies(blocks, fields~, carry~)
+  } else {
+    (blocks, Map([]))
+  }
+  let reuse = if closed_walks.is_empty() && closed_bodies.is_empty() {
+    reuse
+  } else {
+    None
+  }
   let across = paged &&
     image is Some(source) &&
     (traced || blocks.any(b => b.pc - source.base >= 4096UL))
   // Keep a wide baseline compact. The process adapter already has
   // the current tags and the exclusive-reader fast path. Narrow loops
   // and the optimized tiers can still keep their private banks.
-  let pe32 = relocate is Some((_, false))
   let compact_moves = outline &&
     (!optimize || traced) &&
     !mapped &&
@@ -1333,24 +1358,14 @@ pub fn emit(
   // The speculative trip has the same entry arguments and link as
   // the original block. Compile its precise arm for all guard failures.
   let bodies : Map[Int32, @optimize.LoopBody] = Map([])
-  if loop_bodies != 0 &&
-    paged &&
-    versioned &&
-    shared &&
-    deopt &&
-    !traced &&
-    !mapped &&
-    !pe32 &&
-    parameters == 0 &&
-    series is None {
+  if try_bodies {
     for index, block in blocks {
       if block.successors.contains(block.pc) &&
         !(plans is Some(flow) && !flow[index].guards.is_empty()) &&
-        @optimize.loop_body(
-          block,
-          fields=(loop_bodies & 16) != 0,
-          carry=(loop_bodies & 32) != 0,
-        )
+        (match closed_bodies.get(index) {
+          Some(body) => Some(body)
+          None => @optimize.loop_body(block, fields~, carry~)
+        })
         is Some(body) {
         bodies[index] = body
         c.leased = true

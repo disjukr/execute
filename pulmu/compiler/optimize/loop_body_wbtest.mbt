@@ -53,6 +53,37 @@ test "loop body forwards a covered high word and rejects a partial overlap" {
 }
 
 ///|
+test "split SSA keeps both public suffixes and declines an unproved header" {
+  let code = b"\x48\x8b\x06\x48\x01\x07\x8b\x4f\x04\x41\x0f\xbf\x04\x4a\x0f\x57\xc0\xf3\x0f\x2a\xc0\xf3\x0f\x59\xc1\xf3\x0f\x11\x03\x48\x83\xc3\x04\x83\xed\x01\x75\xda"
+  let image = @ir.Image::new(code, 0x2000UL, long_mode=true)
+  let input = @cfg.discover(image, [0x2019UL, 0x2000UL, 0x2003UL], follow=false)
+  let (blocks, bodies) = close_loop_bodies(input)
+  assert_eq(bodies.length(), 1)
+  assert_eq(bodies[1].count, 11)
+  assert_eq(bodies[1].forwarded, 1)
+  assert_eq(blocks[1].steps.length(), 11)
+  assert_eq(blocks[1].successors, input[0].successors)
+  assert_eq(input[1].steps.length(), 1)
+  assert_eq(blocks[0].steps.length(), 4)
+  assert_eq(blocks[2].steps.length(), 6)
+  assert_true(blocks.all(b => b.root))
+  let bad = input.copy()
+  bad[1] = { ..input[1], successors: [0x2019UL], }
+  let (original, rejected) = close_loop_bodies(bad)
+  assert_true(rejected.is_empty())
+  assert_eq(original[1].steps.length(), 1)
+  let div = b"\x48\x8b\x06\x48\x01\x07\x8b\x4f\x04\x41\x0f\xbf\x04\x4a\x0f\x57\xc0\xf3\x0f\x2a\xc0\xf3\x0f\x5e\xc1\xf3\x0f\x11\x03\x48\x83\xc3\x04\x83\xed\x01\x75\xda"
+  let precise = @cfg.discover(
+    @ir.Image::new(div, 0x2000UL, long_mode=true),
+    [0x2000UL, 0x2003UL, 0x2019UL],
+    follow=false,
+  )
+  let (fallback, unproved) = close_loop_bodies(precise)
+  assert_true(unproved.is_empty())
+  assert_eq(fallback[0].steps.length(), 1)
+}
+
+///|
 test "loop body rejects excessive exponent ranges and unsupported SSE exceptions" {
   let before = b"\x48\x8b\x06\x48\x01\x07\x8b\x4f\x04\x41\x0f\xbf\x04\x4a\x0f\x57\xc0\xf3\x0f\x2a\xc0"
   for
