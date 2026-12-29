@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: MIT
+
+///|
+/// A lease can use the low index directly. On a miss try the checked
+/// tag for the current rights, including read-only mappings.
+fn Code::span_probe(
+  c : Code,
+  span : @optimize.ArraySpan,
+  word : Int32,
+  fail : Int32,
+) -> Unit {
+  let width = span.high - span.low
+  if c.low_index() && span.narrow {
+    c.raw(b"\x02\x7e\x02\x40")
+    c.indexed_span(width, TARGET)
+    c.raw(b"\x0c\x01\x0b")
+    c.array_probe(width, span.rights, word, fail=1 + fail)
+    c.op(0x0b)
+  } else {
+    c.array_probe(width, span.rights, word, fail~)
+  }
+}
+
+///|
+/// Within a speculative leaf the mapping reader stays pinned until
+/// commitment or bailout. The only slow operation here is a metadata
+/// probe. No page service, reentry or release can intervene. The
+/// initial spans are rebuilt on *each* backedge.
+fn Code::span_reuse(
+  c : Code,
+  plan : @optimize.FloatLeaf,
+  lease : @optimize.LeafPage,
+  snapshot : LoopSnapshot,
+  i : Int32,
+  fail : Int32,
+) -> Unit {
+  let span = plan.spans[i]
+  let old = plan.spans[lease.source]
+  let old_ptr = c.slot(@ir.SLOTS + lease.source)
+  let word = snapshot.words[i].0
+  if lease.same_base {
+    // Compare PE32 base values, not the first loaded values. The
+    // displacement must fit in the original physical page even when
+    // adding it to the base would wrap the virtual address.
+    c.value(old.pointer)
+    c.op(0xa7)
+    c.value(span.pointer)
+    c.raw(b"\xa7\x46")
+    c.get(old_ptr)
+    c.lit(4095UL)
+    c.op(0x83)
+    c.lit((4096 - (span.high - old.low)).to_uint64())
+    c.raw(b"\x58\x71")
+  } else {
+    // For a pointer loaded through SP the actual offset is dynamic.
+    // An unsigned subtraction rejects either a different page or a
+    // split. Mask the virtual page *after* the PE32 addition.
+    c.get(MOVE_ADDRESS)
+    c.value(old.pointer)
+    c.lit(old.low.to_int64().reinterpret_as_uint64())
+    c.op(0x7c)
+    c.lit(0xfffff000UL)
+    c.raw(b"\x83\x7d")
+    c.lit((4096 - (span.high - span.low)).to_uint64())
+    c.op(0x58)
+  }
+  c.raw(b"\x04\x7e")
+  // The stripe identity follows the physical frame. The generation
+  // does not. Resample it before reading through the second pointer.
+  c.get(snapshot.words[lease.source].0)
+  c.set(word)
+  c.get(old_ptr)
+  if lease.bias == 0 {
+    c.lit(0xfffffffffffff000UL)
+    c.op(0x83)
+    c.get(MOVE_ADDRESS)
+    c.lit(4095UL)
+    c.raw(b"\x83\x7c")
+  }
+  c.op(0x05)
+  c.span_probe(span, word, fail + 1)
+  if lease.bias != 0 {
+    // The same memory instruction handles misses. Subtract the
+    // folded offset only after validating the real effective address.
+    // Wasm effective addresses must never rely on unsigned wrap.
+    c.tee(TARGET)
+    c.lit(lease.bias.to_uint64())
+    c.op(0x54)
+    c.with_index(0x0d, fail + 1)
+    c.get(TARGET)
+    c.lit(lease.bias.to_uint64())
+    c.op(0x7d)
+  }
+  c.op(0x0b)
+}
+
+///|
+/// Alias checks use the actual first byte even when a read offset
+/// has been folded into its Wasm memory instruction.
+fn Code::span_start(
+  c : Code,
+  ptr : Int32,
+  definitions : (@optimize.FloatLeaf, FixedArray[Bool])?,
+  i : Int32,
+) -> Unit {
+  c.get(ptr)
+  if definitions is Some((plan, _)) && plan.field_bias(i) != 0 {
+    c.lit(plan.field_bias(i).to_uint64())
+    c.op(0x7c)
+  }
+}

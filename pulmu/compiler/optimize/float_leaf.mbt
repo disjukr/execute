@@ -29,6 +29,7 @@ pub(all) struct FloatLeaf {
   prefix : LeafPrefix?
   counts : Array[Int32]
   span_masks : Array[UInt64]
+  pages : Array[LeafPage?]
   outputs : Array[LeafOutput]
   forwarded : Int32
   reused : Int32
@@ -874,8 +875,10 @@ fn LeafBuilder::finish_leaf(
   flow : LeafFlow,
   prefix : LeafPrefix?,
   lazy_spans~ : Bool = false,
+  reuse~ : Int32 = 0,
 ) -> FloatLeaf? {
   guard leaf_outputs(g.exits) is Some(outputs) else { return None }
+  let span_masks = if lazy_spans { g.branch_inputs() } else { [] }
   Some({
     nodes: g.v.nodes,
     spans: g.spans,
@@ -884,8 +887,9 @@ fn LeafBuilder::finish_leaf(
     flow,
     prefix,
     counts: g.exits.map(e => e.count),
-    span_masks: if lazy_spans {
-      g.branch_inputs()
+    span_masks,
+    pages: if reuse > 0 {
+      leaf_pages(g.spans, g.reads, span_masks, reuse > 1)
     } else {
       []
     },

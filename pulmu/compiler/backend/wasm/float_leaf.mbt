@@ -27,7 +27,11 @@ fn Code::leaf_define(
     Load(_, _, bytes) => {
       let (span, d) = plan.reads[id]
       c.get(c.slot(@ir.SLOTS + span))
-      c.mem(loop_load(bytes), 0, d - plan.spans[span].low)
+      c.mem(
+        loop_load(bytes),
+        0,
+        d - plan.spans[span].low + plan.field_bias(span),
+      )
     }
     FloatEval(_, a, _, _, _, _) => {
       // Exactness is checked before any arithmetic consumer runs.

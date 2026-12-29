@@ -13,6 +13,7 @@ import {boundaries} from "../pulmu/bench/boundaries.mjs";
 import {physicalWidths} from "../pulmu/bench/widths.mjs";
 import {decompose} from "../pulmu/bench/costs.mjs";
 import {probeSlots} from "../pulmu/bench/slots.mjs";
+import {countCycleMappings} from "../pulmu/bench/mapping-probes.mjs";
 
 const {values,positionals}=parseArgs({allowPositionals:true,options:{
   ...Object.fromEntries(["runtime","compare-runtime","loop-baseline","loop-pass","loop-profile","call-loop","page-loop","page-call","leaf-site","caller-entry","lengths","fixed-lengths","limit","memory","rounds",
@@ -22,12 +23,12 @@ const {values,positionals}=parseArgs({allowPositionals:true,options:{
   "float-functions":{type:"boolean"},"count-functions":{type:"boolean"},"inline-functions":{type:"boolean"},
   "local-functions":{type:"boolean"},"retry-functions":{type:"boolean"},"spine-functions":{type:"boolean"},
   "cycle-pass":{type:"string"},"cycle-baseline":{type:"string"},
-  "inline-baseline":{type:"boolean"},"local-baseline":{type:"boolean"},slots:{type:"boolean"},help:{type:"boolean"},
+  "inline-baseline":{type:"boolean"},"local-baseline":{type:"boolean"},slots:{type:"boolean"},"count-mappings":{type:"boolean"},help:{type:"boolean"},
 }});
 if (values.help) {
   console.log("node dev/bench-pulmu-cycle.mjs --runtime DIR [--compare-runtime DIR] [--array-walks | --loop-bodies | --count-loops] [--shared-loop | --loop-window] [--loop-pass fields|carry|slp|slp-carry] [--loop-baseline private|shared|window|fields|carry|slp|slp-carry] [--float-arms | --float-functions | --inline-functions | --local-functions | --retry-functions | --spine-functions | --cycle-pass "+pulmuCyclePasses.join("|")+"] [--inline-baseline | --local-baseline | --cycle-baseline MODE] [--count-functions] [--frame-cells] [--defer-tags] [--check-cuts] --lengths N[,N...] [--fixed-lengths N[,N...]] "+
     "[--loop-profile FILE --call-loop HEAD,SITE | --caller-entry BLOCK,CALLEE,RETURN | --page-loop HEAD [--loop-profile FILE] | --page-call HEAD,RET[,RET...] [--loop-profile FILE --leaf-site PC]] [--calculation plane|triangle|vector|sweep|scan|stereo] [--native EXE] [--costs | --boundaries | --widths] [--limit TRIPS] [--memory exclusive|shared|checked] "+
-    "[--rounds N] [--warmup N] [--repeats N] [--out FILE] [--slots] [--save-wasm NEW_DIR] RECORDING\n"+
+    "[--rounds N] [--warmup N] [--repeats N] [--out FILE] [--slots] [--count-mappings] [--save-wasm NEW_DIR] RECORDING\n"+
     "With neither loop option, train the path on one Tier 1 pass. Times are ns per complete cycle or leaf call.\n"+
     "For x87 cells, --float-arms fixes the same leaf in both runs. Add --defer-tags to --frame-cells to compare tag handling.\n"+
     "Keep recordings and generated modules private.");
@@ -116,6 +117,18 @@ if (values.help) {
       for (const [name,bytes] of Object.entries(modules))
         writeFileSync(join(dir,name+".wasm"),bytes,{flag:"wx"});
     };
+  }
+  if (values["count-mappings"]) {
+    if (!values["cycle-pass"] || !values["count-functions"] || options.rounds!==0 || options.warmup!==0 ||
+        values["compare-runtime"] || values["profile-v8"])
+      throw Error("Use --cycle-pass with --count-functions --rounds 0 --warmup 0 on one runtime");
+    const write=options.save;
+    let measured;
+    options.save=group=>{
+      if (group.candidateTier2) measured=group.candidateTier2;
+      write?.(group);
+    };
+    options.inspect=context=>countCycleMappings(context,measured);
   }
   if (values["profile-v8"]) {
     if (!values.out || options.rounds!==0 || options.warmup!==0 || values.native)

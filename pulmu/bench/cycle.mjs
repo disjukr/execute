@@ -398,7 +398,7 @@ export function directMemory(module,part,wide,mode,variant) {
     frame.set(snapshot.before);
     for (let i=0;i<pages.length;i++) pages[i].set(snapshot.pages[i].initial);
   }
-  return {env,frame,pages,reset,scope,maximum,epoch:space.epoch()};
+  return {env,frame,pages,reset,scope,maximum,space,epoch:space.epoch()};
 }
 
 function standalone(module,part,wide,mode,{name,bindings,leafPath}) {

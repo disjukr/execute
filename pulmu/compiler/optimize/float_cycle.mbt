@@ -267,7 +267,7 @@ pub fn float_cycle(
   let count = match limit {
     4 => 3
     5 => 7
-    6 => 20
+    6 | 7 | 8 => 20
     _ => limit.min(3)
   }
   let paths = cycle_routes(blocks, primary, count)
@@ -285,6 +285,7 @@ pub fn float_cycle(
         flow,
         Some({ guards, extra: -1, return_pc: entry, }),
         lazy_spans=limit >= 4,
+        reuse=limit - 6,
       )
       is Some(plan) {
       return Some(plan)

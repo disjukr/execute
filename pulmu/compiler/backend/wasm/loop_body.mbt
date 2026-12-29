@@ -145,17 +145,12 @@ fn Code::loop_spans(
     c.set(MOVE_ADDRESS)
     let width = span.high - span.low
     if snapshot is Some(s) {
-      if c.low_index() && span.narrow {
-        // A private PE32 move can skip the small translation cache.
-        // The low index covers only resident RW pages. On a miss
-        // try the checked tag for this exact access, including RO.
-        c.raw(b"\x02\x7e\x02\x40")
-        c.indexed_span(width, TARGET)
-        c.raw(b"\x0c\x01\x0b")
-        c.array_probe(width, span.rights, s.words[i].0, fail=1 + fail)
-        c.op(0x0b)
+      if definitions is Some((plan, _)) &&
+        !plan.pages.is_empty() &&
+        plan.pages[i] is Some(page) {
+        c.span_reuse(plan, page, s, i, fail)
       } else {
-        c.array_probe(width, span.rights, s.words[i].0, fail~)
+        c.span_probe(span, s.words[i].0, fail)
       }
     } else {
       c.range_pointer(width, span.rights)
@@ -186,12 +181,12 @@ fn Code::loop_spans(
         if old.stride != span.stride && window is Some(w) {
           c.loop_convergence(w, pointer, other)
         }
-        c.get(pointer)
-        c.get(other)
+        c.span_start(pointer, definitions, i)
+        c.span_start(other, definitions, j)
         c.lit((old.high - old.low).to_uint64())
         c.raw(b"\x7c\x54")
-        c.get(other)
-        c.get(pointer)
+        c.span_start(other, definitions, j)
+        c.span_start(pointer, definitions, i)
         c.lit(width.to_uint64())
         c.raw(b"\x7c\x54\x71")
         c.with_index(0x0d, fail)
