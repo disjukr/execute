@@ -294,6 +294,12 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [Wasm 본문](compiler/backend/wasm/loop_window.mbt)은 권한과 수명, 물리 별칭을 먼저 확인하고 배열마다 마지막 유효 시작 주소를 포함한 반복 수로 제한한다. 같은 페이지 안의 유효한 범위만 묶는다.
 - [단위 검사](compiler/optimize/loop_body_wbtest.mbt)와 [재생 검사](../lib/tests/pulmu-replay.mjs)의 `mixed.stride`에서 12·4바이트 보폭, 양쪽 경계와 역행, 중복 매핑, 단일·복합 읽기 분할 직전의 CPU와 쓰기 및 재개 결과를 대조한다. [측정 조건과 별칭 비용](PROGRESS.md#mixed-strides-275)을 함께 확인한다.
 
+### 분할 루프의 공개 진입점
+
+- [공통 블록 탐색](compiler/optimize/array_walk.mbt)의 `close_trips`가 같은 페이지에서 분기 없는 연속 블록을 최대 4개 찾는다. 합친 루프의 [Region SSA 증명](compiler/optimize/loop_body.mbt)이 성립한 경우만 헤더를 교체한다. 개별 진입점과 각 PC의 가정은 보존한다. 합친 길이와 추가 명령 수의 한도는 각각 192다.
+- [단위 검사](compiler/optimize/loop_body_wbtest.mbt)에서 헤더 순서 변경, 잘못된 간선과 지원 범위 밖의 SSE 나눗셈을 확인한다. [실행 검사](../lib/tests/pulmu-moonbit.mjs)에서는 헤더와 두 중간 진입점, 예산 1~33, 두 종류의 메모리 접근, 분할 읽기·쓰기와 충돌에 대한 정밀 복구를 확인한다.
+- [재생 도구](../dev/bench-pulmu-cycle.mjs)에서 `--page-loop 0xec4c50 --lengths 155 --calculation stereo --loop-window --loop-baseline window`와 이전·현재 컴파일러를 사용한다. `--check-cuts`와 완료 횟수는 시간 측정과 나눈다. [보간 녹화 네 건](PROGRESS.md#split-entries-278)에서 경로 고정 Tier 2만 바뀌었다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
