@@ -48,14 +48,20 @@ fn Code::leaf_inputs(
   c : Code,
   plan : @optimize.FloatLeaf,
   ready : FixedArray[Bool],
+  mask~ : UInt64? = None,
+  depth~ : Int32 = 0,
 ) -> Unit {
   for raw, id in plan.reals {
+    if mask is Some(bits) && (bits & (1UL << plan.reads[raw].0)) == 0UL {
+      continue
+    }
     c.leaf_define(plan, id, ready)
     if raw != id {
       c.as_float(32, id)
       c.op(0xbb)
       c.as_float(64, raw)
-      c.raw(b"\x62\x0d\x00")
+      c.op(0x62)
+      c.with_index(0x0d, depth)
     }
     c.value(id)
     c.lit(0x7fffffffUL)
@@ -66,7 +72,8 @@ fn Code::leaf_inputs(
     c.lit(0x1c000000UL)
     c.op(0x56)
     c.get(TARGET)
-    c.raw(b"\x50\x45\x71\x0d\x00")
+    c.raw(b"\x50\x45\x71")
+    c.with_index(0x0d, depth)
   }
 }
 
@@ -77,6 +84,7 @@ priv struct LeafHomes {
   count : Int32
   mask : Int32
   first : Int32
+  active : Int32
 }
 
 ///|
@@ -100,6 +108,18 @@ fn Code::leaf_guards(
 }
 
 ///|
+/// On reaching a split, only the inputs common to every continuation
+/// need to be available. The selected arm opens its remaining spans
+/// before any of its own tests, while the earlier samples stay live.
+fn leaf_scope(flow : @optimize.LeafFlow, masks : Array[UInt64]) -> UInt64 {
+  match flow {
+    Guarded(_, next) => leaf_scope(next, masks)
+    Fork(_, a, b) => leaf_scope(a, masks) & leaf_scope(b, masks)
+    Return(i) => masks[i]
+  }
+}
+
+///|
 fn Code::leaf_choose(
   c : Code,
   plan : @optimize.FloatLeaf,
@@ -107,19 +127,40 @@ fn Code::leaf_choose(
   homes : LeafHomes,
   ready : FixedArray[Bool],
   depth : Int32,
+  schedule : (LoopSnapshot, UInt64)?,
 ) -> Unit {
   match flow {
     Guarded(checks, continuation) => {
+      let after = if schedule is Some((snapshot, opened)) {
+        let needed = leaf_scope(continuation, plan.span_masks)
+        let more = needed & opened.lnot()
+        if more != 0UL {
+          c.loop_spans(
+            plan.spans,
+            Some(snapshot),
+            None,
+            anchors=Some(plan.reads),
+            definitions=Some((plan, ready)),
+            opening=Some(more),
+            opened~,
+            fail=depth,
+          )
+          c.leaf_inputs(plan, ready, mask=Some(more), depth~)
+        }
+        Some((snapshot, needed))
+      } else {
+        None
+      }
       c.leaf_guards(plan, checks, ready, depth)
-      c.leaf_choose(plan, continuation, homes, ready, depth)
+      c.leaf_choose(plan, continuation, homes, ready, depth, after)
     }
     Fork(flag, yes, no) => {
       c.leaf_define(plan, flag, ready)
       c.value(flag)
       c.raw(b"\x50\x45\x04\x40")
-      c.leaf_choose(plan, yes, homes, ready.copy(), depth + 1)
+      c.leaf_choose(plan, yes, homes, ready.copy(), depth + 1, schedule)
       c.op(0x05)
-      c.leaf_choose(plan, no, homes, ready, depth + 1)
+      c.leaf_choose(plan, no, homes, ready, depth + 1, schedule)
       c.op(0x0b)
     }
     Return(arm) => {
@@ -145,6 +186,10 @@ fn Code::leaf_choose(
       }
       c.lit(mask)
       c.set(homes.mask)
+      if schedule is Some((_, opened)) {
+        c.lit(opened)
+        c.set(homes.active)
+      }
     }
   }
 }
@@ -215,6 +260,12 @@ fn Code::float_leaf(
     count: output,
     mask: output + 1,
     first: output + 2,
+    active: output + 2 + plan.outputs.length(),
+  }
+  let initial = if plan.span_masks.is_empty() {
+    None
+  } else {
+    Some(leaf_scope(plan.flow, plan.span_masks))
   }
   let ready = FixedArray::make(plan.nodes.length(), false)
   if plan.prefix is Some(p) {
@@ -224,13 +275,14 @@ fn Code::float_leaf(
       None,
       anchors=Some(plan.reads),
       definitions=Some((plan, ready)),
+      opening=initial,
     )
     c.leaf_guards(plan, p.guards, ready, 0)
     if p.extra >= 0 {
       c.leaf_define(plan, p.extra, ready)
     }
   }
-  c.leaf_inputs(plan, ready)
+  c.leaf_inputs(plan, ready, mask=initial)
   for i, out in plan.outputs {
     if out.common {
       let id = out.values[0]
@@ -239,7 +291,14 @@ fn Code::float_leaf(
       c.set(homes.first + i)
     }
   }
-  c.leaf_choose(plan, plan.flow, homes, ready, 0)
+  c.leaf_choose(
+    plan,
+    plan.flow,
+    homes,
+    ready,
+    0,
+    initial.map(bits => (snapshot, bits)),
+  )
   c.constants = None
   c.aliases = None
   // This one snapshot spans the caller, the call instruction and
@@ -250,7 +309,12 @@ fn Code::float_leaf(
     c.get(EPOCH)
     c.raw(b"\x52\x0d\x00")
   }
-  c.loop_claim(snapshot, false, None)
+  c.loop_claim(
+    snapshot,
+    false,
+    None,
+    deferred=initial.map(bits => (bits, homes.active)),
+  )
   for i, out in plan.outputs {
     if out.target is Word(span, d) {
       c.leaf_present(homes, out.bit)

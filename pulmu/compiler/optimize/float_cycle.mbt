@@ -258,7 +258,11 @@ pub fn float_cycle(
     let guards = []
     if g.cycle_path(blocks, paths, 0, state, guards) is Some(flow) &&
       g.comparisons > 0 &&
-      g.finish_leaf(flow, Some({ guards, extra: -1, return_pc: entry, }))
+      g.finish_leaf(
+        flow,
+        Some({ guards, extra: -1, return_pc: entry, }),
+        lazy_spans=limit >= 4,
+      )
       is Some(plan) {
       return Some(plan)
     }

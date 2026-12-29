@@ -12,6 +12,7 @@ pub(all) enum LeafFlow {
 
 ///|
 priv struct LeafExit {
+  used : UInt64
   count : Int32
   writes : Array[(Int32, Int32)]
   stores : Array[LoopStore]
@@ -27,6 +28,7 @@ pub(all) struct FloatLeaf {
   flow : LeafFlow
   prefix : LeafPrefix?
   counts : Array[Int32]
+  span_masks : Array[UInt64]
   outputs : Array[LeafOutput]
   forwarded : Int32
   reused : Int32
@@ -38,6 +40,7 @@ pub(all) struct FloatLeaf {
 /// in the shared graph. The register, stack and memory definitions
 /// that reach a use are private to its incoming path.
 priv struct LeafState {
+  mut used : UInt64
   regs : FixedArray[Int32]
   origins : FixedArray[(Int32, Int32)?]
   stack : Stack
@@ -219,11 +222,13 @@ fn LeafBuilder::access(
       let high = old.high.max(d + bytes)
       guard high.to_int64() - low.to_int64() <= 4096L else { return None }
       g.spans[i] = { ..old, low, high, rights: old.rights | rights, }
+      state.used = state.used | (1UL << i)
       return Some((i, d))
     }
   }
   let index = g.spans.length()
   guard index < (if g.more_paths { 12 } else { 8 }) else { return None }
+  state.used = state.used | (1UL << index)
   g.spans.push({
     terms: if root < 0 {
       []
@@ -737,6 +742,7 @@ fn begin_leaf(
     comparisons: 0,
   }
   let state : LeafState = {
+    used: 0UL,
     regs: FixedArray::makei(@ir.SLOTS, i => i),
     origins: FixedArray::makei(@ir.PC, i => Some((i, 0))),
     stack: {
@@ -767,6 +773,7 @@ fn LeafBuilder::finish_path(g : LeafBuilder, state : LeafState) -> LeafFlow {
   }
   let index = g.exits.length()
   g.exits.push({
+    used: state.used,
     count: state.count,
     writes,
     stores: state.stores,
@@ -776,10 +783,69 @@ fn LeafBuilder::finish_path(g : LeafBuilder, state : LeafState) -> LeafFlow {
 }
 
 ///|
+/// One bit per physical interval. A pointer into a later span can be
+/// computed from one or more preceding loads. Include all of those
+/// parents on every path that uses it. Stores remain unconditional
+/// participants in the snapshot, including on a short arm.
+fn LeafBuilder::branch_inputs(g : LeafBuilder) -> Array[UInt64] {
+  if g.exits.length() < 2 || g.spans.length() > 63 {
+    return []
+  }
+  let deps : Array[UInt64] = []
+  for i, node in g.v.nodes {
+    let mut mask = 0UL
+    if g.reads.get(i + @ir.SLOTS) is Some((span, _)) {
+      mask = 1UL << span
+    } else {
+      node.each_input(id => {
+        if id >= @ir.SLOTS {
+          mask = mask | deps[id - @ir.SLOTS]
+        }
+      })
+    }
+    deps.push(mask)
+  }
+  let parents : Array[UInt64] = []
+  let mut writers = 0UL
+  for i, span in g.spans {
+    let bit = 1UL << i
+    if (span.rights & 2) != 0 {
+      writers = writers | bit
+    }
+    let mut mask = 0UL
+    for term in span.terms {
+      let (id, _) = term
+      if id >= @ir.SLOTS {
+        mask = mask | deps[id - @ir.SLOTS]
+      }
+    }
+    if mask >= bit {
+      return []
+    }
+    parents.push(mask)
+  }
+  let uses = g.exits.map(e => {
+    let mut mask = e.used | writers
+    for i = parents.length() - 1; i >= 0; i = i - 1 {
+      if (mask & (1UL << i)) != 0 {
+        mask = mask | parents[i]
+      }
+    }
+    mask
+  })
+  if uses.all(v => v == uses[0]) {
+    []
+  } else {
+    uses
+  }
+}
+
+///|
 fn LeafBuilder::finish_leaf(
   g : LeafBuilder,
   flow : LeafFlow,
   prefix : LeafPrefix?,
+  lazy_spans~ : Bool = false,
 ) -> FloatLeaf? {
   guard leaf_outputs(g.exits) is Some(outputs) else { return None }
   Some({
@@ -790,6 +856,11 @@ fn LeafBuilder::finish_leaf(
     flow,
     prefix,
     counts: g.exits.map(e => e.count),
+    span_masks: if lazy_spans {
+      g.branch_inputs()
+    } else {
+      []
+    },
     outputs,
     forwarded: g.forwarded,
     reused: g.reused,

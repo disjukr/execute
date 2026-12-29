@@ -100,6 +100,7 @@ fn Code::loop_validate(
   s : LoopSnapshot,
   indexed : Bool,
   fail : Int32,
+  deferred~ : (UInt64, Int32)? = None,
 ) -> Unit {
   let count = s.writers.length()
   for i, pair in s.words {
@@ -107,12 +108,26 @@ fn Code::loop_validate(
       continue
     }
     let (word, stamp) = pair
+    // Never read a word or stamp from an untaken branch. Its local
+    // may contain a perfectly valid address from an earlier trip.
+    let conditional = if deferred is Some((initial, active)) &&
+      (initial & (1UL << i)) == 0UL {
+      c.get(active)
+      c.lit(1UL << i)
+      c.raw(b"\x83\x50\x45\x04\x40")
+      true
+    } else {
+      false
+    }
     c.get(word)
     c.raw(b"\xfe\x11\x03\x00")
     c.get(stamp)
     c.loop_overlap(s, word, count)
     c.raw(b"\xad\x84\x52")
-    c.with_index(0x0d, fail)
+    c.with_index(0x0d, fail + conditional.to_int())
+    if conditional {
+      c.op(0x0b)
+    }
   }
 }
 
@@ -126,6 +141,7 @@ fn Code::loop_claim(
   s : LoopSnapshot,
   indexed : Bool,
   window : LoopWindow?,
+  deferred~ : (UInt64, Int32)? = None,
 ) -> Unit {
   let count = s.writers.length()
   c.raw(b"\x02\x40")
@@ -164,7 +180,7 @@ fn Code::loop_claim(
     // A miss on the first word skips the entire rollback ladder.
     c.with_index(0x0d, if i == 0 { count + 1 } else { count - i })
   }
-  c.loop_validate(s, indexed, 0)
+  c.loop_validate(s, indexed, 0, deferred~)
   c.with_index(0x0c, count)
   for i = count - 1; i >= 0; i = i - 1 {
     c.op(0x0b)

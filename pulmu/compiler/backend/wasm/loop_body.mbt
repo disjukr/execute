@@ -111,8 +111,14 @@ fn Code::loop_spans(
   window : LoopWindow?,
   anchors~ : Map[Int32, (Int32, Int32)]? = None,
   definitions~ : (@optimize.FloatLeaf, FixedArray[Bool])? = None,
+  opening~ : UInt64? = None,
+  opened~ : UInt64 = 0UL,
+  fail~ : Int32 = 0,
 ) -> Unit {
   for i, span in spans {
+    if opening is Some(mask) && (mask & (1UL << i)) == 0UL {
+      continue
+    }
     c.lit(span.low.to_int64().reinterpret_as_uint64())
     for (reg, scale) in span.terms {
       if definitions is Some((plan, ready)) {
@@ -146,10 +152,10 @@ fn Code::loop_spans(
         c.raw(b"\x02\x7e\x02\x40")
         c.indexed_span(width, TARGET)
         c.raw(b"\x0c\x01\x0b")
-        c.array_probe(width, span.rights, s.words[i].0, fail=1)
+        c.array_probe(width, span.rights, s.words[i].0, fail=1 + fail)
         c.op(0x0b)
       } else {
-        c.array_probe(width, span.rights, s.words[i].0)
+        c.array_probe(width, span.rights, s.words[i].0, fail~)
       }
     } else {
       c.range_pointer(width, span.rights)
@@ -162,9 +168,18 @@ fn Code::loop_spans(
     // Function inputs can contain pointers into subsequent spans.
     // Sample this stripe before dereferencing any of them.
     if anchors is Some(_) && snapshot is Some(s) {
-      c.loop_sample(s, i, i + 1)
+      c.loop_sample(s, i, i + 1, fail~)
     }
-    for j in 0..<i {
+    // A later stage may open an earlier numbered read. Compare it
+    // with every writer already active, in either numbering order.
+    let end = if opening is Some(_) { spans.length() } else { i }
+    for j in 0..<end {
+      if opening is Some(mask) {
+        let bit = 1UL << j
+        if (opened & bit) == 0UL && (j >= i || (mask & bit) == 0UL) {
+          continue
+        }
+      }
       let old = spans[j]
       if ((old.rights | span.rights) & 2) != 0 {
         let other = c.slot(@ir.SLOTS + j)
@@ -178,7 +193,8 @@ fn Code::loop_spans(
         c.get(other)
         c.get(pointer)
         c.lit(width.to_uint64())
-        c.raw(b"\x7c\x54\x71\x0d\x00")
+        c.raw(b"\x7c\x54\x71")
+        c.with_index(0x0d, fail)
       }
     }
   }
