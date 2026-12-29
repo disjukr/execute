@@ -236,6 +236,11 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [호출 루프 생성기](compiler/backend/wasm/float_leaf.mbt)는 `--cycle-pass translations`에서 내부 반복에 처음 들어갈 때 태그를 지운다. [페이지별 조회](compiler/backend/wasm/array_walk.mbt)는 매번 폭을 확인하고 실제 PE32 페이지 번호와 필요한 권한이 모두 일치할 때만 물리 프레임과 잠금 주소를 재사용한다. 하나의 진입에서 태그를 재사용할 수 있는 범위는 페이지 서비스와 스케줄링이 없는 내부 반복까지다. [매핑 읽기 구간](../lib/browser/threads.js)은 매핑 작성자와 겹치지 않는다. 태그가 달라지거나 범위를 벗어나면 원래 조회·정밀 실행을 따른다.
 - [공유 경로](compiler/backend/wasm/loop_snapshot.mbt)는 반복마다 새 데이터와 세대를 읽고 쓰기 전 검증 뒤 잠금을 해제한다. 단독 실행은 하위 인덱스를 우선하며 조회가 실패한 구간에서만 이 태그를 사용한다. [차등 검사](../lib/tests/pulmu-replay.mjs)의 `count-translations`는 커밋 직후 다음 입력과 세대를 바꿔 두 번째 분기와 최종 프레임이 달라지는지 확인한다. 두 번째 반복에서 매핑 없는 페이지로 넘어가면 첫 반복과 정밀 실행의 일부 효과만 남아야 한다. 같은 본문에서 재매핑, 읽기 철회와 가드 실패도 검사한다. [동적 조회와 시간 비교](PROGRESS.md#cycle-translations-270)를 따로 진행한다.
 
+### 최종 쓰기 전 이탈 분류
+
+- [생성기](compiler/backend/wasm/arm_counts.mbt)의 계수 전용 분기에서 실패한 가드 하나만 기록한다. 제어 상태, 폭과 경계, 매핑과 권한, 물리 겹침, 변환과 입력 크기, 경로 조건, 예산, 세대와 코드 변경을 나눈다. 마지막 쓰기·검증 실패는 따로 센다. 일반 본문은 기존 직접 분기를 유지한다.
+- [구간 차분](../dev/pulmu-body-times.mjs)에서 시도 − 최종 검사 도달이 선행 실패 원인의 합과 같아야 한다. 최종 검사 도달 − 완료는 확정 직전 이탈 수다. 시작점과 끝점의 누계 및 구간별 차분을 각각 검사한다. [보고서 검사](../dev/report-pulmu.test.mjs)는 분류 누락과 역행을 거부하고 분류 없는 옛 기록을 지원한다. [실제 A01 구간](PROGRESS.md#triangle-guards-271)에서는 정밀 재개에 영향을 준 첫 원인의 비중을 본다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
