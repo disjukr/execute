@@ -270,7 +270,8 @@ function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret,arrayW
     if (leafPath?.continuations) bindings.push({base,module:baseline.module,bytes:baseline.wasmBytes});
     return {name,wasm,prepare,bindings,leafPath,
       info:{...(leafPath && {leafPath}),blocks:metrics.blocks,bytes:size,sha256:digest(wasm),compileMs,emitMs:metrics.emitMs,wasmMs:metrics.browserMs,
-        ...(arrayWalks && {arrayLoops:metrics.arrayLoops})}};
+        ...(arrayWalks && {arrayLoops:metrics.arrayLoops}),
+        ...(passes.loopBodies && {loopBodies:metrics.loopBodies,forwardedLoads:metrics.forwardedLoads,deadStores:metrics.deadStores})}};
   }
   const variants=["tier1","tier2","fixed"].map(build);
   const [first,current,pruned]=variants;
@@ -369,10 +370,10 @@ function standalone(module,part,wide,mode,{name,bindings,leafPath}) {
   const {env,epoch,maximum}=data;
   const driver=bindings.length>1 && pairDriver(maximum,bindings,leafPath);
   const start=now();
-  const [first,second]=bindings.map(body=>new WebAssembly.Instance(body.module,{env}).exports.f);
+  const [{f:first,q:tripCounter},{f:second}={}]=bindings.map(body=>new WebAssembly.Instance(body.module,{env}).exports);
   const f=driver?new WebAssembly.Instance(driver,{env:{memory:env.memory,first,second}}).exports.f:first;
   const base=bindings[0].base;
-  return {...data,name,installMs:now()-start,run:budget=>f(0n,base,epoch,0n,budget)};
+  return {...data,name,tripCounter,installMs:now()-start,run:budget=>f(0n,base,epoch,0n,budget)};
 }
 
 function dispatched(module,part,wide,desc,mode,id) {
@@ -442,8 +443,15 @@ export function compareCycles(rows,windows,{rounds,repeats,warmup}) {
   const data=rows.map((item,i)=>{
     const row=typeof item==="function" ? (rows[i]=item()) : item;
     const firstNs=measure(row,1);
+    let trips;
+    if (row.tripCounter) {
+      check(!warmup && !rounds,"Count loop commits separately from timing");
+      const cold=Number(row.tripCounter.value);
+      measure(row,1);
+      trips={cold,warm:Number(row.tripCounter.value)-cold};
+    }
     if (warmup) measure(row,warmup);
-    return {mode:row.name,firstNs,bytes:row.bytes,installMs:row.installMs,preloadMs:row.preloadMs,
+    return {mode:row.name,firstNs,trips,bytes:row.bytes,installMs:row.installMs,preloadMs:row.preloadMs,
       compiled:row.work?.(),ns:[]};
   });
   const orders=[];
@@ -461,11 +469,13 @@ export function compareCycles(rows,windows,{rounds,repeats,warmup}) {
 }
 
 export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode="exclusive",limit=128,rounds=12,repeats=32,warmup=16,
-  extra,costs,save,inspect,probe,compare,arrayWalks=false,frameCells=false,deferTags=false,fixedLengths,pageProfile,leafProfile,leafSite,floatArms=false,checkpoints=false}={}) {
+  extra,costs,save,inspect,probe,compare,arrayWalks=false,frameCells=false,deferTags=false,loopBodies=false,fixedLengths,pageProfile,leafProfile,leafSite,floatArms=false,checkpoints=false}={}) {
   check(fixedLengths===undefined || (groups && Array.isArray(fixedLengths) && fixedLengths.length>0 &&
     fixedLengths.every(n=>Number.isSafeInteger(n) && n>=1 && n<=512)),"Expected fixed lengths on a call loop");
   check(!(frameCells || deferTags) || (compare && pageLoop===undefined && (!pageCall || leafProfile)),
     "Compare x87 cells on a private path");
+  check(loopBodies!=="count" || (!rounds && !warmup),"Count loop commits separately from timing");
+  check(!loopBodies || (compare && pageLoop!==undefined && !arrayWalks),"Compare loop bodies on a single page loop");
   check(!arrayWalks || (compare && pageLoop!==undefined),"Compare array walks on a single page loop");
   check(!compare || (!costs && !inspect),"Compare code generators separately from diagnostic variants");
   check(["exclusive","shared","checked"].includes(mode),"Invalid memory policy");
@@ -493,6 +503,7 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
   // For state comparisons use the same measured arms on both sides.
   // With both switches, isolate the tag proof on top of fixed cells.
   const passes=candidate=>({
+    loopBodies:candidate && loopBodies,
     floatArms:floatArms && (candidate || frameCells || deferTags),
     frameCells:candidate && deferTags?"transient":frameCells && (candidate || deferTags),
   });

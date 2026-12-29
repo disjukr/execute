@@ -329,6 +329,7 @@ fn Code::finish(
   layout : Int32?,
   indexed : Array[@cfg.Block]?,
   summary~ : Array[Int32]? = None,
+  trip_counter~ : Bool = false,
   route~ : (Map[UInt64, Int32], Array[@cfg.Block], Array[@ir.LoopEdge])? = None,
   regional~ : Bool = false,
   polls~ : Bool = false,
@@ -539,16 +540,18 @@ fn Code::finish(
   for i, _ in helpers {
     m.op(if probe && i == 0 { 0 } else { move_index + 1 })
   }
-  if routes > 0 {
+  let private_globals = routes + trip_counter.to_int()
+  if private_globals > 0 {
     let globals = Code::new()
-    globals.uint(routes)
-    for _ in 0..<routes {
+    globals.uint(private_globals)
+    for _ in 0..<private_globals {
       globals.raw(b"\x7e\x01\x42\x00\x0b")
     }
     m.op(6)
     m.payload(globals)
   }
   let exported = 1 +
+    trip_counter.to_int() +
     (indexed is Some(_)).to_int() +
     (routes > 0).to_int() +
     polls.to_int()
@@ -569,6 +572,11 @@ fn Code::finish(
   if routes > 0 {
     m.raw(b"\x01p\x00")
     m.op(imported + with_entry)
+  }
+  if trip_counter {
+    // Diagnostic Tier 2 compilations have no Tier 1 route globals.
+    m.raw(b"\x01q\x03")
+    m.op(globals_count)
   }
   let function = Code::new()
   // Vector temporaries receive ascending local numbers on first use.

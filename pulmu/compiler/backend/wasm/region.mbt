@@ -752,6 +752,7 @@ pub fn emit(
   fold_region~ : Bool = false,
   prune_stores~ : Bool = false,
   array_walks~ : Bool = false,
+  loop_bodies~ : Int32 = 0,
   frame_cells~ : Bool = false,
   defer_tags~ : Bool = false,
   cache~ : @baseline.WorkerCache? = None,
@@ -1143,6 +1144,28 @@ pub fn emit(
       }
     }
   }
+  // The speculative trip has the same entry arguments and link as
+  // the original block. Compile its precise arm for all guard failures.
+  let bodies : Map[Int32, @optimize.LoopBody] = Map([])
+  if loop_bodies != 0 &&
+    paged &&
+    versioned &&
+    shared &&
+    deopt &&
+    !traced &&
+    !mapped &&
+    !pe32 &&
+    parameters == 0 &&
+    series is None {
+    for index, block in blocks {
+      if block.successors.contains(block.pc) &&
+        !(plans is Some(flow) && !flow[index].guards.is_empty()) &&
+        @optimize.loop_body(block) is Some(body) {
+        bodies[index] = body
+        c.leased = true
+      }
+    }
+  }
   let order = match loop_edges {
     Some(edges) => forward_loop(blocks, edges.length())
     None => None
@@ -1404,7 +1427,9 @@ pub fn emit(
     } else {
       None
     }
+    let body = bodies.get(index)
     let motion = if cycle &&
+      body is None &&
       !arrays.contains(index) &&
       walk is None &&
       stream is None &&
@@ -1552,6 +1577,13 @@ pub fn emit(
       block.steps.length() > 1 &&
       block.steps.any(step => step.x87 is Some(_))
     let mut terminal = block.steps[block.steps.length() - 1]
+    let link_depth = depth
+    if body is Some(program) {
+      c.loop_body(program, loop_bodies == 2)
+      forwarded_loads += program.forwarded
+      dead_stores += program.eliminated
+    }
+    let depth = link_depth + (body is Some(_)).to_int()
     if array is Some(plan) {
       array_loops += 1
       c.block_budget(block.steps.length(), depth, checked is Some(_))
@@ -2266,6 +2298,10 @@ pub fn emit(
         c.step(step, depth, 1, flags~, span~, looping~)
       }
     }
+    if body is Some(_) {
+      c.op(0x0b)
+    }
+    let depth = link_depth
     if float_states is Some((_, states)) && c.float_facts is Some(state) {
       states[index] = state
     }
@@ -2512,6 +2548,7 @@ pub fn emit(
     mark(72, changed_counters)
     mark(73, restricted_loops)
     mark(74, array_loops)
+    mark(111, bodies.length())
     mark(75, aligned_arrays)
     mark(76, sampled_arrays)
     mark(77, skipped_arrays)
@@ -2553,6 +2590,7 @@ pub fn emit(
       None
     },
     summary~,
+    trip_counter=loop_bodies == 2 && !bodies.is_empty(),
     route=if entry_layout &&
       loop_edges is Some(edges) &&
       region_order is Some(roots) {

@@ -82,7 +82,7 @@ export class Compiler {
       "profiledReadGroups","profiledWriteGroups","profiledSections","profiledChecksSaved",
       "singleGroups","singleSteps","singleReadsSaved","affineLoops","affineUnrolled",
       "traceCalls","traceX87","traceLoops","flagRecipes","recoveryOps","regionAddresses","regionLoads","regionAliasGuards","regionRanges","regionScans",
-      "regionExpressions","regionDeadNodes","regionBranches"];
+      "regionExpressions","regionDeadNodes","regionBranches","loopBodies"];
     let last;
     if (this.#vm.measureCompile) {
       // (module (import "e" "t" (func (param i32 i32))) (export "t" (func 0)))
@@ -136,7 +136,7 @@ export class Compiler {
 
   // Load the origin last. Its base is the relocation anchor for all
   // emitted code, including calls made through a different page.
-  compileRegion(bytes, windows, edges, entries, maximum, { shared, longMode, atomicEpoch, tier = 2, installed, advice, weights, callLoop, hotPath, pairCount, foldRegion, pruneStores, arrayWalks, extendExit, frameCells, floatArms }) {
+  compileRegion(bytes, windows, edges, entries, maximum, { shared, longMode, atomicEpoch, tier = 2, installed, advice, weights, callLoop, hotPath, pairCount, foldRegion, pruneStores, arrayWalks, extendExit, frameCells, floatArms, loopBodies }) {
     const vm = this.#vm;
     let end = bytes.length;
     try {
@@ -150,7 +150,7 @@ export class Compiler {
       const regionProfile = tier === 2 && advice instanceof Uint32Array && weights instanceof BigUint64Array &&
         advice.length === weights.length && advice.length <= 128 ? {advice,weights} : undefined;
       return this.compile(entries, maximum, { tier, shared, paged: true, relocate: true, deopt: true,
-        installed, advice:tier === 1 ? advice : false, regionProfile, callLoop, hotPath, pairCount, foldRegion, pruneStores, arrayWalks, extendExit, frameCells, floatArms });
+        installed, advice:tier === 1 ? advice : false, regionProfile, callLoop, hotPath, pairCount, foldRegion, pruneStores, arrayWalks, extendExit, frameCells, floatArms, loopBodies });
     } finally {
       vm.clearRegion();
     }
@@ -159,7 +159,7 @@ export class Compiler {
   compile(entries, maximum, { follow = true, tier = 1, shared = false, paged = false, relocate = false,
     deopt = false, privateMemory = false, installed, hints, weights, advice, regionProfile, across = false, regroup = false,
     bindTemplates = false, planRegion = false, splitRepair = false, callLoop = false, hotPath = false, pairCount = 0,
-    foldRegion = false, pruneStores = false, arrayWalks = false, extendExit = false, frameCells = false, floatArms = false } = {}) {
+    foldRegion = false, pruneStores = false, arrayWalks = false, extendExit = false, frameCells = false, floatArms = false, loopBodies = false } = {}) {
     const vm = this.#vm;
     if (hints) for (const hint of hints) vm.applyBaselineHint(hint);
     if (weights && vm.applyWeight) for (const weight of weights) vm.applyWeight(weight);
@@ -177,11 +177,12 @@ export class Compiler {
     if (follow === "observed" && this.#profiles)
       vm.observeBranches(Number(across && paged && tier <= 2), Number(regroup));
     // Bits 3..9 count initial owner labels ahead of a borrowed suffix.
-    // Only explicit comparisons request the passes in bits 10..16.
+    // Only explicit comparisons request the passes in bits 10..18.
     const passes = (foldRegion === true ? 1024 : 0) |
       (pruneStores === true ? 2048 : 0) | (arrayWalks === true ? 4096 : 0) |
       (extendExit === true ? 8192 : 0) | (frameCells === true ? 16384 : 0) |
-      (floatArms === true ? 32768 : 0) | (frameCells === "transient" ? 65536 : 0);
+      (floatArms === true ? 32768 : 0) | (frameCells === "transient" ? 65536 : 0) |
+      (tier === 2 ? loopBodies === "count" ? 262144 : loopBodies === true ? 131072 : 0 : 0);
     const initial = hotPath && Number.isInteger(pairCount) && pairCount >= 2 &&
       pairCount < entries.length && pairCount < 128 ? pairCount : 0;
     const size = vm.compile(Number(!!follow), maximum, tier, Number(shared), Number(paged), Number(relocate),

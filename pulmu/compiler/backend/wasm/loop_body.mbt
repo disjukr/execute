@@ -1,0 +1,250 @@
+// SPDX-License-Identifier: MIT
+
+///|
+/// A negative last use denotes a dead definition. Indexed reads
+/// remain roots even when an architectural assignment becomes dead.
+/// The caller checks every fixed span, including dead loads.
+fn loop_homes(plan : @optimize.LoopBody, scratch : Int32) -> FixedArray[Int32] {
+  let end = plan.nodes.length()
+  let last = FixedArray::make(end, -1)
+  fn retain(id : Int32, at : Int32) -> Unit {
+    if id >= @ir.SLOTS {
+      let i = id - @ir.SLOTS
+      last[i] = last[i].max(at)
+    }
+  }
+  for (_, id) in plan.writes {
+    retain(id, end)
+  }
+  for store in plan.stores {
+    retain(store.value, end)
+  }
+  for id, read in plan.reads {
+    if read is Indexed(_) {
+      retain(id, id - @ir.SLOTS)
+    }
+  }
+  for i = end - 1; i >= 0; i = i - 1 {
+    if last[i] >= 0 {
+      plan.nodes[i].each_input(id => retain(id, i))
+    }
+  }
+  let homes = FixedArray::make(end, 0)
+  let free = []
+  let mut next = scratch
+  for i, node in plan.nodes {
+    if last[i] < 0 || node is (Literal(_) | CodeAddress(_)) {
+      continue
+    }
+    node.each_input(id => {
+      let j = id - @ir.SLOTS
+      if j >= 0 && homes[j] != 0 && last[j] == i {
+        // Consume the last-use record exactly once, even for x+x.
+        last[j] = -1
+        free.push(homes[j])
+      }
+    })
+    homes[i] = match free.pop() {
+      Some(home) => home
+      None => {
+        next += 1
+        next - 1
+      }
+    }
+    if last[i] == i {
+      free.push(homes[i])
+    }
+  }
+  homes
+}
+
+///|
+/// Validate physical intervals, not merely guest bases. Disjoint
+/// fields can share one page. The first dependent read below guards
+/// the whole input page against the writable intervals separately.
+fn Code::loop_spans(c : Code, spans : Array[@optimize.ArraySpan]) -> Unit {
+  for i, span in spans {
+    c.lit(span.low.to_int64().reinterpret_as_uint64())
+    for (reg, scale) in span.terms {
+      c.value(reg)
+      if scale != 1UL {
+        c.lit(scale)
+        c.op(0x7e)
+      }
+      c.op(0x7c)
+    }
+    if span.narrow {
+      c.raw(b"\xa7\xad")
+    }
+    c.set(MOVE_ADDRESS)
+    let width = span.high - span.low
+    c.range_pointer(width, span.rights)
+    let pointer = c.slot(@ir.SLOTS + i)
+    c.set(pointer)
+    for j in 0..<i {
+      let old = spans[j]
+      if ((old.rights | span.rights) & 2) != 0 {
+        let other = c.slot(@ir.SLOTS + j)
+        c.get(pointer)
+        c.get(other)
+        c.lit((old.high - old.low).to_uint64())
+        c.raw(b"\x7c\x54")
+        c.get(other)
+        c.get(pointer)
+        c.lit(width.to_uint64())
+        c.raw(b"\x7c\x54\x71\x0d\x00")
+      }
+    }
+  }
+}
+
+///|
+/// The exclusive lease guarantees a stable translation, but the
+/// decoded index can change at each read. Every byte must stay on
+/// the certified page. An unsigned subtraction also catches underflow.
+fn Code::loop_index(
+  c : Code,
+  spans : Array[@optimize.ArraySpan],
+  address : Int32,
+  width : Int32,
+  first : Bool,
+) -> Unit {
+  let tag = c.slot(@ir.SLOTS + spans.length())
+  let page = tag + 1
+  c.value(address)
+  c.set(MOVE_ADDRESS)
+  if first {
+    c.get(MOVE_ADDRESS)
+    c.lit(0xfffffffffffff000UL)
+    c.op(0x83)
+    c.set(tag)
+    c.range_pointer(width, 1)
+    c.lit(0xfffffffffffff000UL)
+    c.op(0x83)
+    c.set(page)
+    for i, span in spans {
+      if (span.rights & 2) != 0 {
+        c.get(c.slot(@ir.SLOTS + i))
+        c.get(page)
+        c.raw(b"\x7d")
+        c.lit(4096UL)
+        c.raw(b"\x54\x0d\x00")
+      }
+    }
+  }
+  c.get(MOVE_ADDRESS)
+  c.get(tag)
+  c.op(0x7d)
+  if !first {
+    c.tee(TARGET)
+    c.lit((4096 - width).to_uint64())
+    c.raw(b"\x56\x0d\x00")
+    c.get(TARGET)
+  }
+  c.get(page)
+  c.op(0x7c)
+}
+
+///|
+/// Enclose the ordinary precise emitter in the remaining outer block.
+/// Every miss branches out of the inner block with no guest effects.
+/// Success joins the original link, polling and budget accounting.
+fn Code::loop_body(c : Code, plan : @optimize.LoopBody, count : Bool) -> Unit {
+  c.raw(b"\x02\x40\x02\x40")
+  c.get(FUEL)
+  c.lit(plan.count.to_uint64())
+  c.raw(b"\x54\x0d\x00")
+  c.with_index(0x23, c.epoch_global.to_int())
+  c.raw(b"\x45\x0d\x00")
+  c.value(@ir.MXCSR)
+  c.lit(0x7020UL)
+  c.op(0x83)
+  c.lit(0x1020UL)
+  c.raw(b"\x52\x0d\x00")
+  for id in plan.guards {
+    // 2^-35 <= |x| <= 2^2. At most 23 additional fractional
+    // bits give the -58 exponent used by the precision proof.
+    c.value(id)
+    c.raw(b"\xa7")
+    c.lit(0x7fffffffUL)
+    c.raw(b"\xa7\x71")
+    c.lit(0x2e000000UL)
+    c.raw(b"\xa7\x6b")
+    c.lit(0x40800000UL - 0x2e000000UL)
+    c.raw(b"\xa7\x4b\x0d\x00")
+  }
+  c.loop_spans(plan.spans)
+  let homes = loop_homes(plan, @ir.SLOTS + plan.spans.length() + 1)
+  c.aliases = Some(homes)
+  c.constants = Some(plan.nodes)
+  let mut first = true
+  for i, node in plan.nodes {
+    if homes[i] == 0 {
+      continue
+    }
+    let id = @ir.SLOTS + i
+    match node {
+      Load(_, _, width) => {
+        let offset = match plan.reads[id] {
+          Field(span, displacement) => {
+            c.get(c.slot(@ir.SLOTS + span))
+            displacement
+          }
+          Indexed(address) => {
+            c.loop_index(plan.spans, address, width, first)
+            first = false
+            0
+          }
+        }
+        c.mem(
+          match width {
+            1 => 0x31
+            2 => 0x33
+            4 => 0x35
+            _ => 0x29
+          },
+          0,
+          offset,
+        )
+      }
+      FloatEval(code, a, _, _, _, _) => {
+        c.value(a)
+        if ((code >> 5) & 7) == @fp.I32 {
+          c.raw(b"\xa7\xb2")
+        } else {
+          c.op(0xb4)
+        }
+        c.float_bits(32)
+      }
+      _ => c.node(node, 0, id)
+    }
+    c.set(c.slot(homes[i]))
+  }
+  // No code below can trap or leave the exclusive lease. Only now
+  // can writes become visible and the header state be replaced.
+  for store in plan.stores {
+    c.get(c.slot(@ir.SLOTS + store.span))
+    c.value(store.value)
+    c.mem(
+      match store.bytes {
+        1 => 0x3c
+        2 => 0x3d
+        4 => 0x3e
+        _ => 0x37
+      },
+      0,
+      store.offset,
+    )
+  }
+  c.assign(plan.writes)
+  c.aliases = None
+  c.constants = None
+  c.retire(plan.count)
+  if count {
+    let counter = c.imported_globals()
+    c.with_index(0x23, counter)
+    c.raw(b"\x42\x01\x7c")
+    c.with_index(0x24, counter)
+  }
+  c.raw(b"\x0c\x01\x0b")
+}
