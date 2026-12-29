@@ -226,3 +226,18 @@ node dev/bench-helltaker.mjs --engine base=worker=DIR --engine cold=promote=DIR 
 
 - `moon -C pulmu test --target wasm --deny-warn`에서 `dominance frontiers`와 `only differing reaching definitions`는 중첩 루프·여러 래치·독립 진입·바뀌지 않은 CF와 메모리 버전을 검사한다. `wasm-gc`, `native`도 같은 방식으로 실행한다.
 - [순환 비교](#같은-계산의-순환당-시간)의 `--compare-runtime OLD --slots`를 이용해 진입점과 길이를 고정한다. 의도한 변환이 없는 경로는 두 출력 모듈의 바이트도 비교한다. 하나의 기록에 여러 순환 길이가 있으면 `--lengths`에 쉼표로 구분해 모두 적는다.
+
+### Tier 2 레지스터 가드 실패의 복귀
+
+- [진입 검사](compiler/backend/wasm/dispatch.mbt)는 외부에서 들어오거나 간접 분기로 다시 진입한 블록의 레지스터 가정을 검사한다. 실패하면 `GUARD`에 한해 외부에 노출되지 않는 FAULT 슬롯에 `0x10000 + 예산 상한`을 기록한다. 끝 분기까지의 명령 수를 모르면 보수적으로 4,096을 사용한다. 실제 오류·페이지 분할·수치 가드에서는 해당 사유의 기존 슬롯 의미를 유지한다.
+- [디스패처](runtime/dispatch/dispatch.wat)의 `exitEntry`는 마지막으로 호출한 공개 PC다. 체인의 시작과 다를 수 있다. [JS 실행 루프](runtime/js/paged.mjs)는 그 PC에 가정 실패를 귀속하고, 프레임의 완료 PC에 해당하는 공용 본문에서만 재개한다. 기존 CPU의 실행 모드, 프레임, 페이지 스냅샷과 설치된 Tier 1 바인딩의 원점·인자를 따른다. 단독 매핑 임대가 끝난 뒤 현재 세대와 의존 페이지를 확인한다. 변경 가능한 코드에서 64명령을 넘기지 않는다.
+- 기본 경로는 JS에서 Tier 0을 실행한다. `PagedCpu`에 `resumeTier1:true`를 설정한 실험은 호환될 때 Tier 1을 한 번 실행한다. 링크와 순위는 그대로 둔다. 예산 미달, 매핑·세그먼트 실패, SPLIT, X87_GUARD와 외부 중단에는 시도하지 않는다. 이어서 다른 사유로 거부되면 지금까지 완료한 명령만 정산하고 남은 입력을 Tier 0으로 보낸다. 반복 실패 후 승급 링크를 복원하거나 보완 코드를 만드는 처리는 양쪽에 공통이다.
+- [회귀 검사](../lib/tests/pulmu-moonbit.mjs)의 `one-shot Tier 1`, `pending zero-progress`와 `original relocation`은 i386·AMD64에서 예산 0·1·정확한 블록 길이와 더 긴 실행, 같은 가정의 재실패, 후속 저장·분할 오류, 다른 페이지의 LOCK INC와 CALL·RET, 루프 재진입, 다른 원점의 공개 PC, 설치·코드 교체, SYSCALL·CPUID와 다음 중단을 포함한다. 네이티브 접두 실행과 상세 추적을 각각 검사한다. 참조 실행기·Tier 0·JIT의 완료량과 전체 프레임, 게스트 데이터, 잠금 해제, 기본 링크와 추적 귀속을 대조한다.
+
+```sh
+node dev/bench-pulmu-deopt.mjs --runtime DIR --memory exclusive --rounds 60 --warmup 1024 --repeats 512 --out exclusive.json
+node dev/bench-pulmu-deopt.mjs --runtime DIR --memory shared --rounds 60 --warmup 1024 --repeats 512 --out shared.json
+```
+
+- [복귀 비교](bench/recovery.mjs)는 매회 스냅샷을 복원하고 같은 완료 지점까지 시간을 잰다. 첫 실행, 예열과 교대 라운드를 분리한다. 매회 참조 상태와 대조하고 별도 추적에서 실행 티어, 소유 진입점 변경과 완료량을 확인한다. `--rounds 0 --warmup 0`은 시간 비교를 생략한다.
+- 게임에서는 같은 로컬 빌드를 복사해 한쪽 `assets/run.js`에서만 `resumeTier1: options.jit?.resumeTier1 ?? false`의 기본값을 `true`로 바꾼다. 두 디렉터리 모두 `paths`로 실행한다. [통계](../dev/pulmu-timings.mjs)의 `guard`에는 `facts`가 포함된다. `attempts`는 실제 단발 실행, `stalled`는 무진행, `again`은 하위 티어의 재거부, `restored`는 반복 실패 후 기본 링크 복원이다. `guardRetired`와 `factRetired`를 더하면 해당 Tier 1 구간을 중복 계산한다. `--timings`의 budget·guard·split·x87 시간은 실행·선택·추적 비용을 포함하고 보완 컴파일은 분리한다.
