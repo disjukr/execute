@@ -1,13 +1,196 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-/// Lift one complete trip, including the callers' loop latch and the
-/// next CALL. The observed edges select the instructions, never the
-/// actual branch results or return addresses. A mismatch discards the
-/// tentative stores and continues at the original, precise loop head.
+/// A verified trace gives the primary route. Follow alternate successors
+/// only through its existing private labels. A shared callee can have
+/// several continuations. Keep the return address of this call site.
+fn cycle_routes(
+  blocks : Array[@cfg.Block],
+  primary : Array[Int32],
+  limit : Int32,
+) -> Array[Array[Int32]] {
+  let only = [primary]
+  if limit <= 1 || primary.length() == blocks.length() {
+    return only
+  }
+  let labels = Map([])
+  for i, b in blocks {
+    if b.steps.is_empty() || labels.contains(b.pc) {
+      return only
+    }
+    labels[b.pc] = i
+  }
+  let tail = blocks[primary[primary.length() - 1]].steps
+  let latch = tail[tail.length() - 1].next
+  let choices : Array[(Int32, Array[Int32])] = []
+  let mut left = 128
+  fn visit(
+    i : Int32,
+    path : Array[Int32],
+    stack : Array[UInt64],
+    spent : Int32,
+  ) -> Unit {
+    guard left > 0 && path.length() < 24 && !path.contains(i) else { return }
+    left -= 1
+    let b = blocks[i]
+    let count = spent + b.steps.length()
+    guard count <= 128 else { return }
+    let last = b.steps[b.steps.length() - 1]
+    let trail = path.copy()
+    trail.push(i)
+    let pending = stack.copy()
+    fn follow(pc : UInt64) -> Unit {
+      if labels.get(pc) is Some(j) && j != 0 {
+        visit(j, trail, pending, count)
+      }
+    }
+    if @cfg.call(last) {
+      guard @cfg.fixed_target(last) is Some(next) && b.successors.contains(next) else {
+        return
+      }
+      if next == blocks[0].pc {
+        if pending.is_empty() && last.next == latch && trail != primary {
+          choices.push((count, trail))
+        }
+      } else if pending.length() < 3 {
+        pending.push(last.next)
+        follow(next)
+      }
+    } else if @cfg.returns(last) {
+      if pending.pop() is Some(pc) && b.successors.contains(pc) {
+        follow(pc)
+      }
+    } else if @cfg.two_targets(b) {
+      // Explore both literal paths, without executing either one.
+      follow(b.successors[1])
+      follow(b.successors[0])
+    } else if b.successors is [next] {
+      follow(next)
+    }
+  }
+  visit(0, [], [latch], 0)
+  // Limit additional compilation to the shortest verified alternatives.
+  while only.length() < limit {
+    let mut best = None
+    let mut cost = 129
+    for choice in choices {
+      let (n, path) = choice
+      if n < cost && !only.contains(path) {
+        best = Some(path)
+        cost = n
+      }
+    }
+    guard best is Some(path) else { break }
+    only.push(path)
+  }
+  only
+}
+
+///|
+fn LeafBuilder::cycle_step(
+  g : LeafBuilder,
+  state : LeafState,
+  block : @cfg.Block,
+) -> Bool {
+  state.count += block.steps.length()
+  guard state.count <= 128 else { return false }
+  for op in block.steps {
+    guard op.event is None && !op.barrier else { return false }
+    if op.x87 is Some((kind, opcode)) {
+      guard !op.branches && g.floating(state, op, kind, opcode) else {
+        return false
+      }
+    } else if !g.integer(state, op, stack_writes=true) {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// Keep the state before a split and each branch's distinct reaching
+/// definitions through the join. Only guards on the selected path
+/// have to hold. Stores and popped cells merge at a single commit.
+fn LeafBuilder::cycle_path(
+  g : LeafBuilder,
+  blocks : Array[@cfg.Block],
+  paths : Array[Array[Int32]],
+  pos : Int32,
+  state : LeafState,
+  guards : Array[(Int32, Bool)],
+) -> LeafFlow? {
+  let route = paths[0]
+  for i in pos..<route.length() {
+    let b = blocks[route[i]]
+    guard b.steps.last() is Some(last) && g.cycle_step(state, b) else {
+      return None
+    }
+    let next = if i + 1 < route.length() {
+      blocks[route[i + 1]].pc
+    } else {
+      blocks[0].pc
+    }
+    if @cfg.returns(last) {
+      // The first return word is a real input. A nested CALL can
+      // forward its value only through a complete unaliased store.
+      let actual = state.regs[@ir.PC]
+      let expected = g.v.add(CodeAddress(next))
+      if actual != expected {
+        guards.push((g.v.binary(Eq, actual, expected), true))
+      }
+    } else if @cfg.two_targets(b) {
+      guard b.successors.contains(next) && g.condition(state) is Some(flag) else {
+        return None
+      }
+      if paths.length() > 1 {
+        let yes = []
+        let no = []
+        for path in paths {
+          guard i + 1 < path.length() else { return None }
+          let pc = blocks[path[i + 1]].pc
+          if b.successors[0] == pc {
+            yes.push(path)
+          } else if b.successors[1] == pc {
+            no.push(path)
+          } else {
+            return None
+          }
+        }
+        if !yes.is_empty() && !no.is_empty() {
+          let y = []
+          let n = []
+          guard g.cycle_path(blocks, yes, i + 1, state.fork(), y) is Some(a) &&
+            g.cycle_path(blocks, no, i + 1, state, n) is Some(z) else {
+            return None
+          }
+          return Some(Fork(flag, Guarded(y, a), Guarded(n, z)))
+        }
+      }
+      guards.push((flag, b.successors[0] == next))
+    } else {
+      guard @cfg.fixed_target(last) == Some(next) ||
+        (!last.branches && last.next == next) else {
+        return None
+      }
+    }
+  }
+  guard paths.length() == 1 &&
+    state.stack.height == 0 &&
+    !state.rounded &&
+    !state.stores.is_empty() else {
+    return None
+  }
+  Some(g.finish_path(state))
+}
+
+///|
+/// Lift complete trips through a verified PE32 call loop. The recorded
+/// path supplies a budget and candidate edges, never the actual branch
+/// results. Rebuild a smaller graph if an alternate isn't representable.
 pub fn float_cycle(
   blocks : Array[@cfg.Block],
   edges : Array[@ir.LoopEdge],
+  limit~ : Int32 = 1,
 ) -> FloatLeaf? {
   guard !edges.is_empty() &&
     edges.length() <= blocks.length() &&
@@ -16,26 +199,17 @@ pub fn float_cycle(
     return None
   }
   let entry = blocks[0].pc
-  let (g, state) = begin_leaf(Map([]), true)
-  let guards = []
   let mut returns = 0
+  let mut retired = 0
+  let primary = []
   for i, edge in edges {
     let b = blocks[i]
     let next = if i + 1 < edges.length() { blocks[i + 1].pc } else { entry }
-    guard edge.expected == next && b.steps.last() is Some(last) else {
+    retired += b.steps.length()
+    guard edge.retired == retired &&
+      edge.expected == next &&
+      b.steps.last() is Some(last) else {
       return None
-    }
-    state.count += b.steps.length()
-    guard state.count == edge.retired && state.count <= 128 else { return None }
-    for op in b.steps {
-      guard op.event is None && !op.barrier else { return None }
-      if op.x87 is Some((kind, opcode)) {
-        guard !op.branches && g.floating(state, op, kind, opcode) else {
-          return None
-        }
-      } else if !g.integer(state, op, stack_writes=true) {
-        return None
-      }
     }
     match edge.transfer {
       Direct => {
@@ -46,35 +220,33 @@ pub fn float_cycle(
       }
       Return => {
         guard @cfg.returns(last) else { return None }
-        // A matching push normally folds away this guard. The initial
-        // return word is a real input and can have been overwritten.
-        let actual = state.regs[@ir.PC]
-        let expected = g.v.add(CodeAddress(next))
-        if actual != expected {
-          guards.push((g.v.binary(Eq, actual, expected), true))
-        }
         returns += 1
       }
       Conditional => {
-        guard @cfg.two_targets(b) &&
-          b.successors.contains(next) &&
-          g.condition(state) is Some(flag) else {
+        guard @cfg.two_targets(b) && b.successors.contains(next) else {
           return None
         }
-        guards.push((flag, b.successors[0] == next))
       }
       Exit => return None
     }
+    primary.push(i)
   }
   guard returns > 0 &&
-    g.comparisons > 0 &&
-    state.stack.height == 0 &&
-    !state.rounded &&
-    !state.stores.is_empty() &&
     blocks[edges.length() - 1].steps.last() is Some(last) &&
     @cfg.call(last) else {
     return None
   }
-  let arm = g.finish_path(state)
-  g.finish_leaf(arm, Some({ guards, extra: -1, return_pc: entry, }))
+  let paths = cycle_routes(blocks, primary, limit.min(2))
+  while !paths.is_empty() {
+    let (g, state) = begin_leaf(Map([]), true)
+    let guards = []
+    if g.cycle_path(blocks, paths, 0, state, guards) is Some(flow) &&
+      g.comparisons > 0 &&
+      g.finish_leaf(flow, Some({ guards, extra: -1, return_pc: entry, }))
+      is Some(plan) {
+      return Some(plan)
+    }
+    ignore(paths.pop())
+  }
+  None
 }

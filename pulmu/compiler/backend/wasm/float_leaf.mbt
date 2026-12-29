@@ -80,6 +80,26 @@ priv struct LeafHomes {
 }
 
 ///|
+fn Code::leaf_guards(
+  c : Code,
+  plan : @optimize.FloatLeaf,
+  guards : Array[(Int32, Bool)],
+  ready : FixedArray[Bool],
+  depth : Int32,
+) -> Unit {
+  for guard_ in guards {
+    let (flag, sense) = guard_
+    c.leaf_define(plan, flag, ready)
+    c.value(flag)
+    c.op(0x50)
+    if !sense {
+      c.op(0x45)
+    }
+    c.with_index(0x0d, depth)
+  }
+}
+
+///|
 fn Code::leaf_choose(
   c : Code,
   plan : @optimize.FloatLeaf,
@@ -89,6 +109,10 @@ fn Code::leaf_choose(
   depth : Int32,
 ) -> Unit {
   match flow {
+    Guarded(checks, continuation) => {
+      c.leaf_guards(plan, checks, ready, depth)
+      c.leaf_choose(plan, continuation, homes, ready, depth)
+    }
     Fork(flag, yes, no) => {
       c.leaf_define(plan, flag, ready)
       c.value(flag)
@@ -201,16 +225,7 @@ fn Code::float_leaf(
       anchors=Some(plan.reads),
       definitions=Some((plan, ready)),
     )
-    for guard_ in p.guards {
-      let (flag, sense) = guard_
-      c.leaf_define(plan, flag, ready)
-      c.value(flag)
-      c.op(0x50)
-      if !sense {
-        c.op(0x45)
-      }
-      c.raw(b"\x0d\x00")
-    }
+    c.leaf_guards(plan, p.guards, ready, 0)
     if p.extra >= 0 {
       c.leaf_define(plan, p.extra, ready)
     }

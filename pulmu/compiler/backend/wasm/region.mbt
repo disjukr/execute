@@ -756,6 +756,7 @@ pub fn emit(
   float_functions~ : Int32 = 0,
   function_pages~ : Map[UInt64, @ir.Image]? = None,
   call_state~ : Int32 = 0,
+  cycle_limit~ : Int32 = 1,
   frame_cells~ : Bool = false,
   defer_tags~ : Bool = false,
   cache~ : @baseline.WorkerCache? = None,
@@ -938,7 +939,7 @@ pub fn emit(
     series is None &&
     (segments & @optimize.CS_LIMIT_GUARD) != 0 &&
     loop_edges is Some(edges) {
-    (@optimize.float_cycle(blocks, edges), segments)
+    (@optimize.float_cycle(blocks, edges, limit=cycle_limit), segments)
   } else if try_leaf &&
     !mapped &&
     !batch &&

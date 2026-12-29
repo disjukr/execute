@@ -7,6 +7,7 @@
 pub(all) enum LeafFlow {
   Return(Int32)
   Fork(Int32, LeafFlow, LeafFlow)
+  Guarded(Array[(Int32, Bool)], LeafFlow)
 }
 
 ///|
@@ -382,7 +383,18 @@ fn LeafBuilder::integer(
       } else if g.bases is Some(saved) {
         // A PUSH can pass a pointer derived from the caller's SP.
         // Resolve its forwarded value back to the same stack span.
-        Some(saved.get(id).unwrap_or((id, 0)))
+        // Masking a forwarded GPR to a dword leaves the same PE32
+        // address. A restored register and an untouched register on
+        // the other arm can then share one span at the join.
+        let source = if id >= @ir.SLOTS &&
+          g.v.nodes[id - @ir.SLOTS] is Bin(And, raw, mask) &&
+          g.v.constant(mask) == Some(0xffffffffUL) &&
+          (raw < @ir.PC || saved.contains(raw)) {
+          raw
+        } else {
+          id
+        }
+        Some(saved.get(source).unwrap_or((source, 0)))
       } else {
         None
       }
