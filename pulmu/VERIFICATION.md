@@ -288,6 +288,12 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [Wasm 본문](compiler/backend/wasm/float_leaf.mbt)은 선택한 모든 경로에서 공통으로 읽는 값부터 검증한다. 분기 뒤에는 필요한 범위를 먼저 열고 이미 열린 범위의 새 피연산자도 한 번 검사한다.
 - [세 갈래의 비정상 분모 검사](../lib/tests/pulmu-replay.mjs)는 짧은 분기에서 읽지 않는 비정규 수·신호 NaN과 실제 나눗셈에서 읽는 비정규 수·조용한 NaN·신호 NaN·무한대·범위 밖 유한값을 구분한다. 단독·공유의 완료량, 예산별 이탈과 참조 상태를 대조한다. [A01 재생과 실주행 계수](PROGRESS.md#cycle-fields-280)에는 별도 효과가 없었다.
 
+### 서로 다른 보폭의 페이지 경계
+
+- [배열 분석](compiler/optimize/array_walk.mbt)은 AMD64 Region SSA의 `loopBodies="window"`에서 각 배열의 양수·음수 보폭을 보존한다. 기존 포인터 순회는 공통 보폭 조건을 유지한다.
+- [Wasm 본문](compiler/backend/wasm/loop_window.mbt)은 권한과 수명, 물리 별칭을 먼저 확인하고 배열마다 마지막 유효 시작 주소를 포함한 반복 수로 제한한다. 같은 페이지 안의 유효한 범위만 묶는다.
+- [단위 검사](compiler/optimize/loop_body_wbtest.mbt)와 [재생 검사](../lib/tests/pulmu-replay.mjs)의 `mixed.stride`에서 12·4바이트 보폭, 양쪽 경계와 역행, 중복 매핑, 단일·복합 읽기 분할 직전의 CPU와 쓰기 및 재개 결과를 대조한다. [측정 조건과 별칭 비용](PROGRESS.md#mixed-strides-275)을 함께 확인한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
