@@ -247,6 +247,12 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - `--cycle-pass resident`는 [PE32 범위 검사](compiler/backend/wasm/leaf_pages.mbt)를 거쳐 [페이지 조회](compiler/backend/wasm/array_walk.mbt)를 수행한다. 현재 가상 페이지와 필요한 권한이 이전 반복과 다르면 먼저 상주 인덱스를 읽는다. 인덱스가 없거나 항목이 0이면 원래 권한 태그와 정밀 경로가 처리한다. 어느 쪽이든 물리 프레임에서 동기화 주소를 구한다. 공유 실행은 매번 세대 확인과 쓰기 확정을 수행한다.
 - [차등 검사](../lib/tests/pulmu-replay.mjs)에서 `count-resident`를 실행한다. 일반 읽기·쓰기 페이지의 태그 조회가 0이고 읽기 전용 페이지는 태그를 거친다. 같은 가상 주소의 물리 페이지 교체, 스택 별칭, 권한 철회, 쓰기 직전 데이터 변경, 커밋 사이 입력 교체와 다음 페이지의 오류를 대조한다. [스레드 검사](../lib/tests/pulmu-engine.mjs)로 매핑 작성자와 읽기 구간의 배타성을 확인한다. [별도 계수와 성능](PROGRESS.md#cycle-resident-272)에서 변화한 실제 완료 횟수를 함께 본다.
 
+### Tier 1에서 호출과 복귀가 한 본문 안에 있는 경우
+
+- PE32의 `paths`에서 `jit.fpFunctions="resident"`와 `jit.internalCalls=true`를 조합한다. [관측 선택](tier2/trace/demand.mjs)이 같은 Tier 1 본문에서 목적지가 안정된 반환과 그 복귀 위치, 다른 페이지의 직접 호출 목적지를 찾는다. 세 카운터가 각각 4,096 이상인 후보 중 최솟값이 큰 하나만 제안한다. 여러 반환의 방문 수를 더하지 않는다. 바이트의 E8과 변위는 예비 확인이다. [호출 루프 분석](tier2/trace/call_loop.mbt)이 실제 명령, 반환과 닫힌 루프를 검증한다.
+- [후보 보관](tier2/promotion/candidates.mjs)과 [설치](runtime/js/paged.mjs)에서 호출 목적지만 공개 진입점으로 요구한다. 비공개 복귀 위치에 링크를 만들지 않는다. 요청이 밀리거나 외부 레이블이 더 필요하면 소유자와 관측을 다시 읽고, 응답이 도착하면 코드 세대·추가 입력·공개 바인딩·잔여 실행량·결과 본문을 확인한다. 같은 본문 사이의 디스패치 절감은 0으로 두고 기존 후보를 밀어내지 않는다.
+- [관측 단위 검사](../lib/tests/pulmu-workers.mjs)는 방문 수 부족·다른 소유자·다른 반환의 높은 빈도·재시도·무효화를 포함한다. [실행 검사](../lib/tests/pulmu-moonbit.mjs)의 `an internal call`은 두 페이지를 걸친 Tier 1과 외부 하위 호출을 만든다. 옵션을 끈 경우, 실제 Tier 2로 진입한 경우, 응답 전에 실행량을 소진한 경우와 페이지를 해제한 경우에 명령 수·PC·레지스터·메모리·승급 결과를 확인한다. [앱 검증](PROGRESS.md#internal-calls-276)에서는 설치, 실제 완료, 계측을 끈 시간 측정을 분리한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
