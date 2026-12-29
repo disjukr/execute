@@ -173,6 +173,12 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [분석 검사](compiler/optimize/float_prefix_wbtest.mbt)와 [재생 검사](../lib/tests/pulmu-replay.mjs)의 `an observed caller`는 두 반환, 두 진입점, 도중에 깨진 수치 가정, 덮어쓴 반환 주소, 입력과 실제 스택의 별칭 및 세대 변경을 검사한다. [워커 검사](../lib/tests/pulmu-workers.mjs)의 `PE32 function jobs`는 일반 경로와 분석·계수용 경로의 요청을 구분한다.
 - [순환 재생](../dev/bench-pulmu-cycle.mjs)에서 A01 022·032·023에 `--lengths 52,53,73,74,94,95,115,116,140,141,159,160 --calculation sweep --inline-functions --limit 128`을 적용한다. 복귀 지점부터 한 순환을 실행하고, 같은 구간을 `--caller-entry 0x9cec52,0x9b73d0,0x9cec60`으로 첫 CALL부터도 비교한다. 매핑별 시간, `--check-cuts --slots`, `--count-functions`는 별도 실행이다. [복구 검증과 직접 Wasm 비교](PROGRESS.md#sweep-caller-259).
 
+### 객체 순회에서 로컬 상태 유지와 재시도
+
+- [루프 진입](compiler/backend/wasm/call_loop.mbt)은 호출부와 두 x87 반환을 [공통 상태](compiler/backend/wasm/region.mbt)에 연결한다. 유효한 블록별 예산 검사가 있는 영역에서 공개 진입과 내부 복귀 레이블의 플래그를 모두 요구한다. 성공한 연산의 비어 있는 x87 셀은 정밀 코드와 같은 형식으로 기록하고, 선택 경로에서 갱신하지 않은 셀은 이전 값을 보존한다. 세대가 바뀌면 완료한 경로의 PC와 예산으로 즉시 이탈한다.
+- `--local-functions --inline-baseline`은 한 번만 시도하면서 상태 전달만 바꾼다. `--retry-functions --local-baseline`은 실패한 반복을 정밀 코드로 처리한 뒤 실제 역방향 간선에서 다시 시도한다. 일반 T2와 비교할 때는 기준 옵션을 생략한다. [측정](PROGRESS.md#sweep-retry-260)에서는 각자 계수와 시간 측정을 분리했다.
+- `an observed caller`는 기존의 프레임 전달·로컬 전달·재시도 세 경우에서 강제 이탈, 숫자 범위를 벗어난 반복 뒤의 처리량, 숨은 복귀 레이블로 외부에서 진입할 때 0명령과 부작용 없음을 확인한다. 단일 페이지와 워커의 키 검사는 독립 함수 모듈의 불변성과 선택 조건을 대조한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
