@@ -91,13 +91,21 @@ fn LeafBuilder::cycle_step(
   g : LeafBuilder,
   state : LeafState,
   block : @cfg.Block,
+  guards : Array[(Int32, Bool)],
 ) -> Bool {
   state.count += block.steps.length()
   guard state.count <= 128 else { return false }
   for op in block.steps {
     guard op.event is None && !op.barrier else { return false }
     if op.x87 is Some((kind, opcode)) {
-      guard !op.branches && g.floating(state, op, kind, opcode) else {
+      guard !op.branches &&
+        g.floating(
+          state,
+          op,
+          kind,
+          opcode,
+          checks=if g.more_paths { Some(guards) } else { None },
+        ) else {
         return false
       }
     } else if !g.integer(state, op, stack_writes=true) {
@@ -122,7 +130,7 @@ fn LeafBuilder::cycle_path(
   let route = paths[0]
   for i in pos..<route.length() {
     let b = blocks[route[i]]
-    guard b.steps.last() is Some(last) && g.cycle_step(state, b) else {
+    guard b.steps.last() is Some(last) && g.cycle_step(state, b, guards) else {
       return None
     }
     let next = if i + 1 < route.length() {
@@ -139,8 +147,16 @@ fn LeafBuilder::cycle_path(
         guards.push((g.v.binary(Eq, actual, expected), true))
       }
     } else if @cfg.two_targets(b) {
-      guard b.successors.contains(next) && g.condition(state) is Some(flag) else {
-        return None
+      guard b.successors.contains(next) else { return None }
+      guard g.condition(state) is Some(flag) else {
+        // A known return value may have folded the caller's branch.
+        guard state.regs[@ir.PC] == g.v.add(CodeAddress(next)) &&
+          paths.all(path => {
+            i + 1 < path.length() && blocks[path[i + 1]].pc == next
+          }) else {
+          return None
+        }
+        continue
       }
       if paths.length() > 1 {
         let yes = []
@@ -236,9 +252,9 @@ pub fn float_cycle(
     @cfg.call(last) else {
     return None
   }
-  let paths = cycle_routes(blocks, primary, limit.min(2))
+  let paths = cycle_routes(blocks, primary, limit.min(3))
   while !paths.is_empty() {
-    let (g, state) = begin_leaf(Map([]), true)
+    let (g, state) = begin_leaf(Map([]), true, more_paths=limit >= 3)
     let guards = []
     if g.cycle_path(blocks, paths, 0, state, guards) is Some(flow) &&
       g.comparisons > 0 &&

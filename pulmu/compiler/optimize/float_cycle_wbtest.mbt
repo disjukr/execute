@@ -56,6 +56,16 @@ test "full-cycle graph guards the stack return and all observed branches" {
   let changed = float_cycle(saved, longer, limit=2).unwrap()
   assert_eq(changed.counts, [22, 19])
   assert_eq(changed.reused, two.reused)
+  // JNZ sees a constant result after XOR. The selected continuation
+  // is checked against the folded PC, even when no Select remains.
+  let known = blocks.copy()
+  known.append([
+    ssa_block(23UL, b"\x31\xc0\x75\x04", [31UL, 27UL]),
+    ssa_block(27UL, b"\x5e\xc3", [0x105UL]),
+  ])
+  assert_eq(float_cycle(known, edges, limit=3).unwrap().counts, [20, 18])
+  known[6] = ssa_block(23UL, b"\x31\xc0\x74\x04", [31UL, 27UL])
+  assert_eq(float_cycle(known, edges, limit=3).unwrap().counts, [18])
   // An invalid arm must not poison the primary graph's proof.
   joined[6] = ssa_block(23UL, b"\xd9\xe8\x5e\xc3", [0x105UL])
   assert_eq(float_cycle(joined, edges, limit=2).unwrap().counts, [18])

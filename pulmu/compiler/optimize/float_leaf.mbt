@@ -67,6 +67,7 @@ priv struct LeafBuilder {
   v : Values
   original : Map[(Int32, Int32, Int32), Int32]
   bases : Map[Int32, (Int32, Int32)]?
+  more_paths : Bool
   blocks : Map[UInt64, @cfg.Block]
   spans : Array[ArraySpan]
   reads : Map[Int32, (Int32, Int32)]
@@ -222,7 +223,7 @@ fn LeafBuilder::access(
     }
   }
   let index = g.spans.length()
-  guard index < 8 else { return None }
+  guard index < (if g.more_paths { 12 } else { 8 }) else { return None }
   g.spans.push({
     terms: if root < 0 {
       []
@@ -536,6 +537,69 @@ fn LeafBuilder::compare(g : LeafBuilder, a : Int32, b : Int32) -> Int32 {
 }
 
 ///|
+/// Use a static bound whenever possible. In a complete call loop, a
+/// guarded operation can also be evaluated as a non-trapping Wasm f32
+/// before making any memory or status changes. The entry already has
+/// sticky PE, masked exceptions and 24-bit round-to-nearest precision.
+/// The subsequent x87 action must still overwrite C1 before observation.
+fn LeafBuilder::arithmetic(
+  g : LeafBuilder,
+  kind : Int32,
+  x : Int32,
+  y : Int32,
+  checks : Array[(Int32, Bool)]?,
+) -> Int32? {
+  guard g.ranges.get(x) is Some(left) && g.ranges.get(y) is Some(right) else {
+    return None
+  }
+  let v = g.v
+  if kind != @fp.DIV &&
+    left.operation(v, g.ranges, kind, x, y, right) is Some(id) {
+    return Some(id)
+  }
+  guard checks is Some(guards) else { return None }
+  let action : @x86.FloatOp = match kind {
+    @fp.ADD => FAdd
+    @fp.SUB => FSub
+    @fp.MUL => FMul
+    @fp.DIV => FDiv
+    _ => return None
+  }
+  let result = v.add(FloatBinary(action, 32, x, y))
+  v.facts[result - @ir.SLOTS] = { must: 0UL, may: 0xffffffffUL, }
+  // The smallest normal has grid spacing 2^-149, and the largest
+  // finite result is below 2^128. Do not propagate a tighter grid.
+  g.ranges[result] = { unit: -149, top: 128, }
+  let mask = v.add(Literal(0x7fffffffUL))
+  let zero = v.add(Literal(0UL))
+  fn is_zero(id : Int32) -> Int32 {
+    v.binary(Eq, v.binary(And, id, mask), zero)
+  }
+  // A sum or difference of finite binary32 values cannot lose a
+  // nonzero result to zero. Products and quotients can. Reject
+  // rounding up to the smallest normal as in the short x87 stage.
+  let low = if kind is (@fp.MUL | @fp.DIV) { 0x800001UL } else { 0x800000UL }
+  let mag = v.binary(And, result, mask)
+  let normal = v.binary(
+    Lt,
+    v.binary(Sub, mag, v.add(Literal(low))),
+    v.add(Literal(0x7f800000UL - low)),
+  )
+  let exact_zero = match kind {
+    @fp.DIV => v.binary(And, is_zero(result), is_zero(x))
+    @fp.MUL =>
+      v.binary(And, is_zero(result), v.binary(Or, is_zero(x), is_zero(y)))
+    _ => is_zero(result)
+  }
+  // Inf and NaN from division by zero both fail this test, including 0/0.
+  let proof = (v.binary(Or, normal, exact_zero), true)
+  if !guards.contains(proof) {
+    guards.push(proof)
+  }
+  Some(result)
+}
+
+///|
 /// Model the same dense x87 stack as the short expression pass.
 /// The stack starts empty. Values of vacated physical cells remain
 /// observable, including on the short arms of a conditional return.
@@ -545,6 +609,7 @@ fn LeafBuilder::floating(
   step : @ir.Step,
   op : @x86.FpuOp,
   opcode : Int32,
+  checks~ : Array[(Int32, Bool)]? = None,
 ) -> Bool {
   let s = state.stack
   let v = g.v
@@ -579,16 +644,14 @@ fn LeafBuilder::floating(
       s.slots[s.slot(0)] = result
     }
     Arithmetic(kind, dst, arg, reverse, pop) if kind
-      is (@fp.ADD | @fp.SUB | @fp.MUL) => {
+      is (@fp.ADD | @fp.SUB | @fp.MUL | @fp.DIV) => {
       guard dst < s.height else { return false }
       let a = s.read(dst)
       guard a >= 0 && g.argument(state, step, arg) is Some(b) else {
         return false
       }
       let (x, y) = if reverse { (b, a) } else { (a, b) }
-      guard g.ranges.get(x) is Some(left) &&
-        g.ranges.get(y) is Some(right) &&
-        left.operation(v, g.ranges, kind, x, y, right) is Some(result) else {
+      guard g.arithmetic(kind, x, y, checks) is Some(result) else {
         return false
       }
       s.slots[s.slot(dst)] = result
@@ -646,6 +709,7 @@ fn LeafBuilder::floating(
 fn begin_leaf(
   by_pc : Map[UInt64, @cfg.Block],
   pointers : Bool,
+  more_paths~ : Bool = false,
 ) -> (LeafBuilder, LeafState) {
   let g : LeafBuilder = {
     v: {
@@ -655,6 +719,7 @@ fn begin_leaf(
       inputs: FixedArray::make(@ir.SLOTS, any_bits),
     },
     original: Map([]),
+    more_paths,
     bases: if pointers {
       Some(Map([]))
     } else {
