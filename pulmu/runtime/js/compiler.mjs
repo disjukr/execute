@@ -194,7 +194,7 @@ export class Compiler {
     if (follow === "observed" && this.#profiles)
       vm.observeBranches(Number(across && paged && tier <= 2), Number(regroup));
     // Bits 3..9 count initial owner labels ahead of a borrowed suffix.
-    // Only explicit comparisons request the passes in bits 10..30.
+    // Only explicit comparisons request the passes in bits 10..31.
     const passes = (foldRegion === true ? 1024 : 0) |
       (pruneStores === true ? 2048 : 0) | (arrayWalks === true ? 4096 : 0) |
       (extendExit === true ? 8192 : 0) | (frameCells === true ? 16384 : 0) |

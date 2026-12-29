@@ -71,6 +71,7 @@ priv struct LeafBuilder {
   original : Map[(Int32, Int32, Int32), Int32]
   bases : Map[Int32, (Int32, Int32)]?
   more_paths : Bool
+  long_calls : Bool
   blocks : Map[UInt64, @cfg.Block]
   spans : Array[ArraySpan]
   reads : Map[Int32, (Int32, Int32)]
@@ -184,13 +185,15 @@ fn LeafState::origin(
     if term.to_int() == 0 {
       continue
     }
-    guard source < 0 &&
-      term.to_int() == 1 &&
-      state.origins[r] is Some((base, offset)) else {
-      return None
+    guard state.origins[r] is Some((base, offset)) else { return None }
+    if base < 0 {
+      // A proven constant index is a displacement modulo 2^32.
+      delta += term.to_int() * offset
+    } else {
+      guard source < 0 && term.to_int() == 1 else { return None }
+      source = base
+      delta += offset
     }
-    source = base
-    delta += offset
   }
   Some((source, delta))
 }
@@ -218,6 +221,10 @@ fn LeafBuilder::access(
   let rights = if write { 2 } else { 1 }
   for i, old in g.spans {
     if old.pointer == root {
+      // Distinct absolute read-only constants can live on unrelated pages.
+      if g.long_calls && root < 0 && old.low >> 12 != d >> 12 {
+        continue
+      }
       let low = old.low.min(d)
       let high = old.high.max(d + bytes)
       guard high.to_int64() - low.to_int64() <= 4096L else { return None }
@@ -227,7 +234,9 @@ fn LeafBuilder::access(
     }
   }
   let index = g.spans.length()
-  guard index < (if g.more_paths { 12 } else { 8 }) else { return None }
+  guard index < (if g.long_calls { 16 } else if g.more_paths { 12 } else { 8 }) else {
+    return None
+  }
   state.used = state.used | (1UL << index)
   g.spans.push({
     terms: if root < 0 {
@@ -340,7 +349,8 @@ fn LeafBuilder::integer(
         }
         value
       }
-      n if pure_integer(n) => {
+      n if pure_integer(n) ||
+        (g.long_calls && n is (TrapIf(_, 17) | Quotient(_, _, _))) => {
         n.each_input(id => {
           if id == @ir.PC ||
             (id >= @ir.ST && id < @ir.ST + 16) ||
@@ -350,7 +360,21 @@ fn LeafBuilder::integer(
           }
         })
         guard ok else { return false }
-        g.v.fold(map_inputs(n, input))
+        // Accept DIV or IDIV only if all of the lifter's trap checks
+        // disappear and the original quotient folds to one constant.
+        let renamed = map_inputs(n, input)
+        match renamed {
+          TrapIf(cond, 17) => {
+            guard g.v.constant(cond) == Some(0UL) else { return false }
+            g.v.add(Literal(0UL))
+          }
+          Quotient(_, _, _) => {
+            let value = g.v.fold(renamed)
+            guard g.v.constant(value) is Some(_) else { return false }
+            value
+          }
+          _ => g.v.fold(renamed)
+        }
       }
       _ => return false
     }
@@ -382,7 +406,9 @@ fn LeafBuilder::integer(
     }
     let id = input(from)
     if slot < @ir.PC {
-      let base = if g.reads.contains(id) {
+      let base = if g.long_calls && g.v.constant(id) is Some(offset) {
+        Some((-1, offset.to_int()))
+      } else if g.reads.contains(id) {
         Some((id, 0))
       } else if state.origin(step, from) is Some(affine) {
         Some(affine)
@@ -715,6 +741,7 @@ fn begin_leaf(
   by_pc : Map[UInt64, @cfg.Block],
   pointers : Bool,
   more_paths~ : Bool = false,
+  long_calls~ : Bool = false,
 ) -> (LeafBuilder, LeafState) {
   let g : LeafBuilder = {
     v: {
@@ -725,6 +752,7 @@ fn begin_leaf(
     },
     original: Map([]),
     more_paths,
+    long_calls,
     bases: if pointers {
       Some(Map([]))
     } else {

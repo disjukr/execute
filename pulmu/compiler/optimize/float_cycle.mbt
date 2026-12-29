@@ -23,25 +23,36 @@ fn cycle_routes(
   let tail = blocks[primary[primary.length() - 1]].steps
   let latch = tail[tail.length() - 1].next
   let choices : Array[(Int32, Array[Int32])] = []
-  let mut left = 128
+  let extended = limit > 3
+  let mut left = if extended { 384 } else { 128 }
+  let step_limit = if extended { 384 } else { 128 }
+  let block_limit = if extended { 48 } else { 24 }
   fn visit(
     i : Int32,
     path : Array[Int32],
     stack : Array[UInt64],
     spent : Int32,
+    seen : Array[(Int32, UInt64?)],
   ) -> Unit {
-    guard left > 0 && path.length() < 24 && !path.contains(i) else { return }
+    // A repeated nested call to the same function can be acyclic.
+    // Key a visit by both its private label and actual continuation.
+    let key = (i, if extended { stack.last() } else { None })
+    guard left > 0 && path.length() < block_limit && !seen.contains(key) else {
+      return
+    }
+    let visited = seen.copy()
+    visited.push(key)
     left -= 1
     let b = blocks[i]
     let count = spent + b.steps.length()
-    guard count <= 128 else { return }
+    guard count <= step_limit else { return }
     let last = b.steps[b.steps.length() - 1]
     let trail = path.copy()
     trail.push(i)
     let pending = stack.copy()
     fn follow(pc : UInt64) -> Unit {
       if labels.get(pc) is Some(j) && j != 0 {
-        visit(j, trail, pending, count)
+        visit(j, trail, pending, count, visited)
       }
     }
     if @cfg.call(last) {
@@ -68,11 +79,11 @@ fn cycle_routes(
       follow(next)
     }
   }
-  visit(0, [], [latch], 0)
+  visit(0, [], [latch], 0, [])
   // Limit additional compilation to the shortest verified alternatives.
   while only.length() < limit {
     let mut best = None
-    let mut cost = 129
+    let mut cost = step_limit + 1
     for choice in choices {
       let (n, path) = choice
       if n < cost && !only.contains(path) {
@@ -94,7 +105,8 @@ fn LeafBuilder::cycle_step(
   guards : Array[(Int32, Bool)],
 ) -> Bool {
   state.count += block.steps.length()
-  guard state.count <= 128 else { return false }
+  g.visits += block.steps.length()
+  guard state.count <= 384 && g.visits <= 2048 else { return false }
   for op in block.steps {
     guard op.event is None && !op.barrier else { return false }
     if op.x87 is Some((kind, opcode)) {
@@ -252,9 +264,20 @@ pub fn float_cycle(
     @cfg.call(last) else {
     return None
   }
-  let paths = cycle_routes(blocks, primary, limit.min(3))
+  let count = match limit {
+    4 => 3
+    5 => 7
+    6 => 20
+    _ => limit.min(3)
+  }
+  let paths = cycle_routes(blocks, primary, count)
   while !paths.is_empty() {
-    let (g, state) = begin_leaf(Map([]), true, more_paths=limit >= 3)
+    let (g, state) = begin_leaf(
+      Map([]),
+      true,
+      more_paths=limit >= 3,
+      long_calls=limit >= 5,
+    )
     let guards = []
     if g.cycle_path(blocks, paths, 0, state, guards) is Some(flow) &&
       g.comparisons > 0 &&

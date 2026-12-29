@@ -66,6 +66,19 @@ test "full-cycle graph guards the stack return and all observed branches" {
   assert_eq(float_cycle(known, edges, limit=3).unwrap().counts, [20, 18])
   known[6] = ssa_block(23UL, b"\x31\xc0\x74\x04", [31UL, 27UL])
   assert_eq(float_cycle(known, edges, limit=3).unwrap().counts, [18])
+  // A nested callee with two return sites occurs twice on one arm.
+  let repeated = blocks.copy()
+  repeated.append([
+    ssa_block(23UL, b"\xe8\x34\x00\x00\x00", [80UL]),
+    ssa_block(80UL, b"\x47\xc3", [28UL, 33UL]),
+    ssa_block(28UL, b"\xe8\x2f\x00\x00\x00", [80UL]),
+    ssa_block(33UL, b"\x5e\xc3", [0x105UL]),
+  ])
+  let paths = cycle_routes(repeated, [0, 1, 2, 3, 4, 5], 4)
+  assert_eq(paths[1], [0, 1, 2, 6, 7, 8, 7, 9, 4, 5])
+  assert_eq(float_cycle(repeated, edges, limit=5).unwrap().counts, [24, 18])
+  repeated[7] = ssa_block(80UL, b"\x47\xc3", [28UL])
+  assert_eq(cycle_routes(repeated, [0, 1, 2, 3, 4, 5], 4).length(), 1)
   // An invalid arm must not poison the primary graph's proof.
   joined[6] = ssa_block(23UL, b"\xd9\xe8\x5e\xc3", [0x105UL])
   assert_eq(float_cycle(joined, edges, limit=2).unwrap().counts, [18])
@@ -81,4 +94,36 @@ test "full-cycle graph guards the stack return and all observed branches" {
   let bad = blocks.copy()
   bad[1] = ssa_block(64UL, b"\x8b\x44\x24\x05\xd9\x00\xc3", [6UL])
   assert_true(float_cycle(bad, edges) is None)
+}
+
+///|
+test "a constant quotient can guard a scaled stack index" {
+  // mov eax,7 / xor edx,edx / mov ecx,3 / div ecx / fld [esp+edx*4+8]
+  let b = ssa_block(
+    0UL,
+    b"\xb8\x07\x00\x00\x00\x31\xd2\xb9\x03\x00\x00\x00\xf7\xf1\xd9\x44\x94\x08",
+    [],
+  )
+  let (g, s) = begin_leaf(Map([]), true, more_paths=true, long_calls=true)
+  assert_true(g.cycle_step(s, b, []))
+  assert_eq(g.v.constant(s.regs[0]), Some(2UL))
+  assert_eq(g.v.constant(s.regs[2]), Some(1UL))
+  assert_eq(g.spans[0].pointer, @ir.SP)
+  assert_eq(g.spans[0].low, 12)
+  for
+    bad in [
+      b"\x31\xd2\x31\xc9\xf7\xf1", b"\x31\xd2\xb9\x03\x00\x00\x00\xf7\xf1", b"\xb8\x00\x00\x00\x80\x99\xb9\xff\xff\xff\xff\xf7\xf9",
+    ] {
+    let (g, s) = begin_leaf(Map([]), true, more_paths=true, long_calls=true)
+    assert_false(g.cycle_step(s, ssa_block(0UL, bad, []), []))
+  }
+  let (a, state) = begin_leaf(Map([]), true, more_paths=true, long_calls=true)
+  assert_true(
+    a.cycle_step(
+      state,
+      ssa_block(0UL, b"\xd9\x05\x00\x0c\x00\x00\xd9\x05\x00\x90\x00\x00", []),
+      [],
+    ),
+  )
+  assert_eq(a.spans.length(), 2)
 }

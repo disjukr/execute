@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 
 // A larger graph can reuse each preceding version when proof fails.
-export const pulmuCyclePasses = Object.freeze(["spine", "fork", "checked", "deferred"]);
+export const pulmuCyclePasses = Object.freeze(["spine", "fork", "checked", "deferred", "deep", "complete"]);
 
-// Bits 24..30 of the compiler request. The broker, caller and code
+// Bits 24..31 of the compiler request. The broker, caller and code
 // generator must agree on which graph is valid for the selected layout.
 export function pulmuFunctionBits(mode, hotPath, callLoop, page=false) {
   if (!mode) return 0;
