@@ -172,12 +172,21 @@ fn Code::array_read(
 fn Code::array_lock(c : Code, pointer : Int32) -> Unit {
   c.with_index(0x23, c.epoch_global.to_int())
   c.raw(b"\x45\x04\x40")
-  c.spin(c.slot(pointer) + 1)
+  if c.batch {
+    c.acquire(pointer)
+  } else {
+    c.spin(c.slot(pointer) + 1)
+  }
   c.op(0x0b)
 }
 
 ///|
 fn Code::array_unlock(c : Code, pointer : Int32) -> Unit {
+  // In a batched loop the ordinary publication points also cover
+  // this word, including the fallthrough to an unrelated adapter.
+  if c.batch {
+    return
+  }
   // Nothing in a certified store or update can enter a service, call
   // a memory adapter, trap or change the lease while holding the word.
   c.with_index(0x23, c.epoch_global.to_int())
@@ -248,7 +257,9 @@ fn Code::array_trip(
   }
   let batch = c.batch
   let outline = c.outline
-  c.batch = false
+  // Only the compact mapping path uses the same per-operand
+  // stripe layout. Slow adapters publish before entering a service.
+  c.batch = walk.partial && batch && c.short_access
   if walk.partial {
     c.outline = true
   }
