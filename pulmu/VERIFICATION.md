@@ -312,6 +312,12 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - 경로와 상태를 증명하지 못하면 기존 정밀 레이블을 유지한다. 별도 진입점이나 변경된 호출 규약이 필요하지 않다. [브로커](../lib/tests/pulmu-workers.mjs)에서는 일반 생성과 완료 계수를 구분하고 잘못된 모드의 활성화를 막는다.
 - [세 페이지 재생](#세-페이지의-중첩-호출과-반환)에 `--compare-runtime`과 `--cycle-pass regions`를 더한다. 별도 실행에서 `--count-functions`와 예산별 이탈, [인위적으로 바꾼 반환 주소](../lib/tests/pulmu-replay.mjs)에서 유지된 PC·명령 수·쓰기 상태를 확인한다. [첫 진입점의 적용 실패](PROGRESS.md#weighted-cycles-283)도 기록한다.
 
+### 호출 직후부터 시작하는 중첩 순환
+
+- [세 페이지 순환](#세-페이지의-중첩-호출과-반환)을 `--nested-entry 0x56c0dd,0x569a20,0x9b73d0,0x569a92 --lengths 111,113,132,153,178,180,197,199 --calculation bounds`로 실행한다. 네 PC를 실행 순서대로 넘긴다. [원래 기준과 호출자 기준의 결과](PROGRESS.md#bounds-latch-285)를 분리한다.
+- [전이 선택](bench/hot-path.mjs)은 같은 페이지 안의 분기를 거쳐 처음 나간 페이지의 도착 PC와 실제 진입 수를 사용한다. [직접 Wasm](bench/bounds.wat)은 호출 결과를 프레임에서 읽고 다음 반환에서 멈춘다. 모든 단계의 페이지 주소와 연산 범위를 검증한 뒤 순환마다 분기 길이와 결과를 대조한다.
+- `--cycle-pass regions`의 시간과 완료 계수를 따로 구한다. [세 모듈 합성 검사](../lib/tests/pulmu-replay.mjs)는 양쪽 시작 PC, T1의 호출·복귀 4회, 같은 유효 작업량과 예산별 재개를 확인한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
