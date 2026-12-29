@@ -75,8 +75,8 @@ fn Code::span_reuse(
     c.op(0x58)
   }
   c.raw(b"\x04\x7e")
-  // The stripe identity follows the physical frame. The generation
-  // does not. Resample it before reading through the second pointer.
+  // The stripe identity follows the physical frame. The snapshot
+  // decides whether the earlier sample covers the second pointer.
   c.get(snapshot.words[lease.source].0)
   c.set(word)
   c.get(old_ptr)

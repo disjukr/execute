@@ -284,7 +284,11 @@ fn Code::float_leaf(
   c.lit(0xffffUL)
   c.op(0x52)
   c.trip_abort(TRIP_CONTROL, 0)
-  let snapshot = c.loop_snapshot(plan.spans, pages~)
+  let snapshot = c.loop_snapshot(
+    plan.spans,
+    pages~,
+    roots=if plan.share_stamps { plan.pages } else { [] },
+  )
   if plan.prefix is None {
     c.loop_spans(plan.spans, Some(snapshot), None, anchors=Some(plan.reads))
   }

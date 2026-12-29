@@ -8,6 +8,7 @@ priv struct LoopSnapshot {
   words : Array[(Int32, Int32)]
   writers : Array[Int32]
   pages : Int32
+  roots : Array[@optimize.LeafPage?]
 }
 
 ///|
@@ -15,6 +16,7 @@ fn Code::loop_snapshot(
   c : Code,
   spans : Array[@optimize.ArraySpan],
   pages~ : Int32 = -1,
+  roots~ : Array[@optimize.LeafPage?] = [],
 ) -> LoopSnapshot {
   let n = spans.length()
   let base = c.slot(@ir.SLOTS + n + 2)
@@ -27,7 +29,21 @@ fn Code::loop_snapshot(
     }
   }
   words.push((c.slot(@ir.SLOTS + n + 1), base + n))
-  { words, writers, pages, }
+  { words, writers, pages, roots, }
+}
+
+///|
+/// The root is unconditional and was sampled first. If this read uses
+/// its stripe, validation of the root covers both loads, including a
+/// possible alias of a writer or a hash collision on unrelated pages.
+/// No borrowed stamp survives a commit. Both tests use the same word
+/// addresses and the same active arm, even when the mapping missed.
+fn Code::distinct_stripe(c : Code, s : LoopSnapshot, i : Int32) -> Bool {
+  guard i < s.roots.length() && s.roots[i] is Some(page) else { return false }
+  c.get(s.words[i].0)
+  c.get(s.words[page.source].0)
+  c.raw(b"\x52\x04\x40")
+  true
 }
 
 ///|
@@ -45,8 +61,12 @@ fn Code::loop_sample(
   c.raw(b"\x45\x04\x40")
   for i in first..<last {
     let (word, stamp) = s.words[i]
+    let distinct = c.distinct_stripe(s, i)
     c.get(word)
-    c.start_generation(word, stamp, fail=1 + fail)
+    c.start_generation(word, stamp, fail=1 + fail + distinct.to_int())
+    if distinct {
+      c.op(0x0b)
+    }
   }
   c.op(0x0b)
 }
@@ -121,12 +141,16 @@ fn Code::loop_validate(
     } else {
       false
     }
+    let distinct = c.distinct_stripe(s, i)
     c.get(word)
     c.raw(b"\xfe\x11\x03\x00")
     c.get(stamp)
     c.loop_overlap(s, word, count)
     c.raw(b"\xad\x84\x52")
-    c.with_index(0x0d, fail + conditional.to_int())
+    c.with_index(0x0d, fail + conditional.to_int() + distinct.to_int())
+    if distinct {
+      c.op(0x0b)
+    }
     if conditional {
       c.op(0x0b)
     }
