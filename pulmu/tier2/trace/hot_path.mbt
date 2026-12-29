@@ -68,6 +68,7 @@ pub fn hot_path(
   pages : Map[UInt64, @ir.Image],
   profile : Map[UInt64, @ir.BlockWeight],
   pair_count~ : Int32,
+  extend_exit~ : Bool = false,
   missing~ : Array[UInt64] = [],
 ) -> SingleEntry? {
   guard roots.length() >= 2 &&
@@ -90,7 +91,7 @@ pub fn hot_path(
   }) else {
     return path
   }
-  match hot_component(roots, pages, profile, entry) {
+  match hot_component(roots, pages, profile, entry, extend_exit) {
     Some(component) => Some(component)
     None => path
   }
@@ -107,6 +108,7 @@ fn hot_component(
   pages : Map[UInt64, @ir.Image],
   profile : Map[UInt64, @ir.BlockWeight],
   entry : @ir.BlockWeight,
+  extend_exit : Bool,
 ) -> SingleEntry? {
   let head = roots[0]
   let labels = Map([])
@@ -118,7 +120,11 @@ fn hot_component(
   let queue : Array[(UInt64, Array[UInt64])] = [(head, [])]
   let seen = Map([(head, true)])
   let splits = []
-  let departures : Map[UInt64, @cfg.Block] = Map([])
+  let exits : Map[UInt64, @cfg.Block]? = if extend_exit {
+    Some(Map([]))
+  } else {
+    None
+  }
   let mut budget = 320
   for i = 0; i < queue.length() && blocks.length() < 32; i = i + 1 {
     let (pc, stack) = queue[i]
@@ -134,7 +140,9 @@ fn hot_component(
     let next = []
     let mut conditional = false
     if @cfg.fixed_target(last) is Some(dst) {
-      if last.branches && !pages.contains(dst & 0xfffffffffffff000UL) {
+      if exits is Some(departures) &&
+        last.branches &&
+        !pages.contains(dst & 0xfffffffffffff000UL) {
         // Pay for the caller's remaining instructions, never for a
         // callee on a page outside this compilation. CALL still pushes
         // its real return address and leaves at the actual target.
@@ -227,7 +235,7 @@ fn hot_component(
     return None
   }
   let kept = blocks.filter(b => reaches.contains(b.pc))
-  if !departures.is_empty() && kept.length() < 32 {
+  if exits is Some(departures) && !departures.is_empty() && kept.length() < 32 {
     // At most one extra block. As for inline_call, charge four points
     // per added instruction. One crossing can save at most 100 points.
     // A hot destination with many other callers cannot bid their votes.

@@ -368,6 +368,7 @@ pub fn compile(
         region_pages,
         rows,
         pair_count=(path_kind >> 3) & 127,
+        extend_exit=(path_kind & 8192) != 0,
         missing=exits,
       )
     Unmatched => None

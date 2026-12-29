@@ -69,7 +69,7 @@ function shape(result,roots) {
     frameInputs,frameOutputs,wasmLocals};
 }
 
-export function benchExit(module,sample,{edge,compare,mode="exclusive",pairOnly=false,
+export function benchExit(module,sample,{edge,compare,mode="exclusive",pairOnly=false,extendExit=false,
     checkpoints=false,rounds=12,warmup=16,repeats=32,save,slots=false}={}) {
   const {parts,wide}=decodeRecording(sample);
   check(parts.length===1,"Expected a single interval");
@@ -83,7 +83,7 @@ export function benchExit(module,sample,{edge,compare,mode="exclusive",pairOnly=
   const desc=describePart(part,wide);
   let headSteps,tailSteps;
   const old=createPulmuOptimizer(module);
-  const candidate=compare && createPulmuOptimizer(compare);
+  const candidate=compare && createPulmuOptimizer(compare,{extendExit});
   const shapes=[],baselines=[];
   const bytes={};
   if (compare) {
