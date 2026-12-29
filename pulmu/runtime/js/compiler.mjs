@@ -4,6 +4,16 @@
 // and word-locked pages. Versioned pages use an aligned i64 per stripe.
 export const VERSIONED_LOCKS = 2;
 
+function loopBodyFlags(mode) {
+  switch(mode) {
+    case true: return 1;
+    case "count": return 2;
+    case "shared": return 1 | 4;
+    case "count-shared": return 2 | 4;
+    default: return 0;
+  }
+}
+
 // Each instance owns an immutable snapshot until load() replaces it.
 // Guest state and the guest's Memory64 are separate from compiler memory.
 export class Compiler {
@@ -177,12 +187,12 @@ export class Compiler {
     if (follow === "observed" && this.#profiles)
       vm.observeBranches(Number(across && paged && tier <= 2), Number(regroup));
     // Bits 3..9 count initial owner labels ahead of a borrowed suffix.
-    // Only explicit comparisons request the passes in bits 10..18.
+    // Only explicit comparisons request the passes in bits 10..19.
     const passes = (foldRegion === true ? 1024 : 0) |
       (pruneStores === true ? 2048 : 0) | (arrayWalks === true ? 4096 : 0) |
       (extendExit === true ? 8192 : 0) | (frameCells === true ? 16384 : 0) |
       (floatArms === true ? 32768 : 0) | (frameCells === "transient" ? 65536 : 0) |
-      (tier === 2 ? loopBodies === "count" ? 262144 : loopBodies === true ? 131072 : 0 : 0);
+      (tier === 2 ? loopBodyFlags(loopBodies) << 17 : 0);
     const initial = hotPath && Number.isInteger(pairCount) && pairCount >= 2 &&
       pairCount < entries.length && pairCount < 128 ? pairCount : 0;
     const size = vm.compile(Number(!!follow), maximum, tier, Number(shared), Number(paged), Number(relocate),

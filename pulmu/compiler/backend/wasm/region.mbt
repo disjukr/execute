@@ -1579,7 +1579,7 @@ pub fn emit(
     let mut terminal = block.steps[block.steps.length() - 1]
     let link_depth = depth
     if body is Some(program) {
-      c.loop_body(program, loop_bodies == 2)
+      c.loop_body(program, loop_bodies)
       forwarded_loads += program.forwarded
       dead_stores += program.eliminated
     }
@@ -2590,7 +2590,7 @@ pub fn emit(
       None
     },
     summary~,
-    trip_counter=loop_bodies == 2 && !bodies.is_empty(),
+    trip_counter=(loop_bodies & 2) != 0 && !bodies.is_empty(),
     route=if entry_layout &&
       loop_edges is Some(edges) &&
       region_order is Some(roots) {

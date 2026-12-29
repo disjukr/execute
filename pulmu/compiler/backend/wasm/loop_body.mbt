@@ -62,7 +62,11 @@ fn loop_homes(plan : @optimize.LoopBody, scratch : Int32) -> FixedArray[Int32] {
 /// Validate physical intervals, not merely guest bases. Disjoint
 /// fields can share one page. The first dependent read below guards
 /// the whole input page against the writable intervals separately.
-fn Code::loop_spans(c : Code, spans : Array[@optimize.ArraySpan]) -> Unit {
+fn Code::loop_spans(
+  c : Code,
+  spans : Array[@optimize.ArraySpan],
+  snapshot : LoopSnapshot?,
+) -> Unit {
   for i, span in spans {
     c.lit(span.low.to_int64().reinterpret_as_uint64())
     for (reg, scale) in span.terms {
@@ -78,7 +82,11 @@ fn Code::loop_spans(c : Code, spans : Array[@optimize.ArraySpan]) -> Unit {
     }
     c.set(MOVE_ADDRESS)
     let width = span.high - span.low
-    c.range_pointer(width, span.rights)
+    if snapshot is Some(s) {
+      c.array_probe(width, span.rights, s.words[i].0)
+    } else {
+      c.range_pointer(width, span.rights)
+    }
     let pointer = c.slot(@ir.SLOTS + i)
     c.set(pointer)
     for j in 0..<i {
@@ -99,7 +107,7 @@ fn Code::loop_spans(c : Code, spans : Array[@optimize.ArraySpan]) -> Unit {
 }
 
 ///|
-/// The exclusive lease guarantees a stable translation, but the
+/// The mapping reader guarantees a stable translation, but the
 /// decoded index can change at each read. Every byte must stay on
 /// the certified page. An unsigned subtraction also catches underflow.
 fn Code::loop_index(
@@ -108,6 +116,7 @@ fn Code::loop_index(
   address : Int32,
   width : Int32,
   first : Bool,
+  snapshot : LoopSnapshot?,
 ) -> Unit {
   let tag = c.slot(@ir.SLOTS + spans.length())
   let page = tag + 1
@@ -118,7 +127,13 @@ fn Code::loop_index(
     c.lit(0xfffffffffffff000UL)
     c.op(0x83)
     c.set(tag)
-    c.range_pointer(width, 1)
+    if snapshot is Some(s) {
+      let i = spans.length()
+      c.array_probe(width, 1, s.words[i].0)
+      c.loop_sample(s, i, i + 1)
+    } else {
+      c.range_pointer(width, 1)
+    }
     c.lit(0xfffffffffffff000UL)
     c.op(0x83)
     c.set(page)
@@ -149,13 +164,21 @@ fn Code::loop_index(
 /// Enclose the ordinary precise emitter in the remaining outer block.
 /// Every miss branches out of the inner block with no guest effects.
 /// Success joins the original link, polling and budget accounting.
-fn Code::loop_body(c : Code, plan : @optimize.LoopBody, count : Bool) -> Unit {
+fn Code::loop_body(c : Code, plan : @optimize.LoopBody, flags : Int32) -> Unit {
+  let snapshot = if (flags & 4) != 0 {
+    c.publish_word()
+    Some(c.loop_snapshot(plan))
+  } else {
+    None
+  }
   c.raw(b"\x02\x40\x02\x40")
   c.get(FUEL)
   c.lit(plan.count.to_uint64())
   c.raw(b"\x54\x0d\x00")
-  c.with_index(0x23, c.epoch_global.to_int())
-  c.raw(b"\x45\x0d\x00")
+  if snapshot is None {
+    c.with_index(0x23, c.epoch_global.to_int())
+    c.raw(b"\x45\x0d\x00")
+  }
   c.value(@ir.MXCSR)
   c.lit(0x7020UL)
   c.op(0x83)
@@ -173,8 +196,15 @@ fn Code::loop_body(c : Code, plan : @optimize.LoopBody, count : Bool) -> Unit {
     c.lit(0x40800000UL - 0x2e000000UL)
     c.raw(b"\xa7\x4b\x0d\x00")
   }
-  c.loop_spans(plan.spans)
-  let homes = loop_homes(plan, @ir.SLOTS + plan.spans.length() + 1)
+  let n = plan.spans.length()
+  c.loop_spans(plan.spans, snapshot)
+  let scratch = if snapshot is Some(s) {
+    c.loop_sample(s, 0, n)
+    @ir.SLOTS + n + 2 + (n + 2) / 2
+  } else {
+    @ir.SLOTS + n + 1
+  }
+  let homes = loop_homes(plan, scratch)
   c.aliases = Some(homes)
   c.constants = Some(plan.nodes)
   let mut first = true
@@ -191,7 +221,7 @@ fn Code::loop_body(c : Code, plan : @optimize.LoopBody, count : Bool) -> Unit {
             displacement
           }
           Indexed(address) => {
-            c.loop_index(plan.spans, address, width, first)
+            c.loop_index(plan.spans, address, width, first, snapshot)
             first = false
             0
           }
@@ -220,8 +250,11 @@ fn Code::loop_body(c : Code, plan : @optimize.LoopBody, count : Bool) -> Unit {
     }
     c.set(c.slot(homes[i]))
   }
-  // No code below can trap or leave the exclusive lease. Only now
-  // can writes become visible and the header state be replaced.
+  if snapshot is Some(s) {
+    c.loop_claim(s, !first)
+  }
+  // All input versions and physical ranges now agree. Until we
+  // publish, no transfer, helper or fault can leave the commit.
   for store in plan.stores {
     c.get(c.slot(@ir.SLOTS + store.span))
     c.value(store.value)
@@ -236,11 +269,14 @@ fn Code::loop_body(c : Code, plan : @optimize.LoopBody, count : Bool) -> Unit {
       store.offset,
     )
   }
+  if snapshot is Some(s) {
+    c.loop_publish(s)
+  }
   c.assign(plan.writes)
   c.aliases = None
   c.constants = None
   c.retire(plan.count)
-  if count {
+  if (flags & 2) != 0 {
     let counter = c.imported_globals()
     c.with_index(0x23, counter)
     c.raw(b"\x42\x01\x7c")

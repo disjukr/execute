@@ -1999,7 +1999,7 @@ export class PagedCpu {
     const message = this.#regionJob(origin, chunks, roots, entry.edges ?? [], "tier2");
     const requestedMs = loop && this.#measured ? this.#options.sampleClock() : undefined;
     if (loop) {
-      message.loopBody = true;
+      message.loopBody = this.#options.loopBodies;
       message.advice = loop.advice;
       message.weights = loop.weights;
     } else if (entry.observer) {
