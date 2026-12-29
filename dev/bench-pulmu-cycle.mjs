@@ -20,7 +20,7 @@ const {values,positionals}=parseArgs({allowPositionals:true,options:{
 }});
 if (values.help) {
   console.log("node dev/bench-pulmu-cycle.mjs --runtime DIR [--compare-runtime DIR] [--array-walks] --lengths N[,N...] "+
-    "[--loop-profile FILE --call-loop HEAD,SITE | --page-loop HEAD | --page-call HEAD,RET] [--calculation plane|scan|stereo] [--native EXE] [--costs | --boundaries | --widths] [--limit TRIPS] [--memory exclusive|shared|checked] "+
+    "[--loop-profile FILE --call-loop HEAD,SITE | --page-loop HEAD | --page-call HEAD,RET] [--calculation plane|triangle|scan|stereo] [--native EXE] [--costs | --boundaries | --widths] [--limit TRIPS] [--memory exclusive|shared|checked] "+
     "[--rounds N] [--warmup N] [--repeats N] [--out FILE] [--slots] [--save-wasm NEW_DIR] RECORDING\n"+
     "With neither loop option, train the path on one Tier 1 pass. Times are ns per complete cycle or leaf call.\n"+
     "Keep recordings and generated modules private.");

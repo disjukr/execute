@@ -69,10 +69,11 @@ node dev/bench-pulmu-cycle.mjs --runtime DIR --page-loop 0xec4c50 --lengths 155 
 
 ### 준비된 JIT와 직접 작성한 Wasm의 격차
 
-`--calculation plane|scan|stereo`는 검증한 [계산 구현](bench/calculation.mjs)을 대조군과 같은 라운드에 넣는다. `--compare-runtime`을 함께 주면 같은 실행 모듈을 가진 두 컴파일러를 한 번에 비교한다. `--loop-profile`은 원래 추적의 `entries` 또는 [재생 보고서](../dev/replay-pulmu.mjs)에 저장된 `callLoop` 순서를 받는다. 같은 공개 PC 집합도 정렬 순서가 다르면 다른 모듈이 생성될 수 있다.
+`--calculation plane|triangle|scan|stereo`는 검증한 [계산 구현](bench/calculation.mjs)을 대조군과 같은 라운드에 넣는다. `--compare-runtime`을 함께 주면 같은 실행 모듈을 가진 두 컴파일러를 한 번에 비교한다. `--loop-profile`은 원래 추적의 `entries` 또는 [재생 보고서](../dev/replay-pulmu.mjs)에 저장된 `callLoop` 순서를 받는다. 같은 공개 PC 집합도 정렬 순서가 다르면 다른 모듈이 생성될 수 있다.
 
 ```sh
 node dev/bench-pulmu-cycle.mjs --runtime BEFORE --compare-runtime AFTER --loop-profile PROFILE --call-loop 0x9cc130,0x9cec2b --lengths 58,79 --calculation plane --memory exclusive --rounds 52 --warmup 768 --repeats 192 --out plane.json A01.json
+node dev/bench-pulmu-cycle.mjs --runtime BEFORE --compare-runtime AFTER --loop-profile PROFILE --call-loop 0x9cc130,0x9cec2b --lengths 58,117,340,341,346,347,352,353 --calculation triangle --memory exclusive --rounds 52 --warmup 768 --repeats 192 --out triangle.json A01-020.json
 node dev/bench-pulmu-cycle.mjs --runtime BEFORE --compare-runtime AFTER --lengths 7 --calculation scan --memory shared --rounds 52 --warmup 768 --repeats 192 --out scan.json SCAN.json
 node dev/bench-pulmu-cycle.mjs --runtime BEFORE --compare-runtime AFTER --page-loop 0xec4c50 --lengths 155 --calculation stereo --memory exclusive --rounds 52 --warmup 768 --repeats 192 --out stereo.json STEREO.json
 ```
@@ -86,7 +87,9 @@ node dev/bench-pulmu-cycle.mjs --runtime BEFORE --compare-runtime AFTER --page-l
 - [상대 TOP 분석](compiler/optimize/region_x87.mbt)은 독립 진입점에서의 회전량을 0으로 두고, 내부 호출·검증한 복귀·합류·역방향 간선에서 8을 법으로 한 회전량이 모두 일치하는지 확인한다. 정적 상대 위치만 결정하므로 진입 시점의 실제 TOP은 임의의 값이다. 스택 원본을 관찰하는 명령, 지원하지 않는 x87 식, 높이가 다른 합류와 x87 단일 블록 자기 순환은 기존 생성 경로를 쓴다.
 - [셀 복구](compiler/backend/wasm/region_cells.mbt)는 활성·비활성 셀의 80비트 이미지, 지연한 단정도 값과 배정도 값, 진입 위치에서 벗어난 회전량을 다룬다. 입력 위치로 복귀한 경우 변경된 셀만 내보낸다. 중간 종료에서 회전이 남았으면 덮어쓰기 전에 모든 원본을 확보한다. TOP과 태그, 저장의 커밋 순서와 수치 가드는 그대로 검사한다.
 - `moon -C pulmu test --target wasm`과 `wasm-gc`, `native`의 [분석 반례](compiler/optimize/region_x87_wbtest.mbt), [생성 코드 검사](../lib/tests/pulmu-moonbit.mjs)의 `private x87`, `pending x87 word`를 실행한다. 12명령 식 경계, 독립 로드, 서로 다른 빈 셀의 비트, 0이 아닌 TOP, 음의 0, 배정도와 단정도의 교대, 저장 직후의 실패와 중간 예산을 참조 실행기에 대조한다.
-- [순환당 시간](#준비된-jit와-직접-작성한-wasm의-격차)의 평면 입력에서 `--slots --rounds 0 --warmup 0`으로 측정 코드와 분리해 프레임 접근을 센다. `--limit 1`을 따로 검사하고 긴 분기는 `--calculation plane`을 빼고 `--lengths 58,117,340,341,346,347,352,353`으로 검사한다. [적용 범위와 입력별 해시](PROGRESS.md#wasm-gap-216)를 보존한다.
+- [순환당 시간](#준비된-jit와-직접-작성한-wasm의-격차)의 평면 입력에서 `--slots --rounds 0 --warmup 0`으로 측정 코드와 분리해 프레임 접근을 센다. `--limit 1`로 순환마다 다시 진입하는 경우를 따로 검사한다. [적용 범위와 입력별 해시](PROGRESS.md#wasm-gap-216)를 보존한다.
+- [삼각형 대조군](bench/triangle.wat)은 [평면](bench/plane.wat)의 앞부분에 거리 상한과 투영한 삼각형 외부 판정을 잇는다. 020 기록의 닫힌 42바퀴에서 순서대로 한 바퀴씩 실행한 완료량을 확인하고, 묶음 실행과 개별 실행의 프레임 전체와 페이지를 참조 실행기에 대조한다. 호출·복귀가 쓴 스택과 pop 이후 남은 80비트 셀까지 확인한다. 투영한 점이 내부에 있는 경우와 순환에서 벗어나는 입력은 범위 밖이다.
+- 검증할 때마다 변경 불가능한 코드 페이지에서 상수의 위치를 구하고, 단정도 최근접 반올림, 이미 설정된 정밀도 예외 비트, 매핑·권한·페이지 경계, 입력과 임시 저장 공간의 비겹침을 확인한다. 곱셈·덧셈·나눗셈마다 반올림하고 0과 유한한 정규값만 허용한다. [독립 입력 검사](../lib/tests/pulmu-replay.mjs)의 `projected triangle control`에서 거리와 세 모서리의 거절 조건, 경로 순서·별칭·정밀도·재배치 반례를 확인한다. 이 대조군은 측정 중에 주소 변환, 공유 동기화, 순환 도중의 중단·복구 비용을 생략한다.
 
 ### 비용 분해와 V8 진단
 
@@ -95,7 +98,7 @@ node dev/bench-pulmu-cycle.mjs --runtime BEFORE --compare-runtime AFTER --page-l
 - `--widths`는 4 GiB 미만의 재생 전용 물리 메모리에서 실행 모듈·메모리 어댑터·본문을 같은 `wasm-opt`로 처리한다. `M32`에만 `--memory64-lowering`을 적용한다. 게스트 주소와 공통 프레임, 호출 인자의 폭은 양쪽 모두 그대로 둔다. `body`가 고정 Tier 2이고 `current`는 별도로 생성된 현재 Tier 2다. PE32의 `projected`는 하위 32비트만 쓰는 덧셈·뺄셈·곱셈과 마스크를 좁힌다. 주소 외의 정수식도 포함하며 `costs.arithmetic`과 `costs.masks`가 각각 변환한 식의 수다. 직접 작성한 계산도 두 폭으로 대조한다. 재생 중인 모듈과 데이터를 실제 프로세스에 연결하지 않는다.
 - `--page-loop 0xeebc40 --lengths 13,16`은 한 페이지 안에 있는 순환의 두 경로를 함께 비교한다. 고정 Tier 2는 선택한 순환에 실제로 들어 있던 블록 경계만 받는다. 양쪽 분기의 합류와 종료 PC, 완료한 명령 수를 각 입력에서 검사한다. 한 길이만 고르면 다른 경로에만 있는 블록은 제외한다.
 - `--page-call 0x9b73d0,0x9b74ac --lengths 36,57,78,99,124,143`은 A01의 다른 단일 페이지 함수에서 실제 호출로 진입해 지정한 `RET`으로 끝난 구간을 선택한다. 호출자 쪽 `CALL`은 시간에 포함하지 않는다. 중첩 호출·서비스·외부 입력이 있는 구간은 제외한다. 각 호출에서 원래 스택과 입력을 복원하고, 복귀 PC를 포함한 프레임·페이지와 완료량을 대조한다. 단위는 호출당 ns이고 `--widths` 또는 `--costs`와 함께 사용할 수 있다.
-- `--costs`는 단독 매핑에서만 사용할 수 있다. `--calculation plane`이나 `--calculation stereo`와 함께 쓰거나 직접 계산이 없는 PE32 호출 루프나 단일 페이지 함수에 쓴다. 여러 주소가 매핑 검사를 공유하면 같은 실패 지점으로 향하는 임대·표 유무 검사는 한 번만 세고 각 범위와 변환은 따로 확인한다. 실제로 거친 페이지 조회는 `costs.indexed`, 범위 검사와 분기는 `costs.choices`에 남는다. 생성한 Wasm을 다시 조립한 `reassembled`가 비용 분해의 기준이다. 한 번도 실행하지 않은 분기와 두 방향이 모두 관측된 분기는 고정하지 않는다. 직접 주소는 모든 방문에서 실제 매핑을 검증하고, 스칼라 대조군은 원래 헬퍼의 결과와 MXCSR을 별도로 검사한다. `combined`는 여러 의미를 함께 제한한 대조군이다. 저장된 입력 밖에서의 오류·변경·외부 신호는 보존하지 않으므로 제품에 설치할 수 없다.
+- `--costs`는 단독 매핑에서만 사용할 수 있다. `--calculation plane|triangle|stereo`와 함께 쓰거나 직접 계산이 없는 PE32 호출 루프나 단일 페이지 함수에 쓴다. 여러 주소가 매핑 검사를 공유하면 같은 실패 지점으로 향하는 임대·표 유무 검사는 한 번만 세고 각 범위와 변환은 따로 확인한다. 실제로 거친 페이지 조회는 `costs.indexed`, 범위 검사와 분기는 `costs.choices`에 남는다. 생성한 Wasm을 다시 조립한 `reassembled`가 비용 분해의 기준이다. 한 번도 실행하지 않은 분기와 두 방향이 모두 관측된 분기는 고정하지 않는다. 직접 주소는 모든 방문에서 실제 매핑을 검증하고, 스칼라 대조군은 원래 헬퍼의 결과와 MXCSR을 별도로 검사한다. `combined`는 여러 의미를 함께 제한한 대조군이다. 저장된 입력 밖에서의 오류·변경·외부 신호는 보존하지 않으므로 제품에 설치할 수 없다.
 - x64 Node와 WABT에서 `node dev/profile-pulmu-cycle.mjs NEW_DIR --targets tier2,fixed,stereo --ms 12000 -- --runtime DIR --page-loop 0xec4c50 --lengths 155 --calculation stereo STEREO.json`으로 코드와 PC 표본을 얻는다. 첫 인수는 새 디렉터리이고 `--` 뒤의 옵션은 순환 비교와 같다. `--rounds`, `--warmup`, `--save-wasm`, `--out`은 진단 도구가 지정한다.
 - `wasm/`에 검증한 모듈을 보존하고 실행 복사본에 함수 이름만 추가한다. `proof.json`의 해시로 원본을 대조한다. 시계와 입력 복원 비용이 표본을 가리지 않도록 128회씩 묶어 이전에 달라진 바이트와 전체 레지스터를 매번 복원한다. 매 호출 완료량, 최초 및 묶음 종료 시 프레임·전체 페이지를 검사한다. `v8.txt`와 `profile.log`에서 같은 주소·이름의 컴파일을 찾는다. `report.json`의 `covered`는 최적화 본문 안에서 직접 PC 표본을 얻은 기본 블록의 합이다. 표본이 부족한 블록이나 헬퍼 내부의 시간을 포함하지 않는다. `stackReads`와 `stackWrites`는 프레임 포인터 아래의 실제 접근을 센다. 일부가 컴파일러의 임시 저장소일 수 있다. `explicitBounds`는 V8 x64의 16GiB 경계 상수 비교만 세며 보호된 메모리 접근은 따로 센다. 진단 세션의 소요 시간은 성능 수치로 사용하지 않는다. 로그는 로컬에만 보관한다.
 

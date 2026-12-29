@@ -311,10 +311,10 @@ function cycleRow(context,name,bytes) {
 }
 
 export function decompose(name) {
-  check(name==="plane" || name==="stereo","Choose a call loop or a stereo calculation for --costs");
+  check(name==="plane" || name==="triangle" || name==="stereo","Choose a call loop or a stereo calculation for --costs");
   return context=>{
     check(context.mode==="exclusive","Counterfactuals require an isolated exclusive replay");
-    const plane=name==="plane";
+    const plane=name!=="stereo";
     if (plane) check(!context.wide,"A low-page diagnostic requires a PE32 recording");
     const wat=decode(context.plan.wasm.fixed);
     const map=layout(wat,plane);

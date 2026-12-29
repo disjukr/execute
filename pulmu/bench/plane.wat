@@ -1,6 +1,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Signed distance and projected motion, followed by the next indexed
-;; record. Only the two complete rejection paths in the input are legal.
+;; record. The plane control accepts the two early rejections. The
+;; triangle control also checks the range and projected coordinates.
 ;; PC-relative return values are supplied by the captured call graph.
 (func $extended (param $slot i64) (param $value f32)
   (local $bits i64) (local $nonzero i32)
@@ -19,6 +20,7 @@
   (local $obj i32) (local $sp i32) (local $bp i32) (local $a i32) (local $c i32)
   (local $d i32) (local $i i32) (local $item i32) (local $index i32)
   (local $z f32) (local $xy f32) (local $value f32) (local $distance f32)
+  (; triangle locals ;)
   (local $steps i64) (local $used i64) (local $last i64)
   (local.set $c (i32.load (i64.const 8)))
   (local.set $obj (i32.load (i64.const 24)))
@@ -29,6 +31,7 @@
   ;; s points to the lowest spill, 72 bytes below the entry SP.
   (local.set $s (call $stack (i64.extend_i32_u (i32.sub (local.get $sp) (i32.const 72)))))
   (loop $next
+    (; triangle begin ;)
     (local.set $index (i32.load offset=84 (local.get $s)))
     (i32.store offset=16 (local.get $s) (local.get $bp))
     (i32.store offset=12 (local.get $s) (local.get $item))
@@ -52,6 +55,7 @@
     (local.set $last (i64.const 72))
     (if (f32.ge (local.get $value) (f32.const 0)) (then
       (i32.store offset=4 (local.get $s) (local.get $obj))
+      (; triangle capture ;)
       (local.set $v (call $motion (i64.load32_u offset=80 (local.get $s))))
       (local.set $xy (call $sum
         (call $mul (f32.load offset=4 (local.get $v)) (f32.load offset=4 (local.get $p)))
@@ -60,7 +64,7 @@
       (f32.store offset=76 (local.get $s) (call $sum (local.get $xy) (local.get $z)))
       (f32.store offset=76 (local.get $s) (f32.neg (f32.load offset=76 (local.get $s))))
       (local.set $value (f32.load offset=76 (local.get $s)))
-      (if (f32.ge (local.get $value) (local.get $distance)) (then unreachable))
+      (if (f32.ge (local.get $value) (local.get $distance)) (then (; triangle continue ;) unreachable))
       (local.set $obj (i32.load offset=4 (local.get $s)))
       (local.set $steps (i64.const 79))
       (local.set $last (i64.const 138))
@@ -68,6 +72,7 @@
     ;; The final masked comparisons leave two copies in popped cells.
     (call $extended (i64.const 672) (local.get $value))
     (call $extended (i64.const 688) (local.get $value))
+    (; triangle finish ;)
     (local.set $i (i32.add (i32.load offset=8 (local.get $s)) (i32.const 1)))
     (local.set $bp (i32.load offset=16 (local.get $s)))
     (if (i32.ne (i32.load offset=72 (local.get $s)) (global.get $site)) (then unreachable))
@@ -96,8 +101,8 @@
   (i64.store (i64.const 48) (i64.extend_i32_u (local.get $item)))
   (i64.store (i64.const 56) (i64.extend_i32_u (local.get $i)))
   (call $sub32 (local.get $index) (i32.const -1))
-  (i64.store (i64.const 480) (i64.or (i64.and (i64.load (i64.const 480)) (i64.const 0xb8ff)) (i64.const 256)))
+  (i64.store (i64.const 480) (i64.or (i64.and (i64.load (i64.const 480)) (i64.const 0xb8ff)) (; triangle flags ;) (i64.const 256) (; triangle condition ;)))
   (i64.store (i64.const 544) (i64.add (i64.load (i64.const 128)) (local.get $last)))
-  (i64.store (i64.const 552) (i64.extend_i32_u (i32.add (local.get $sp) (i32.const 4))))
+  (i64.store (i64.const 552) (; triangle address ;) (i64.extend_i32_u (i32.add (local.get $sp) (i32.const 4))) (; triangle operand ;))
   (i64.store (i64.const 560) (i64.const 0x5d8))
   (local.get $used))

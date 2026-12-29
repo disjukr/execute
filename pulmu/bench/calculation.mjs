@@ -5,10 +5,14 @@ import {execFileSync} from "node:child_process";
 import {readFileSync} from "node:fs";
 import {FCW, FSW, FTW, MXCSR, XMM} from "../runtime/js/flat.mjs";
 import {sameState} from "./replay.mjs";
+import {fetchWindow} from "./interval.mjs";
 import {assemble, directMemory, summary} from "./cycle.mjs";
 
 const calculations={
   plane:{wide:false,lengths:[58,79],reads:{planes:4,plane:16,position:12,motion:12,objects:4,index:4},writes:{stack:144}},
+  triangle:{wide:false,lengths:[58,79,117,340,341,346,347,352,353],
+    reads:{planes:4,plane:28,position:12,motion:12,objects:4,index:4,points:4,vertex:12,bound:4,cutoff:8,scale:4},
+    writes:{stack:144,scratch:32}},
   stereo:{wide:true,lengths:[155],reads:{stepWord:8,pcm:8},writes:{phaseWord:8,output:32}},
   scan:{wide:true,lengths:[7],reads:{record:8},writes:{}},
 };
@@ -27,6 +31,9 @@ function checked(op) {
 // No data, condition outcome or result is embedded in the timed function.
 function addressProof(part,pages,layout) {
   const slots=[],imports={};
+  // The projected control can reload the stack arguments using local
+  // pointers only if its writes cannot modify the input geometry.
+  let spills;
   for (const [name,size] of Object.entries({...layout.reads,...layout.writes})) {
     const rights=name==="output"?2:Object.hasOwn(layout.writes,name)?3:1;
     const bases=new Map();
@@ -37,8 +44,21 @@ function addressProof(part,pages,layout) {
       if (!row || (row.rights&rights)!==rights || va+BigInt(size)>base+4096n)
         throw Error("Unproven range for "+name+" at "+va.toString(16));
       const bias=BigInt(pages[row.index].byteOffset)-base;
+      const host=va+bias;
+      if (layout.writes.scratch) {
+        if (name==="stack") {
+          const low=va-32n,previous=part.map.get(low&-4096n);
+          if (!previous || (previous.rights&3)!==3 || (low&4095n)>4064n)
+            throw Error("Unproven projection scratch");
+          const scratch=BigInt(pages[previous.index].byteOffset)+(low&4095n);
+          if (scratch<host+96n && host<scratch+32n) throw Error("Aliased projection stack");
+          spills=[[scratch,scratch+32n],[host,host+96n]];
+        } else if (name!=="scratch" && spills.some(([lo,hi])=>host<hi && lo<host+BigInt(size))) {
+          throw Error("Projection input overlaps a spill");
+        }
+      }
       bases.set(base,bias);
-      return va+bias;
+      return host;
     };
   }
   function direct({name,bases}) {
@@ -120,6 +140,56 @@ function publication(source,flags,late) {
   return source;
 }
 
+// Extend only the recorded-input kernel. Keep the short control's
+// original Wasm bytes, including the stores used for boundary trials.
+function projectedFace() {
+  const code={
+    locals:"(local $pos i64) (local $condition i64) (local $operand i64)",
+    begin:"(block $rejected",
+    capture:"(local.set $pos (local.get $v))",
+    continue:`
+      (call $intersect (local.get $s) (local.get $sp) (local.get $c)
+        (local.get $p) (local.get $pos) (local.get $v) (local.get $distance) (local.get $value))
+      (local.set $operand) (local.set $condition) (local.set $steps)
+      (local.set $last (i64.const 138))
+      (local.set $obj (i32.load offset=4 (local.get $s)))
+      (br $rejected)`,
+    finish:")",
+    flags:"(select",address:"(select",
+    condition:"(local.get $condition) (i64.le_u (local.get $steps) (i64.const 79)))",
+    operand:"(local.get $operand) (i64.le_u (local.get $steps) (i64.const 79)))",
+  };
+  let body=source("plane");
+  for(const [key,value] of Object.entries(code)) {
+    const marker="(; triangle "+key+" ;)";
+    if(body.split(marker).length!==2)throw Error("Unexpected projection kernel");
+    body=body.replace(marker,()=>value);
+  }
+  return source("triangle")+"\n"+body;
+}
+
+// Resolve the three addresses from the relocated code in the recording.
+// The data values, page translations, branches and counts still come
+// from each input. No machine code or guest data enters the test tree.
+function projectionLayout(part,head) {
+  function operand(pc,prefix) {
+    const base=pc&-4096n;
+    const bytes=fetchWindow(part,base);
+    const at=Number(pc-base);
+    if(!bytes || !part.map.get(base)?.immutable || !prefix.every((byte,i)=>bytes[at+i]===byte))
+      throw Error("Unexpected recorded projection instruction at "+pc.toString(16));
+    return BigInt(bytes.readUInt32LE(at+prefix.length));
+  }
+  const target=offset=>BigInt.asUintN(32,head+offset+5n+operand(head+offset,[0xe8]));
+  const constants={
+    distanceScale:operand(target(0xa7n)+0x20n,[0xdc,0x0d]),
+    detScale:operand(target(0x23en)+0x34n,[0xd8,0x0d]),
+    edgeLimit:operand(head+0x278n,[0xdc,0x1d]),
+  };
+  return ["(global $head i32 (i32.const "+head+"))",
+    ...Object.entries(constants).map(([name,va])=>"(global $"+name+" i64 (i64.const "+va+"))")];
+}
+
 function compute(context,name,layout,file,exposure) {
   const {module,part,wide,mode,head,site,windows,save}=context;
   if (layout.wide!==wide || !windows.every(w=>w.lengths.every(n=>layout.lengths.includes(n))))
@@ -127,9 +197,11 @@ function compute(context,name,layout,file,exposure) {
   const data=directMemory(module,part,wide,mode);
   const {env,pages,maximum,frame}=data;
   const proof=addressProof(part,pages,layout);
-  const body=exposure?publication(source(name),exposure.flags,exposure.late):source(name);
+  const face=name==="triangle";
+  const body=face?projectedFace():exposure?publication(source(name),exposure.flags,exposure.late):source(name);
   const spec=[];
-  if (name==="plane") {
+  if (face) spec.push(...projectionLayout(part,head));
+  if (name==="plane" || face) {
     for (const {before,entry} of windows) {
       if ((before[FCW]&0xf3fn)!==0x3fn || (before[FSW]&0x38a0n)!==32n ||
           before[FTW]!==0xffffn || part.pcs[entry+13]!==head+21n)
@@ -148,15 +220,28 @@ function compute(context,name,layout,file,exposure) {
   function make(imported) {
     const addresses=proof.slots.map(s=>imported ?
       '(import "verify" "'+s.name+'" (func $'+s.name+' (param i64) (result i64)))':proof.direct(s));
-    const arithmetic=["mul","sum"].map(op=>imported ?
+    const arithmetic=(face?["mul","sum","div"]:["mul","sum"]).map(op=>imported ?
       '(import "verify" "'+op+'" (func $'+op+' (param f32 f32) (result f32)))':
-      '(func $'+op+' (param f32 f32) (result f32) (f32.'+(op==="mul"?"mul":"add")+' (local.get 0) (local.get 1)))');
+      '(func $'+op+' (param f32 f32) (result f32) (f32.'+(op==="sum"?"add":op)+' (local.get 0) (local.get 1)))');
     return assemble(['(module (import "env" "memory" (memory i64 1 '+maximum+' shared))',
       ...addresses,...arithmetic,...spec,body,')'].join("\n"));
   }
-  const verify={...proof.imports,mul:checked((a,b)=>a*b),sum:checked((a,b)=>a+b)};
+  const verify={...proof.imports,mul:checked((a,b)=>a*b),sum:checked((a,b)=>a+b),div:checked((a,b)=>a/b)};
   const validator=new WebAssembly.Instance(new WebAssembly.Module(make(true)),{env,verify}).exports.f;
   for (const w of windows) {
+    if (face) {
+      // An equal total need not have taken the same branches in order.
+      data.reset(w);
+      let retired=0n;
+      for (const length of w.lengths) {
+        const n=BigInt(length);
+        const done=validator(0n,0n,0n,0n,n);
+        if (done!==n) throw Error("Unexpected projection path length");
+        retired+=done;
+      }
+      sameState({retired,frame,pages},w.expected,"triangle single trips @"+w.entry);
+      if (w.lengths.length===1 && retired===w.budget) continue;
+    }
     data.reset(w);
     const retired=validator(0n,0n,0n,0n,w.budget);
     sameState({retired,frame,pages},w.expected,name+" validator @"+w.entry);
@@ -173,6 +258,7 @@ function compute(context,name,layout,file,exposure) {
 
 export function calculation(name,file,exposure=false) {
   if (!Object.hasOwn(calculations,name)) throw Error("Unknown cycle calculation");
+  if (file && name==="triangle") throw Error("No native control for triangle");
   return context=>{
     const rows=[compute(context,name,calculations[name],file)];
     if (exposure && name==="plane") for (const option of [
