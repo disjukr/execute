@@ -341,6 +341,7 @@ fn Code::check_transition(
       c.op(0x10)
       c.version_calls.push(c.bytes.length())
       c.op(0)
+      c.recheck_stack()
     }
     c.get(EPOCH)
     c.raw(b"\x52\x04\x40")

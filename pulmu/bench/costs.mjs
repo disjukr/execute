@@ -92,6 +92,8 @@ function controlGroup(code,i) {
   if (/213070643[12] i64.ge_u/.test(before)) return "normal";
   if (/i64.const 32 i64.and i64.eqz i32.or$/.test(before) ||
       /i64.const (\d+) i64.and i64.const \1 i64.ne$/.test(before)) return "numeric";
+  if (/^br_if \$B\d+$/.test(code[i]) && code[i-1]==="i64.eqz" &&
+      /^local.get \$l\d+$/.test(code[i-2]) && code[i+1]===code[i-2]) return "span";
   if (/global.get \$env.leaseTags i32.eqz br_if \$B\d+ local.get \$l\d+ i64.eqz$/.test(before) ||
       /i64.eqz$/.test(before) && code[i+1]==="local.get $p0" && movesLikeSlowAccess(code,i)) return "span";
   if (/global.get \$env.epochAddress i64.atomic.load local.get \$l\d+ i64.ne$/.test(before)) return "epoch";

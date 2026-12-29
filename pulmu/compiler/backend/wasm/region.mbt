@@ -507,8 +507,10 @@ fn Code::step(
     if plan.leased {
       // With no live stack range, preserve the predecessor's flags
       // in case the following access faults or needs scalar replay.
-      self.with_index(0x23, self.epoch_global.to_int())
-      self.raw(b"\x45\x72")
+      if !self.stack_lease {
+        self.with_index(0x23, self.epoch_global.to_int())
+        self.raw(b"\x45\x72")
+      }
       self.get(STACK_PTR)
       self.raw(b"\x50\x72")
     }
@@ -977,6 +979,7 @@ pub fn emit(
   if compact_moves && pe32 {
     if traced {
       c.stack_fields = stack_layout(blocks)
+      c.stack_lease = c.stack_fields is Some(_) && c.low_index()
     }
     if c.stack_fields is None {
       c.bind_fields(blocks, dirty)

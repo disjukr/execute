@@ -26,6 +26,7 @@ priv struct Code {
   mut bank : Int32
   mut fields : (Int32, Int32, Int32)?
   mut stack_fields : (Map[UInt64, Int32], Int32, Int32)?
+  mut stack_lease : Bool
   relocate : (UInt64, Bool)?
   mut held : Bool
   // Every path through the current block already acquired the record
@@ -106,6 +107,7 @@ fn Code::new(
     bank: 0,
     fields: None,
     stack_fields: None,
+    stack_lease: false,
     relocate,
     held: false,
     pinned: false,
