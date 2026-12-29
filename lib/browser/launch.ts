@@ -290,7 +290,9 @@ export type PulmuEvent = {group:number; pid:number} & (
        bodyId?:number; bodyBytes?:number; links?:number; linkIndex?:number;
        /** Worker-local times. A short call that retired nothing has no firstMs.
         * Each block records PC, instructions, primary successor and side arm. */
-       pathTiming?:{installedMs:number; firstMs?:number; closed:boolean; blocks:[string,number,string,number][]};
+       pathTiming?:{installedMs:number; firstMs?:number; closed:boolean; blocks:[string,number,string,number][];
+          requestedMs?:number; visits?:number; taken?:number; costMs?:number; savedMs?:number;
+          compileMs?:number; queueMs?:number};
        /** Page offset, instructions per block, completed visits and taken
         * branches (-1 for a block without a conditional transfer). */
        blockCounts?:[number,number,number,number][];

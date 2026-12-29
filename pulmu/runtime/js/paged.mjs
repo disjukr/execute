@@ -118,6 +118,22 @@ export function packTransfer(pc, size, visits, branch, scale = 1) {
   return BigInt(pc+count*4096+size*2**26) | BigInt(taken)<<35n | BigInt(samples)<<49n;
 }
 
+// A path subscription cannot nominate a loop that never transfers
+// between entries. Use the same live Tier 1 counter, rechecking the
+// precise public label at both nomination and installation.
+function singleLoop(observer, offset, sampled) {
+  let row;
+  forEachTransfer(observer, 1, (word,size,visits,branch) => {
+    if ((word&4095)!==offset || size<4 || size>192 || (word&0x30000000)!==0x30000000 ||
+        ((word>>>20)&15)<3 || (sampled && (!visits || branch<=visits))) return;
+    if (!sampled) { row=true; return; }
+    row={size,visits,taken:branch-visits,
+      weights:BigUint64Array.of(packTransfer(0,size,visits,branch)),
+      advice:Uint32Array.of(word&~4095)};
+  });
+  return row;
+}
+
 function observedTransfers(observer, order, version=order ? 2 : 1) {
   const rows = [], advice = order && [];
   forEachTransfer(observer, version, (word, size, visits, branch) => {
@@ -345,6 +361,7 @@ export class PagedCpu {
   #repairs = 0n;
   #retries;
   #timed = false;
+  #loopBodies = false;
   #measured = false;
   #trials = 0;
   #reverted = 0;
@@ -409,6 +426,8 @@ export class PagedCpu {
       this.#demand = new BaselineDemand(options.baselineStats, options.demandClock);
     this.#measured = !!(options.trace && options.sampleClock);
     const paths = !!(this.#offload && options.pages?.hotPaths);
+    this.#loopBodies = !!(options.loopBodies && paths && this.#warmGroups && this.#longMode &&
+      shared===VERSIONED_LOCKS && !options.soleThread);
     this.#timed = !!(this.#linked && (paths || options.pages?.promotions) && options.promotionClock !== false);
     this.#engine = bindEngine(options.execution ?? Compiler.execution(module), this.#env, {
       frame, shared, soleThread: options.soleThread, trace: options.trace, linked: this.#linked,
@@ -1010,8 +1029,11 @@ export class PagedCpu {
     // A fast baseline leaves a small margin for a second translation.
     // Estimate an eighth of a nanosecond saved per retired instruction.
     // Count actual compiler work, independently of delivery latency.
-    const threshold = this.#linked && region.channel?.promote && artifact.tier === 1 && !artifact.rank
-      ? this.#promotionBudget(artifact.compileMs, artifact.pcs?.length ?? artifact.starts.length)
+    if (this.#loopBodies && entry.observer && artifact.starts.length===1 &&
+        !artifact.rank && artifact.deopt && !artifact.pcs &&
+        singleLoop(entry.observer, artifact.starts[0], false)) entry.loopBody = true;
+    const threshold = this.#linked && (entry.loopBody || region.channel?.promote) && artifact.tier === 1 && !artifact.rank
+      ? this.#promotionBudget(artifact.compileMs ?? 1, artifact.pcs?.length ?? artifact.starts.length)
       : 0n;
     if (threshold && this.#warmGroups && artifact.indirect?.length)
       entry.indirect = new Map([[base, artifact.indirect]]);
@@ -1960,7 +1982,7 @@ export class PagedCpu {
   // One private subscription per joined body. Use the triggering page
   // as the relocation anchor and send only relative addresses. The
   // worker never gets a guest frame or a view of mutable guest memory.
-  #promoteRegion(pc, owner, entry, forecast) {
+  #promoteRegion(pc, owner, entry, forecast, loop) {
     if (entry.requested) return;
     entry.requested = true;
     const origin = pc & MASK, chunks = new Map([[origin, owner]]);
@@ -1974,8 +1996,13 @@ export class PagedCpu {
       if (!other || owner.dependencies?.get(base) !== other.code || chunks.size >= 8) return;
       chunks.set(base, other);
     }
-    const message = this.#regionJob(origin, chunks, roots, entry.edges, "tier2");
-    if (entry.observer) {
+    const message = this.#regionJob(origin, chunks, roots, entry.edges ?? [], "tier2");
+    const requestedMs = loop && this.#measured ? this.#options.sampleClock() : undefined;
+    if (loop) {
+      message.loopBody = true;
+      message.advice = loop.advice;
+      message.weights = loop.weights;
+    } else if (entry.observer) {
       // Version 2 uses the baseline's original request order. Promotion
       // moves the hot PC to the front and may change the anchor page.
       const order = entry.blocks.map(start => roots.indexOf(start));
@@ -2002,7 +2029,12 @@ export class PagedCpu {
         region.entries.set(start, optimized, false);
         this.#engine.markRegion(base, start, run, origin,
           entryLabel(layout, start, origin, this.#longMode), !!optimized.polls);
-        this.#note(start, 2, "region", run, result.wasmBytes, layout);
+        const sample = this.#note(start, 2, loop?"loop":"region", run, result.wasmBytes, layout);
+        if (sample && loop && this.#measured) {
+          sample.pathTiming = {requestedMs,installedMs:this.#options.sampleClock(),closed:true,
+            visits:loop.visits,taken:loop.taken,costMs:forecast?.costMs,savedMs:forecast?.savedMs,
+            compileMs:result.compileMs,queueMs:result.queueMs,blocks:[[String(pc),loop.size,String(pc),0]]};
+        }
         if (this.#options.onInstall) {
           if (!installed.has(base)) installed.set(base, []);
           installed.get(base).push(Number(start - base));
@@ -2477,14 +2509,20 @@ export class PagedCpu {
         });
       if (borrowed) for (const submit of borrowed) submit();
     }
-    if (this.#linked && this.#options.pages && this.#options.pages.promotions !== false) {
+    if (this.#linked && this.#options.pages && (this.#loopBodies || this.#options.pages.promotions !== false)) {
       for (let i = this.#engine.hotCount(); i; --i) {
         const pc = unsigned(this.#engine.takeHot());
         const base = pc & MASK, region = this.#regions.get(base);
         const entry = region?.entries.get(pc);
-        if (entry?.tier !== 1 || !region.channel?.promote) continue;
+        if (entry?.tier !== 1 || (!entry.loopBody && !region.channel?.promote)) continue;
         const costMs=this.#engine.promotionEstimate(pc,0);
         const forecast=costMs ? {costMs,savedMs:this.#engine.promotionEstimate(pc,1)} : undefined;
+        if (entry.loopBody) {
+          const loop = singleLoop(entry.observer, Number(pc-base), true);
+          if (loop && entry.blocks?.length===1 && entry.blocks[0]===pc)
+            this.#promoteRegion(pc, region, entry, forecast, loop);
+          continue;
+        }
         if (entry.edges) {
           this.#promoteRegion(pc, region, entry, forecast);
           continue;

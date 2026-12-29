@@ -162,12 +162,15 @@ export function createPulmuBaselineBroker(compile,notify=postPulmuUpdate) {
       const layout=request.windows.map(({delta,length})=>delta+":"+length);
       // Branch direction can select a different hot spine from the
       // same immutable inputs and labels. Keep these jobs distinct.
-      if (request.hotPath && (!(request.weights instanceof BigUint64Array) ||
+      if (request.loopBody && (request.tier!=="tier2" || !longMode || request.hotPath ||
+          request.callLoop || request.windows.length!==1 || entries.length!==1 ||
+          request.edges.length || request.weights?.length!==1)) return finish();
+      if ((request.hotPath || request.loopBody) && (!(request.weights instanceof BigUint64Array) ||
           !(request.advice instanceof Uint32Array) || !request.weights.length ||
           request.weights.length > 128 || request.weights.length !== request.advice.length))
         return finish();
-      const path = request.hotPath
-        ? [request.callLoop ? "paths" : "path",request.pairCount??0,
+      const path = request.hotPath || request.loopBody
+        ? [request.loopBody ? "body-"+request.loopBody : request.callLoop ? "paths" : "path",request.pairCount??0,
           request.weights.join(","),request.advice.join(",")].join("/")
         : request.callLoop ? "loop" : "region";
       const key=[path,page.key,+!!request.atomicEpoch,layout.join(","),entries.join(","),

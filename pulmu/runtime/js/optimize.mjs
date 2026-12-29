@@ -45,8 +45,8 @@ export function createPulmuOptimizer(module, {foldRegion = false, pruneStores = 
   const compiler = new Compiler(module);
   const base = 0x10000000n;
   return function optimize({ bytes, entries, maximum, longMode, shared, measure, hints, weights, installed,
-    tier: requested, windows, edges, atomicEpoch, inputHash, advice, callLoop, hotPath, pairCount }) {
-    const report = measure && compiler.measureNext();
+    tier: requested, windows, edges, atomicEpoch, inputHash, advice, callLoop, hotPath, pairCount, loopBody }) {
+    const report = (measure || loopBody) && compiler.measureNext();
     const start = performance.now();
     const width = longMode ? 64 : 32;
     const at = offset => BigInt.asUintN(width, base + BigInt(offset));
@@ -59,7 +59,7 @@ export function createPulmuOptimizer(module, {foldRegion = false, pruneStores = 
     if (windows) {
       const pages = windows.map(({delta,length}) => ({base:at(delta),length}));
       wasm = compiler.compileRegion(bytes, pages, edges.map(at), entries.map(at), maximum,
-        {shared,longMode,atomicEpoch,tier,installed:installed?.map(at),advice,weights,callLoop,hotPath,pairCount,foldRegion,pruneStores,arrayWalks,extendExit,frameCells,floatArms,loopBodies});
+        {shared,longMode,atomicEpoch,tier,installed:installed?.map(at),advice,weights,callLoop,hotPath,pairCount,foldRegion,pruneStores,arrayWalks,extendExit,frameCells,floatArms,loopBodies:loopBody || loopBodies});
     } else {
       cachedSteps=compiler.load(bytes, base, longMode, inputHash);
       wasm = compiler.compile(entries.map(at), maximum, {
@@ -71,12 +71,17 @@ export function createPulmuOptimizer(module, {foldRegion = false, pruneStores = 
       return { unsupported: true, ...(hotPath && {elapsed:performance.now()-start}), ...hints };
     }
     const emitted = performance.now();
+    let metrics = loopBody && report(emitted);
+    // A single-loop subscription must keep the measured Tier 1 on a
+    // failed proof. Do not install a second copy of the general arm.
+    if (loopBody && (metrics?.loopBodies!==1 || metrics.blocks!==1))
+      return {unsupported:true,elapsed:emitted-start};
     const module = new WebAssembly.Module(wasm);
     const prepare = tier === 1;
     const built = report && prepare ? performance.now() : 0;
     if (prepare) preparePulmuEntry(module);
     const end = performance.now();
-    const metrics = report && report(emitted);
+    if (!loopBody && report) metrics = report(emitted);
     if (metrics?.blocks && windows?.length > 1) {
       // This subset also contributes to the per-tier compilation totals.
       metrics.regionBlocks = metrics.blocks;
