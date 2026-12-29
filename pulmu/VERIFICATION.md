@@ -144,6 +144,12 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [보간 검사](#단일-헤더의-region-ssa-본문과-정밀-재개)에서 `--loop-window --loop-baseline shared`로 반복별 공유 검사와 비교한다. `--count-loops`와 `--check-cuts`는 시간을 재는 실행과 분리한다. [결과](PROGRESS.md#loop-window-250).
 - [고정 필드](compiler/optimize/loop_body.mbt)는 원래 읽은 범위에서만 값을 추출한다. `--loop-pass fields --loop-baseline window`는 같은 단어의 읽기 제거, `--loop-pass carry --loop-baseline fields`는 반복 사이 전달을 추가한 경우다. 부분 갱신, 같은 물리 페이지의 별칭, 세대 변경, 예산 소진과 정상적인 영역 종료도 검사한다. [결과](PROGRESS.md#loop-cells-251).
 
+### 단일 반복의 독립적인 실수 계산
+
+- [SLP 분석](compiler/optimize/loop_vectors.mbt)은 같은 반복의 인접한 4바이트 저장 네 개에서 독립적인 단정도 식을 찾는다. 중간의 스칼라 소비, 상이한 연산자, 다른 구간과 불연속 출력은 [단위 검사](compiler/optimize/loop_vectors_wbtest.mbt)로 걸러낸다.
+- [Wasm 생성](compiler/backend/wasm/loop_vectors.mbt)은 입력 폭과 주소 검사를 유지하고 레인 순서대로 변환·산술을 수행한다. [실행 검사](../lib/tests/pulmu-moonbit.mjs) `Region SSA loop commits`에서 3·4·5개 출력, 미정렬과 페이지 경계, 공유 충돌, 단독 매핑, 정밀도 가드, 최종 XMM과 예산을 대조한다.
+- [보간 재생](#단일-헤더의-region-ssa-본문과-정밀-재개)에 `--loop-pass slp --loop-baseline window` 또는 `--loop-pass slp-carry --loop-baseline carry`를 추가한다. 같은 컴파일러에서 두 모듈을 저장해 `--targets tier2,candidateTier2,stereo`로 [V8 진단](#비용-분해와-v8-진단)이 가능하다. 시간 측정과 진단은 분리한다. [결과](PROGRESS.md#loop-slp-252).
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
