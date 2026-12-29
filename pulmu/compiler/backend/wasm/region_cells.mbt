@@ -9,6 +9,7 @@ priv struct Cells {
   mut height : Int32
   mut inputs : Int32
   mut written : UInt64
+  defer_tags : Bool
 }
 
 ///|
@@ -115,5 +116,41 @@ fn Code::save_cells(c : Code, homes : Cells) -> Unit {
     c.op(0xfd)
     c.mem(11, 3, @ir.ST * 8)
   }
+  if homes.defer_tags {
+    c.restore_tags()
+  }
   c.op(0x0b)
+}
+
+///|
+/// Only a cut with a nonempty local stack reaches this loop. The
+/// preceding shuffle put its new logical ST(0..depth) images first.
+/// Their original physical tags were all proved empty (11). Toggle
+/// 11 for a normal value and 10 for either signed zero. The fast
+/// expression guards exclude all other representations. The remaining
+/// physical cells, including holes in the caller's stack, are intact.
+fn Code::restore_tags(c : Code) -> Unit {
+  let bytes = c.slot(FP_TEMP)
+  let offset = c.slot(FP_BITS)
+  c.lit(0UL)
+  c.set(offset)
+  c.raw(b"\x03\x40")
+  c.value(@ir.FTW)
+  c.lit(3UL)
+  c.get(FRAME)
+  c.get(offset)
+  c.op(0x7c)
+  c.mem(0x29, 3, @ir.ST * 8)
+  c.raw(b"\x50\xad\x7d")
+  c.value(@ir.FSW)
+  c.raw(b"\x42\x0a\x88")
+  c.get(offset)
+  c.raw(b"\x42\x03\x88\x7c\x42\x0e\x83\x86\x85")
+  c.set(VALUE + @ir.FTW)
+  c.get(offset)
+  c.lit(16UL)
+  c.op(0x7c)
+  c.tee(offset)
+  c.get(bytes)
+  c.raw(b"\x54\x0d\x00\x0b")
 }

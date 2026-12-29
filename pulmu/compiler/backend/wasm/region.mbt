@@ -753,6 +753,7 @@ pub fn emit(
   prune_stores~ : Bool = false,
   array_walks~ : Bool = false,
   frame_cells~ : Bool = false,
+  defer_tags~ : Bool = false,
   cache~ : @baseline.WorkerCache? = None,
   measure~ : ((Int32, Int32) -> Unit)? = None,
   epoch_address~ : UInt64 = 0UL,
@@ -1087,6 +1088,7 @@ pub fn emit(
         parameters == 0,
       fold_region~,
       frame_cells=frame_cells && parameters == 0,
+      defer_tags=defer_tags && parameters == 0,
       x87~,
       field_sites=if c.low_index() && c.stack_fields is Some(_) && !batch {
         paired_fields(blocks)
@@ -1267,7 +1269,7 @@ pub fn emit(
     None => None
   }
   if cells is Some(_) {
-    c.cells = Some({ height: 0, inputs: 0, written: 0UL, })
+    c.cells = Some({ height: 0, inputs: 0, written: 0UL, defer_tags, })
   }
   let float_states = if traced &&
     blocks.any(b => b.steps.any(s => s.x87 is Some(_))) {

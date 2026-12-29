@@ -17,13 +17,14 @@ const {values,positionals}=parseArgs({allowPositionals:true,options:{
   ...Object.fromEntries(["runtime","compare-runtime","loop-profile","call-loop","page-loop","page-call","leaf-site","lengths","fixed-lengths","limit","memory","rounds",
     "repeats","warmup","out","save-wasm","calculation","native","profile-v8","v8-ms"].map(key=>[key,{type:"string"}])),costs:{type:"boolean"},
   widths:{type:"boolean"},boundaries:{type:"boolean"},"array-walks":{type:"boolean"},"frame-cells":{type:"boolean"},
-  "check-cuts":{type:"boolean"},"float-arms":{type:"boolean"},slots:{type:"boolean"},help:{type:"boolean"},
+  "defer-tags":{type:"boolean"},"check-cuts":{type:"boolean"},"float-arms":{type:"boolean"},slots:{type:"boolean"},help:{type:"boolean"},
 }});
 if (values.help) {
-  console.log("node dev/bench-pulmu-cycle.mjs --runtime DIR [--compare-runtime DIR] [--array-walks | --frame-cells | --float-arms] [--check-cuts] --lengths N[,N...] [--fixed-lengths N[,N...]] "+
+  console.log("node dev/bench-pulmu-cycle.mjs --runtime DIR [--compare-runtime DIR] [--array-walks] [--float-arms] [--frame-cells] [--defer-tags] [--check-cuts] --lengths N[,N...] [--fixed-lengths N[,N...]] "+
     "[--loop-profile FILE --call-loop HEAD,SITE | --page-loop HEAD [--loop-profile FILE] | --page-call HEAD,RET[,RET...] [--loop-profile FILE --leaf-site PC]] [--calculation plane|triangle|vector|sweep|scan|stereo] [--native EXE] [--costs | --boundaries | --widths] [--limit TRIPS] [--memory exclusive|shared|checked] "+
     "[--rounds N] [--warmup N] [--repeats N] [--out FILE] [--slots] [--save-wasm NEW_DIR] RECORDING\n"+
     "With neither loop option, train the path on one Tier 1 pass. Times are ns per complete cycle or leaf call.\n"+
+    "For x87 cells, --float-arms fixes the same leaf in both runs. Add --defer-tags to --frame-cells to compare tag handling.\n"+
     "Keep recordings and generated modules private.");
 } else {
   if (!values.runtime || positionals.length!==1) throw Error("Supply a runtime and one recording");
@@ -43,12 +44,13 @@ if (values.help) {
     groups=recordedLoop(read(values["loop-profile"]),...pcs.map(BigInt));
   }
   const candidate=values["compare-runtime"] ? recordingCompiler(values["compare-runtime"]) :
-    values["array-walks"] || values["frame-cells"] || values["float-arms"] ? {module,sha256} : undefined;
+    values["array-walks"] || values["frame-cells"] || values["float-arms"] || values["defer-tags"] ? {module,sha256} : undefined;
   const options={groups,pageProfile,leafProfile,leafSite,compare:candidate?.module,lengths:values.lengths?.split(",").map(Number),mode:values.memory};
   if (values["fixed-lengths"]!==undefined) options.fixedLengths=values["fixed-lengths"].split(",").map(Number);
   if (values["array-walks"]) options.arrayWalks=true;
   if (values["frame-cells"]) options.frameCells=true;
   if (values["float-arms"]) options.floatArms=true;
+  if (values["defer-tags"]) options.deferTags=true;
   if (values["check-cuts"]) options.checkpoints=true;
   if (values.slots) options.probe=probeSlots;
   for (const key of ["rounds","repeats","warmup","limit"]) if (values[key]!==undefined)

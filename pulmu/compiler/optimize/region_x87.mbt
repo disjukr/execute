@@ -14,13 +14,52 @@ pub(all) struct FloatSite {
 /// Use exactly the same single-operation groups for the proof and for
 /// lowering. A helper, raw operation or unrecognised use of the physical
 /// cells must keep the ordinary full-width representation.
-fn touches_cells(s : @ir.Step) -> Bool {
+fn touches_cells(s : @ir.Step, defer_tags : Bool) -> Bool {
   fn cell(id : Int32) -> Bool {
     id >= @ir.ST && id < @ir.ST + 16
   }
-  let mut raw = s.writes.any(w => cell(w.0))
-  s.each_input(id => if cell(id) { raw = true })
+  let mut raw = s.writes.any(w => {
+    cell(w.0) || (defer_tags && (w.0 == @ir.FTW || w.0 == @ir.FSW))
+  })
+  s.each_input(id => if cell(id) || (defer_tags && id == @ir.FTW) { raw = true })
   raw
+}
+
+///|
+/// Keep the incoming physical tags unchanged while this region owns a
+/// dense stack of additional cells. Every new cell must have passed a
+/// push's empty-tag guard. A write through FST ST(i) can create a hole
+/// or overwrite a register from the caller without such a check.
+///
+/// A stage is relative to the start of the group, even after several
+/// stores. Check all partial exits, not just the final pop. Depth eight
+/// would alias the balanced exit in the three-bit rotation counter.
+fn SingleExpression::owns_top(plan : SingleExpression, depth : Int32) -> Bool {
+  fn prefix(n : Int32) -> Int32 {
+    ((1 << (2 * n)) - 1) & 0x5555
+  }
+  let incoming = prefix(depth)
+  for stage in plan.stages {
+    let after = depth + stage.height
+    guard after >= 0 &&
+      after <= 7 &&
+      (stage.occupied & incoming.lnot()) == 0 &&
+      (stage.empty & incoming) == 0 else {
+      return false
+    }
+    let mut changed = 0
+    for i, id in stage.slots {
+      if id >= 0 {
+        changed = changed | (1 << (2 * i))
+      }
+    }
+    let touched = changed | stage.vacant
+    guard (touched & (incoming | stage.empty).lnot()) == 0 else { return false }
+    let live = (incoming | changed) & stage.vacant.lnot()
+    let rotated = ((live * 65537) >> ((-2 * stage.height) & 14)) & 65535
+    guard rotated == prefix(after) else { return false }
+  }
+  true
 }
 
 ///|
@@ -32,6 +71,7 @@ fn RegionGraph::float_frame(
   blocks : Array[@cfg.Block],
   parts : Array[Array[Fragment]],
   evidence : Map[UInt64, Int32]?,
+  defer_tags~ : Bool = false,
 ) -> Array[Map[Int32, FloatSite]]? {
   let n = blocks.length()
   let entry = FixedArray::make(n, -1)
@@ -71,17 +111,19 @@ fn RegionGraph::float_frame(
         // Self loops can have a separate invariant preheader and a
         // store cycle. Do not bypass either representation here.
         guard !block.successors.contains(block.pc) else { return None }
+        guard !defer_tags || plan.owns_top(height) else { return None }
         sites[b][i] = { height, until, plan, }
         let delta = plan.stages[plan.stages.length() - 1].height
         height = (height + delta) & 7
         shifts += ((delta & 7) != 0).to_int()
         end = until
       } else {
-        guard !touches_cells(part.step) else { return None }
+        guard !touches_cells(part.step, defer_tags) else { return None }
         for k in part.start..<part.end {
           // An unsupported x87 group might be consumed by a masked
           // helper later. Only planned groups can observe this stack.
-          guard block.steps[k].x87 is None && !touches_cells(block.steps[k]) else {
+          guard block.steps[k].x87 is None &&
+            !touches_cells(block.steps[k], defer_tags) else {
             return None
           }
         }

@@ -262,6 +262,7 @@ pub fn optimize_region(
   fold_region~ : Bool = false,
   scan_range~ : Bool = false,
   frame_cells~ : Bool = false,
+  defer_tags~ : Bool = false,
   x87~ : Map[UInt64, Int32]? = None,
 ) -> RegionPlan? {
   guard guards.length() == blocks.length() &&
@@ -334,12 +335,26 @@ pub fn optimize_region(
   } else {
     None
   }
-  let cells = if frame_cells &&
+  let cells = if (frame_cells || defer_tags) &&
     blocks.any(b => b.steps.any(s => s.x87 is Some(_))) &&
-    !guards.any(slots => slots.any(id => id >= @ir.ST && id < @ir.ST + 16)) {
-    graph.float_frame(blocks, parts, x87)
+    !guards.any(slots => {
+      slots.any(id => {
+        (id >= @ir.ST && id < @ir.ST + 16) || (defer_tags && id == @ir.FTW)
+      })
+    }) {
+    graph.float_frame(blocks, parts, x87, defer_tags~)
   } else {
     None
   }
-  Some({ flags, branches, stack, fields, spans, schedule, cursor, input_flags, cells, })
+  Some({
+    flags,
+    branches,
+    stack,
+    fields,
+    spans,
+    schedule,
+    cursor,
+    input_flags,
+    cells,
+  })
 }

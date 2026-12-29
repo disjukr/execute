@@ -46,3 +46,26 @@ test "fixed x87 cells meet at a diamond and the loop header" {
     assert_true(project(link, b"\xdb\x3b\xeb\xdc", false, false) is None)
   }
 }
+
+///|
+test "deferred tag writes require an owned stack at every store" {
+  for mode in [false, true] {
+    fn accepts(bytes : Bytes, depth : Int32) -> Bool {
+      let block = ssa_block(0UL, bytes, [], long_mode=mode)
+      let parts = optimize(block.steps, split_stores=true)
+      let (end, plan) = single_x87(block.steps, parts, 0, fixed_cells=true).unwrap()
+      end == parts.length() && plan.owns_top(depth)
+    }
+    // The pending image can survive a pop, including a zero.
+    assert_true(accepts(b"\xd9\xee\xd9\x13\xd9\x1b", 0))
+    assert_true(accepts(b"\xd9\xe8\xd9\xe0", 6))
+    assert_false(accepts(b"\xd9\xe8\xd9\xe0", 7))
+    assert_true(accepts(b"\xd8\xc0\xd9\x1b", 1))
+    assert_false(accepts(b"\xd8\xc0\xd9\x1b", 0))
+    // An unchecked ST(2) destination is outside a one-cell stack.
+    assert_false(accepts(b"\xd9\xe8\xdd\xd2", 0))
+    assert_true(accepts(b"\xd9\xe8\xdd\xd2", 2))
+    // At the store before the final pop depth eight is observable.
+    assert_false(accepts(b"\xd9\xe8\xd9\x13\xd9\x1b", 7))
+  }
+}

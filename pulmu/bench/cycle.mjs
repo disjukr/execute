@@ -211,7 +211,7 @@ function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit,fixedLe
 // handoff. Keep only block boundaries visited by the selected trips.
 // Both arms of a split can lead back to the same latch. An unvisited
 // exit still returns to the ordinary dispatcher.
-function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret,arrayWalks,observed,leaf,floatArms) {
+function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret,arrayWalks,observed,leaf,passes) {
   const base=baseOf(head), bytes=fetchWindow(part,base);
   check(bytes && part.map.get(base).immutable &&
     (bytes.length===4096 || part.map.get(base+4096n).immutable),"Expected immutable loop page");
@@ -230,7 +230,7 @@ function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret,arrayW
   for (const {entry,end} of ranges) for (const pc of part.pcs.subarray(entry,end)) {
     if (roots.has(pc)) labels.add(pc-base);
   }
-  const optimize=createPulmuOptimizer(module,{arrayWalks:observed && arrayWalks?"tier2":arrayWalks,floatArms});
+  const optimize=createPulmuOptimizer(module,{arrayWalks:observed && arrayWalks?"tier2":arrayWalks,...passes});
   maximum=importLimit(bytes,wide,maximum,observed?.pageKey??leaf?.evidence.headKey);
   const pair=leaf && leafRequest(leaf.evidence,part,wide,maximum,head,leaf.site);
   let transfer,baseline;
@@ -461,10 +461,11 @@ export function compareCycles(rows,windows,{rounds,repeats,warmup}) {
 }
 
 export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode="exclusive",limit=128,rounds=12,repeats=32,warmup=16,
-  extra,costs,save,inspect,probe,compare,arrayWalks=false,frameCells=false,fixedLengths,pageProfile,leafProfile,leafSite,floatArms=false,checkpoints=false}={}) {
+  extra,costs,save,inspect,probe,compare,arrayWalks=false,frameCells=false,deferTags=false,fixedLengths,pageProfile,leafProfile,leafSite,floatArms=false,checkpoints=false}={}) {
   check(fixedLengths===undefined || (groups && Array.isArray(fixedLengths) && fixedLengths.length>0 &&
     fixedLengths.every(n=>Number.isSafeInteger(n) && n>=1 && n<=512)),"Expected fixed lengths on a call loop");
-  check(!frameCells || (compare && pageLoop===undefined && !pageCall),"Compare x87 cells on a private path");
+  check(!(frameCells || deferTags) || (compare && pageLoop===undefined && (!pageCall || leafProfile)),
+    "Compare x87 cells on a private path");
   check(!arrayWalks || (compare && pageLoop!==undefined),"Compare array walks on a single page loop");
   check(!compare || (!costs && !inspect),"Compare code generators separately from diagnostic variants");
   check(["exclusive","shared","checked"].includes(mode),"Invalid memory policy");
@@ -489,9 +490,15 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
     (pageCall && valid(leafSite) && leafProfile && !costs && !inspect),"Expected a profiled page call");
   check(!floatArms || (leafProfile && compare),"Compare float arms on a profiled leaf");
   const leaf=leafProfile && {site:leafSite,evidence:leafEvidence(leafProfile,entry,leafSite)};
+  // For state comparisons use the same measured arms on both sides.
+  // With both switches, isolate the tag proof on top of fixed cells.
+  const passes=candidate=>({
+    floatArms:floatArms && (candidate || frameCells || deferTags),
+    frameCells:candidate && deferTags?"transient":frameCells && (candidate || deferTags),
+  });
   const build=(compiler,candidate=false)=>entry===undefined?
-    prepare(compiler,part,wide,desc,mode,reference.maximum,groups,lengths,limit,fixedLengths,candidate?{frameCells}:undefined):
-    preparePage(compiler,part,wide,desc,reference.maximum,entry,lengths,limit,pageCall?.slice(1),candidate && arrayWalks,observed,leaf,candidate && floatArms);
+    prepare(compiler,part,wide,desc,mode,reference.maximum,groups,lengths,limit,fixedLengths,passes(candidate)):
+    preparePage(compiler,part,wide,desc,reference.maximum,entry,lengths,limit,pageCall?.slice(1),candidate && arrayWalks,observed,leaf,passes(candidate));
   const plan=build(module);
   const {head,site,ranges,counts,variants,tier1,tier2,fixed,identical}=plan;
   const windows=snapshots(reference,part,ranges,!!pageCall);

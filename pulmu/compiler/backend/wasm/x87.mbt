@@ -694,7 +694,13 @@ fn Code::fp_guard(c : Code, plan : @optimize.SingleStage) -> Unit {
     c.raw(b"\x0d\x00")
   }
   let empty = plan.empty & prior.empty.lnot()
-  let occupied = plan.occupied & prior.occupied.lnot()
+  // A transient stack can consume only cells it pushed itself.
+  // Keep the original empty checks for each new push.
+  let occupied = if c.cells is Some({ defer_tags: true, .. }) {
+    0
+  } else {
+    plan.occupied & prior.occupied.lnot()
+  }
   if c.float_facts is Some(_) && empty == 0 && occupied == 0 {
     return
   }
@@ -1002,6 +1008,7 @@ fn Code::fp_commit(
     c.lit(exp)
     c.set(slot + 1)
   }
+  let transient = c.cells is Some({ defer_tags: true, .. })
   let mut pending = 0UL
   let mut filled = if stage.exit is WriteConstant(_, _, _) {
     1UL << (8 * c.cell(7))
@@ -1011,7 +1018,7 @@ fn Code::fp_commit(
   for i, id in stage.slots {
     if id >= 0 {
       let live = (stage.vacant & (1 << (2 * i))) == 0
-      c.fp_image(i, id, live, double)
+      c.fp_image(i, id, live && !transient, double)
       let bit = 1UL << (8 * c.cell(i))
       if double {
         filled = filled | bit
@@ -1047,7 +1054,7 @@ fn Code::fp_commit(
   // A register written by FST may have had any tag on entry. Only a
   // cell proven empty on entry can skip the final empty tag write.
   let popped = stage.vacant & stage.empty.lnot()
-  if popped != 0 {
+  if !transient && popped != 0 {
     c.value(@ir.FTW)
     c.lit((3 * popped).to_uint64() * 65537UL)
     c.lit(16UL)
