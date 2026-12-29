@@ -259,6 +259,12 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [가드](compiler/backend/wasm/float_leaf.mbt)의 `leaf_inputs`는 비교·복사·셀 복원만 필요한 경우 양쪽 부호의 0과 모든 binary32 정규수를 허용한다. binary64 입력은 binary32로 변환한 뒤 다시 binary64로 되돌려 원값과 일치해야 한다. 사용 결과가 죽은 읽기도 비정규수·무한대·NaN이면 원래 명령에서 다시 실행한다.
 - [두 분기와 세 분기 검사](../lib/tests/pulmu-replay.mjs)에서 `count-comparisons`로 최소·최대 정규수, ±0, 비정규수, 무한대와 두 종류의 NaN을 넣는다. 비교 결과, 저장 바이트, 비워진 x87 셀까지 참조 프레임과 대조한다. 다른 분기에서 산술에 사용하는 값은 짧은 반환을 택해도 범위 검사를 유지한다. [재생과 실제 완료량](PROGRESS.md#cycle-comparisons-273)에 결과를 기록한다.
 
+### 한 번의 커밋에서 같은 물리 잠금의 검증 공유
+
+- PE32 `jit.fpFunctions="stamps"`에서 [페이지 관계](compiler/optimize/leaf_pages.mbt)가 모든 반환에 포함되는 선행 범위를 찾는다. [세대 검사](compiler/backend/wasm/loop_snapshot.mbt)의 `distinct_stripe`는 두 범위의 실제 잠금 워드 주소가 같은 경우에만 뒤의 표본과 재검사를 함께 생략한다. 선행 읽기는 마지막에 다시 검증하고 쓰기는 관측한 짝수 세대로 잠금을 얻어야 한다. 반복을 넘어 데이터 세대를 재사용하지 않는다.
+- 게스트 주소나 물리 페이지가 달라도 해시 충돌로 잠금 워드가 같을 수 있다. 이때 같은 검증을 공유하더라도 두 데이터의 주소 변환, 읽기와 물리 범위 겹침은 각각 검사한다. 분기에서 선택하지 않은 포인터나 직전 반복의 워드는 근거로 쓰지 않는다.
+- [`verifyReadStripes`와 `verifySecondRead`](../lib/tests/pulmu-replay.mjs)는 서로 다른 페이지, 같은 스택 페이지, 서로 다른 가상 주소의 물리 별칭과 강제 잠금 충돌을 검사한다. 읽고 나서 잠금 획득 전에 분모만 바꾸면 계산을 취소하고 새 값으로 재개해야 한다. [동적 횟수와 시간](PROGRESS.md#cycle-stamps-274)을 각각 측정한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
