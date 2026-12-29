@@ -63,6 +63,7 @@ node dev/bench-pulmu-cycle.mjs --runtime DIR --page-loop 0xec4c50 --lengths 155 
 
 - `--limit 1`은 각 순환의 끝에서 스택의 비활성 셀까지 포함한 전체 프레임과 모든 페이지를 확인한다. 지정을 생략하면 같은 진입점까지의 연속 순환을 최대 128개씩 묶는다. 진행 중 외부 쓰기는 허용하지 않는다. 계산의 가정이나 메모리 검증이 실패하면 중단한다.
 - `--rounds 42 --warmup 768 --repeats 256`으로 준비된 호출과 실제 디스패처를 교대해 비교한다. `timings[].ns`는 유용한 순환 하나당 시간이다. `audit`은 시간 측정 후 별도 실행에서 집계한 처리 티어와 완료 명령 수다. `--save-wasm NEW_DIR`은 진단용 모듈을 새 디렉터리에 쓴다. 기록과 생성한 코드는 로컬에만 둔다.
+- `--slots`는 [프레임 접근 검사](bench/slots.mjs)를 추가한다. 원본 모듈에서 시간을 잰 다음 `pulmu:layout`을 복사한 계수용 모듈을 따로 실행한다. `audit`의 호출 수·처리 티어·완료량·미스·예산·복구·정적 입출력 수와 결과가 모두 같아야 한다. `slots`의 `reads`와 `writes`는 슬롯별 동적 횟수다. `--limit 1`과 연속 실행을 나누고 T1·통상 T2·고정 본문과 `--compare-runtime`의 같은 세 조건을 비교한다.
 - [독립 계산](bench/calculation.mjs)은 참조 결과를 생성 코드에 넣지 않는다. 모든 입력의 주소 범위를 검증하고 같은 값과 분기, 동일한 메모리 결과를 요구한다. 정상 경로에 한정하므로 이 실행 속도를 제품에서 보장할 수 있는 상한으로 사용하지 않는다.
 - 선택적으로 `zig cc -std=c11 -O3 -ffp-contract=off -fno-fast-math pulmu/bench/calculation.c -o build/cycle.exe`로 로컬 네이티브 대조군을 만들고 `--native build/cycle.exe`를 지정한다. little-endian x64에서 직접 빌드한 실행 파일만 사용한다. 같은 입력과 기대 상태를 별도 프로세스에 전달한다. `native.ns`는 입력 전달·복원과 결과 비교를 제외한 시간이다.
 
@@ -87,11 +88,11 @@ node dev/bench-pulmu-cycle.mjs --runtime DIR --page-loop 0xec4c50 --lengths 155 
 [이탈 구간 비교](../dev/bench-pulmu-exit.mjs)는 진입 PC, 첫 블록의 직후 PC, 마지막 블록 PC와 그 직후 PC를 받는다. 예를 들어 로컬 A01 기록 하나에서 다음처럼 비교한다.
 
 ```sh
-node dev/bench-pulmu-exit.mjs --runtime OLD --compare-runtime NEW --edge 0x9cec52,0x9b73d0,0x9cec13,0x9cc130 --pair-only --memory exclusive --checkpoints --slots --rounds 0 --warmup 0 A01.json
-node dev/bench-pulmu-exit.mjs --runtime OLD --compare-runtime NEW --edge 0x9cec52,0x9b73d0,0x9cec13,0x9cc130 --pair-only --memory shared --rounds 60 --warmup 256 --repeats 64 A01.json
+node dev/bench-pulmu-exit.mjs --runtime DIR --extend-exit --edge 0x9cec52,0x9b73d0,0x9cec13,0x9cc130 --pair-only --memory exclusive --checkpoints --slots --rounds 0 --warmup 0 A01.json
+node dev/bench-pulmu-exit.mjs --runtime DIR --extend-exit --edge 0x9cec52,0x9b73d0,0x9cec13,0x9cc130 --pair-only --memory shared --rounds 60 --warmup 256 --repeats 64 A01.json
 ```
 
-- [경로 선정](bench/hot-path.mjs)은 해당 기록을 Tier 1으로 실행해 얻은 방문 수, 처음 두 블록의 연속 실행과 분기 방향을 사용한다. `--pair-only`는 두 페이지의 진입점만 후보에 제공한다. 생략하면 다른 호출 관계도 탐색한다. 실행 모듈, 훈련용과 일반 Tier 1 본문, Tier 2 진입점과 마지막 블록을 제외한 경로가 같아야 한다. 실제 승급은 게임에서 따로 확인한다.
+- [경로 선정](bench/hot-path.mjs)은 해당 기록을 Tier 1으로 실행해 얻은 방문 수, 처음 두 블록의 연속 실행과 분기 방향을 사용한다. `--pair-only`는 두 페이지의 진입점만 후보에 제공한다. 생략하면 다른 호출 관계도 탐색한다. 실행 모듈, 훈련용과 일반 Tier 1 본문, Tier 2 진입점과 마지막 블록을 제외한 경로가 같아야 한다. 실제 승급은 게임에서 따로 확인한다. `--extend-exit`는 같은 빌드에서 마지막 블록 확장만 켠다. 기본 승급은 확장을 요청하지 않는다. 이전 실험의 별도 빌드를 비교할 때는 `--compare-runtime NEW`를 사용한다.
 - [구간 선택](bench/exit.mjs)은 외부 쓰기·다음 순환·다른 마지막 블록을 건너지 않는다. `--checkpoints`는 원래 입력에서 명령 단위로 예산을 끊고, 끝까지 재개한 뒤 참조와 완료량·CPU 상태·전체 페이지를 비교한다. 중단 때에는 짧은 예산 처리도 허용한다. 전체 예산으로 실행한 `audit`은 처리 티어와 완료량을 확인하고 복구·실패·짧은 예산이 생기면 거부한다.
 - `audit.inputs/outputs`는 본문 호출 수와 정적 배치의 곱이다. [`--slots`](bench/slots.mjs)는 시간 측정 후 별도 실행에서 생성된 JIT 본문과 그 안의 헬퍼가 실제로 접근한 프레임의 8바이트 슬롯을 센다. PC·정지·오류를 포함하며 잠금 메타데이터 두 슬롯과 공통 실행 모듈의 접근은 제외한다. 카운터는 재생 메타데이터의 빈 영역에 둔다. 계수 전후의 호출·티어·완료량과 결과가 같아야 한다.
 - `--save-wasm NEW_DIR`은 진입·상대·마지막 블록에 대응하는 Tier 1 페이지와 두 Tier 2 본문을 별도로 보관한다. 동일한 Tier 1 페이지가 두 역할을 맡을 수 있다. 재생 검사 `exit ranges`, `replay checks a loop departure`와 컴파일러 검사 `a busy loop exits`에서 중간 편집, 잘못된 분기, 예산, 게스트 스택 경계와 드문 이탈을 확인한다.
@@ -218,3 +219,10 @@ node dev/bench-helltaker.mjs --engine base=worker=DIR --engine cold=promote=DIR 
 - 공유 슬롯을 참조하는 대신 복사하는 방식에 대해서는 페이지 퇴출과 다중 CPU 교체의 기능 검사에 더해 메모리·경합 비용을 확인한다. 낮은 적중률에서 퇴출이나 경합으로 생기는 손해도 포함한다.
 - 실행 중 코드 변경을 감지하는 경로와 CPU 스케줄러의 외부 이벤트 처리를 구별한다. 여러 페이지의 실행 도중 외부 신호를 관찰하는 지연과 매핑 변경 시점의 안전성을 확인한다.
 - 같은 입력과 빌드 설정에서 두 게임의 Tier 0, Tier 1, 자동 승급과 AOT를 비교한다. 이전 실행 기록을 쓰는 비교는 첫 실행과 구분한다.
+
+### 영역 합류값과 복구 상태
+
+[지배 경계](compiler/cfg/control.mbt)와 [Region SSA](compiler/optimize/region_ssa.mbt)는 공개 진입점과 도달하지 못하는 블록에 독립 입력을 둔다. 정의가 합류하는 경계를 반복 전파해 레지스터, 플래그, PC와 메모리 순서에 필요한 합류값을 만든다. 검증기는 각 진입 슬롯이 모든 선행 정의와 일치하는지, 합류 인자가 각 간선의 출력인지, 중단 시점과 완료량이 맞는지 대조한다. 검증에 실패하면 해당 영역 변환을 사용하지 않는다.
+
+- `moon -C pulmu test --target wasm --deny-warn`에서 `dominance frontiers`와 `only differing reaching definitions`는 중첩 루프·여러 래치·독립 진입·바뀌지 않은 CF와 메모리 버전을 검사한다. `wasm-gc`, `native`도 같은 방식으로 실행한다.
+- [순환 비교](#같은-계산의-순환당-시간)의 `--compare-runtime OLD --slots`를 이용해 진입점과 길이를 고정한다. 의도한 변환이 없는 경로는 두 출력 모듈의 바이트도 비교한다. 하나의 기록에 여러 순환 길이가 있으면 `--lengths`에 쉼표로 구분해 모두 적는다.
