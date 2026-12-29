@@ -3,6 +3,7 @@
 // replay. Sparse prologues and conditional spills need not touch every
 // slot in the module layout. No probes run during the timing samples.
 import {LOCK,FRAME_BYTES} from "../runtime/js/flat.mjs";
+import {customSection} from "../runtime/js/build.mjs";
 import {assemble} from "./cycle.mjs";
 import {disassemble} from "./costs.mjs";
 
@@ -26,7 +27,7 @@ const helper=`(func $slot (param $addr i64) (param $offset i64) (param $width i6
             (br_if $each (i64.lt_u (local.get $at) (local.get $end))))))))
   (local.get $addr))`;
 
-function instrument(wasm) {
+function instrument({wasm,module}) {
   const lines=disassemble(wasm);
   const locals=["i32","i64","f32","f64","v128"].map(t=>"(local $probe"+t+" "+t+")").join(" ");
   const code=lines.map(line=>{
@@ -42,9 +43,12 @@ function instrument(wasm) {
       (write?start+FRAME_BYTES:start)+"\ncall $slot\n";
     return (write?"local.set $probe"+type+"\n"+address+"local.get $probe"+type+"\n":address)+line;
   });
-  // No custom profile or layout sections are needed for this fixed
-  // binding. Recheck the dispatch and retirement counts after linking.
-  return new WebAssembly.Module(assemble(code.join("\n").slice(0,-1)+"\n"+helper+")"));
+  // Preserve linked entry indices. Losing the section would turn an
+  // indexed transfer into a PC lookup even on the same dispatch plan.
+  const layout=WebAssembly.Module.customSections(module,"pulmu:layout");
+  const bytes=assemble(code.join("\n").slice(0,-1)+"\n"+helper+")");
+  return new WebAssembly.Module(Buffer.concat([bytes,
+    ...layout.map(data=>customSection("pulmu:layout",Buffer.from(data)))]));
 }
 
 export function probeSlots(ids,run,windows,audit) {
@@ -53,7 +57,7 @@ export function probeSlots(ids,run,windows,audit) {
     const plan=id.prepare();
     const prepare=()=>({...plan,observe(bytes,wide,max,offer,...rest) {
       return plan.observe(bytes,wide,max,body=>{
-        if (!modules.has(body.module)) modules.set(body.module,instrument(body.wasm));
+        if (!modules.has(body.module)) modules.set(body.module,instrument(body));
         offer({...body,module:modules.get(body.module)});
       },...rest);
     }});
@@ -62,7 +66,7 @@ export function probeSlots(ids,run,windows,audit) {
     bins.fill(0n);
     for (const w of windows) cpu.window(w,w.budget,w.expected,1);
     const m=cpu.metrics();
-    for (const field of ["calls","jit","tier2","repairs","misses","shortBudget"])
+    for (const field of ["calls","jit","tier2","repairs","misses","shortBudget","inputs","outputs"])
       if (m[field]!==audit[index][field]) throw Error(id.name+" probe changed "+field);
     const reads=Array.from(bins.subarray(0,LOCK),Number);
     const writes=Array.from(bins.subarray(FRAME_BYTES/8,FRAME_BYTES/8+LOCK),Number);

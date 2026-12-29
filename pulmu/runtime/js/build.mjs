@@ -76,7 +76,7 @@ export function buildPulmuCompiler(target = "wasm-gc") {
   return Buffer.concat([buildCompilerImage(target), customSection("pulmu.execution", buildPulmuEngine())]);
 }
 
-function customSection(key, bytes) {
+export function customSection(key, bytes) {
   const name = Buffer.from(key);
   const section = Buffer.concat([leb(name.length), name, bytes]);
   return Buffer.concat([Buffer.of(0), leb(section.length), section]);

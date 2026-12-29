@@ -127,7 +127,8 @@ function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit) {
     const channel={...pages,observe(bytes,wide,max,offer,shared,at) {
       return pages.observe(bytes,wide,max,body=>{
         if (name==="fixed" && body.module===original.module)
-          body={...body,module:fixed.module,wasmBytes:fixed.wasmBytes};
+          body={...body,module:fixed.module,wasm:fixed.wasm,wasmBytes:fixed.wasmBytes};
+        else if (!body.wasm) body={...body,wasm:bodies.get(body.module).wasm};
         offer(body);
       },shared,at);
     }};
@@ -315,11 +316,11 @@ function dispatched(module,part,wide,desc,mode,id) {
 function audit(module,part,wide,desc,mode,id,windows) {
   const cpu=bind(module,part,wide,id,desc,true,mode);
   for (const w of windows) cpu.window(w,w.budget,w.expected,1);
-  const {calls,jit,tier2,repairs}=cpu.metrics();
+  const {calls,jit,tier2,repairs,misses,shortBudget,inputs,outputs}=cpu.metrics();
   const count=windows.reduce((n,w)=>n+Number(w.budget),0);
   check(jit===count && tier2===(id.name==="tier1"?0:count) && repairs===0,
     "Dispatcher did not use the prepared "+id.name+" throughout the selected window");
-  return {mode:id.name,calls,jit,tier2,repairs};
+  return {mode:id.name,calls,jit,tier2,repairs,misses,shortBudget,inputs,outputs};
 }
 
 function median(xs) {
@@ -372,7 +373,7 @@ export function compareCycles(rows,windows,{rounds,repeats,warmup}) {
 }
 
 export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode="exclusive",limit=128,rounds=12,repeats=32,warmup=16,
-  extra,costs,save,inspect,compare,arrayWalks=false}={}) {
+  extra,costs,save,inspect,probe,compare,arrayWalks=false}={}) {
   check(!arrayWalks || (compare && pageLoop!==undefined),"Compare array walks on a single page loop");
   check(!compare || (!costs && !inspect),"Compare code generators separately from diagnostic variants");
   check(["exclusive","shared","checked"].includes(mode),"Invalid memory policy");
@@ -425,11 +426,22 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
       rows.push(()=>rename(dispatched(compare,part,wide,desc,mode,id)));
     save?.({candidateTier2:other.wasm.tier2,candidateFixed:other.wasm.fixed});
   }
+  const timing=compareCycles(rows,windows,{rounds,repeats,warmup});
+  const checked=[],slots=[];
+  function verify(compiler,ids,label) {
+    const results=ids.map(id=>audit(compiler,part,wide,desc,mode,id,windows));
+    const name=row=>({...row,mode:label(row.mode)});
+    checked.push(...results.map(name));
+    if (probe) {
+      const run=(id,trace)=>bind(compiler,part,wide,id,desc,trace,mode);
+      slots.push(...probe(ids,run,windows,results).map(name));
+    }
+  }
+  verify(module,variants,key=>key);
+  if (other) verify(compare,other.variants,identify);
   return {mode,wide,candidate,costs:comparison?.stats,head:head.toString(16),site:site.toString(16),counts,ranges,tier1,tier2,fixed,identical,
     instructions:ranges.reduce((n,r)=>n+r.end-r.entry,0),total:part.retired,
-    ...compareCycles(rows,windows,{rounds,repeats,warmup}),
-    audit:[...variants.map(id=>audit(module,part,wide,desc,mode,id,windows)),
-      ...(other?.variants.map(id=>({...audit(compare,part,wide,desc,mode,id,windows),mode:identify(id.name)}))??[])],
+    ...timing,audit:checked,slots:probe?slots:undefined,
     inspection:inspect?.(context),
     native:additional.find(row=>row.native)?.native({rounds,warmup,repeats})};
 }
