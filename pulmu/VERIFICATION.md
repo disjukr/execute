@@ -77,6 +77,11 @@ node dev/bench-pulmu-cycle.mjs --runtime DIR --page-loop 0xec4c50 --lengths 155 
 - x64 Node와 WABT에서 `node dev/profile-pulmu-cycle.mjs NEW_DIR --targets tier2,fixed,stereo --ms 12000 -- --runtime DIR --page-loop 0xec4c50 --lengths 155 --calculation stereo STEREO.json`으로 코드와 PC 표본을 얻는다. 첫 인수는 새 디렉터리이고 `--` 뒤의 옵션은 순환 비교와 같다. `--rounds`, `--warmup`, `--save-wasm`, `--out`은 진단 도구가 지정한다.
 - `wasm/`에 검증한 모듈을 보존하고 실행 복사본에 함수 이름만 추가한다. `proof.json`의 해시로 원본을 대조한다. 시계와 입력 복원 비용이 표본을 가리지 않도록 128회씩 묶어 이전에 달라진 바이트와 전체 레지스터를 매번 복원한다. 매 호출 완료량, 최초 및 묶음 종료 시 프레임·전체 페이지를 검사한다. `v8.txt`와 `profile.log`에서 같은 주소·이름의 컴파일을 찾는다. `report.json`의 `covered`는 최적화 본문 안에서 직접 PC 표본을 얻은 기본 블록의 합이다. 표본이 부족한 블록이나 헬퍼 내부의 시간을 포함하지 않는다. `stackReads`와 `stackWrites`는 프레임 포인터 아래의 실제 접근을 센다. 일부가 컴파일러의 임시 저장소일 수 있다. `explicitBounds`는 V8 x64의 16GiB 경계 상수 비교만 세며 보호된 메모리 접근은 따로 센다. 진단 세션의 소요 시간은 성능 수치로 사용하지 않는다. 로그는 로컬에만 보관한다.
 
+### 배열과 변환
+
+- `node dev/bench-pulmu-cycle.mjs --runtime DIR --array-walks --page-loop 0xeeb710 --lengths 10 --rounds 0 --warmup 0 RECORDING`으로 헬테이커 초기화의 정수 배열 루프를 검사한다. 변환 루프는 `--page-loop 0xeeb740 --lengths 12`다. 실제 PC와 길이는 기록에서 확인한다. 같은 빌드의 후보에만 다중 배열 범위 검사를 적용하고 단독·공유 각각 프레임과 페이지를 확인한다. `candidate`의 `arrayLoops`는 생성한 위치 수다. 기본 게임 실행은 이 옵션을 사용하지 않는다.
+- `private array walks`는 두 ISA에서 전진·후진, 여러 가상 주소로 겹친 저장, 페이지 끝, 읽기·쓰기 권한, 주소 순환, 예산, 실행 코드 별칭과 임대 회수를 검증한다. `leased array walks require`는 재생의 두 조건에서 같은 명령 수와 티어를 확인한다. `single and packed narrowing`과 `direct SSE narrowing`은 변환의 누적 플래그, 마스킹하지 않은 예외, 후속 레인 실패와 상위 레인을 검사한다.
+
 ## 시작 구간의 프로필과 코드 재사용
 
 [실험 도구](../dev/pulmu-reuse.mjs)는 빌드 결과를 메모리에서만 수정한다. 선행 실행은 프로필과 함께 실제 컴파일에 쓰인 코드 바이트와 Wasm을 **로컬 전용** PLM4 팩에 담는다. 게임과 DLL의 코드가 포함되므로 공유·커밋하지 않는다. 직접 생성하고 신뢰하는 디렉터리만 지정한다. 해시는 파일 변조를 인증하는 서명이 아니다.
