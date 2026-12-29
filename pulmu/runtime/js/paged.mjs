@@ -3,7 +3,7 @@ import { pulmuFunctionBits } from "../../tier2/specialize/function-options.mjs";
 import { Compiler, VERSIONED_LOCKS } from "./compiler.mjs";
 import { baselineProfile, bindEngine, keepPage } from "./engine.mjs";
 import { BaselineDemand } from "../../tier1/baseline/demand.mjs";
-import { expandTransfers, extendBoundaries, orderTransfers, TransferDemand } from "../../tier2/trace/demand.mjs";
+import { expandTransfers, extendBoundaries, internalCall, orderTransfers, TransferDemand } from "../../tier2/trace/demand.mjs";
 import { PathCandidates, pathShape, pathSource, pricePath, replacePath } from "../../tier2/promotion/candidates.mjs";
 import { FRAME_BYTES, PC, CODE_SELECTORS, DATA_BASES, STOP, FAULT, LOCK, LOCK_MASK } from "./flat.mjs";
 
@@ -1479,7 +1479,7 @@ export class PagedCpu {
         const key = word & 4095;
         const pc = regional ? entry.blocks[key] : (start & MASK) + BigInt(key);
         if (pc === undefined || !members.has(pc) ||
-            ((pc === a || pc === b) && pc !== start)) return;
+            (one !== two && (pc === a || pc === b) && pc !== start)) return;
         // An owner can be replaced before it has recorded its first
         // trip. Never add counts across generations. The current
         // counter is still the only clock for charging worker delay.
@@ -1496,7 +1496,7 @@ export class PagedCpu {
       });
     };
     collect(one, a);
-    collect(two, b);
+    if (one !== two) collect(two, b);
     const first = rows.get(a), second = rows.get(b);
     if (extra && first?.visits >= 4096 && second?.visits >= 4096) {
       const borrow = pc => {
@@ -1540,12 +1540,12 @@ export class PagedCpu {
   // before sending a multi-page job. This is only a negative filter.
   // The compiler must still decode the actual instruction stream and
   // prove the direct call and both return sites.
-  #relativeCall(site, callee) {
+  #callTarget(site, direct = false) {
     const at = BigInt.asUintN(32, site - 5n);
     const bytes = this.#regions.get(at & MASK)?.code, offset = Number(at & 4095n);
-    if (!bytes || offset + 5 > bytes.length) return false;
+    if (!bytes || offset + 5 > bytes.length || (direct && bytes[offset] !== 0xe8)) return;
     const delta = new DataView(bytes.buffer, bytes.byteOffset + offset + 1, 4).getInt32(0, true);
-    return delta === Number(BigInt.asIntN(32, callee - site));
+    return BigInt.asUintN(32, site + BigInt(delta));
   }
 
   // A private job can reuse both baselines' public boundaries. The
@@ -1555,9 +1555,12 @@ export class PagedCpu {
     const pages = this.#options.pages;
     if (!pages?.callLoops || !this.#offload || this.#options.soleThread ||
         this.#options.shared !== VERSIONED_LOCKS || one.tier !== 1) return;
+    const internal = one === two;
     const callLoop = !this.#longMode && (a & MASK) !== (b & MASK) && roots?.length <= 128 &&
-      (this.#relativeCall(a, b) || this.#relativeCall(b, a));
-    let path, extra, pairCount, counts, evidence;
+      (internal ? this.#callTarget(b, true) === a : this.#callTarget(a) === b || this.#callTarget(b) === a);
+    if (internal && (!callLoop || !pages.hotPaths || !one.observer)) return;
+    const lookup = pc => this.#regions.get(pc & MASK)?.entries.get(pc);
+    let path, extra, pairCount, counts, evidence, interior;
     const planning = pages.hotPaths && one.observer && two.observer;
     const beginAnalysis = planning && performance.now();
     const pool = planning && (this.#candidates ??= new PathCandidates());
@@ -1570,7 +1573,24 @@ export class PagedCpu {
       const {rows, starts} = this.#transferRows(a, b, one, two, extra, required);
       evidence = rows;
       const first = rows.get(a), second = rows.get(b);
-      if (first && second) {
+      if (internal) {
+        // Recheck live evidence on every retry. Never treat the private
+        // continuation as a second binding or a removed dispatch.
+        interior = internalCall(rows, one, site => this.#callTarget(site, true), lookup, b);
+        if (interior?.head !== a) return;
+        counts = [first, second];
+      } else if (first && second) {
+        if (this.#options.internalCalls && !this.#longMode &&
+            pulmuFunctionBits(this.#options.fpFunctions, false, true)) {
+          for (const owner of [one, two]) {
+            if (owner.internalCall) continue;
+            const offer = internalCall(rows, owner, site => this.#callTarget(site, true), lookup);
+            if (!offer) continue;
+            const {head, site} = offer;
+            owner.internalCall = true;
+            this.#singleEntry(head, site, owner, owner, [...new Set([head, site, ...owner.blocks])]);
+          }
+        }
         counts = [first, second];
         const demand = this.#pathDemand ??= new TransferDemand();
         path = demand.path(first, second, [...rows.values()],
@@ -1616,7 +1636,7 @@ export class PagedCpu {
     const functions=this.#options.fpFunctions;
     if (!this.#longMode && functions && pulmuFunctionBits(functions,path,callLoop))
       message.fpFunctions=functions;
-    const crosses = counts ? Math.min(counts[0].visits, counts[1].visits) : 0;
+    const crosses = interior?.votes ?? (counts ? Math.min(counts[0].visits, counts[1].visits) : 0);
     const pending = pool && pool.start(a, b, one, two, roots.length, crosses, evidence, roots);
     if (pool && !pending) return;
     if (pairCount) message.pairCount = pairCount;
@@ -1645,14 +1665,16 @@ export class PagedCpu {
       ++this.#paths.pathRequested;
       this.#paths.pathInputs += roots.length;
     }
+    const current = pc => pending && !internal ? pathSource(lookup(pc)) : lookup(pc);
+    // Only the public head must still be bound for an interior call.
+    // Borrowed public labels are checked for both kinds of proposal.
+    const live = () => {
+      if (current(a) !== one || (!internal && current(b) !== two)) return false;
+      if (extra) for (const [entry, pc] of extra) if (lookup(pc) !== entry) return false;
+      return true;
+    };
     this.#compileRegion(origin, chunks, message, result => {
-      const lookup = pc => this.#regions.get(pc & MASK)?.entries.get(pc);
-      const current = pc => pending ? pathSource(lookup(pc)) : lookup(pc);
-      if (current(a) !== one || current(b) !== two) return pool && pool.stale(pending);
-      // The code snapshots are checked by compileRegion. Also drop
-      // stale evidence if a borrowed public binding changed in flight.
-      if (extra) for (const [entry, pc] of extra)
-        if (this.#regions.get(pc & MASK)?.entries.get(pc) !== entry) return pool.stale(pending);
+      if (!live()) return pool && pool.stale(pending);
       // Only the head changes. All side exits and all pre-existing
       // interior entry points retain their exact baseline bindings.
       const head = BigInt.asUintN(this.#longMode ? 64 : 32, origin + result.starts[0]);
@@ -1666,16 +1688,21 @@ export class PagedCpu {
         // live endpoint can report work spent since this request.
         const used = (entry,row) => Number(entry.observer.read(row.index)&0xffffffffn)-row.live;
         const left = used(one,counts[0]), right = used(two,counts[1]);
-        spent = lookup(a)!==one ? right : lookup(b)!==two ? left : Math.min(left,right);
+        spent = internal ? Math.min(left,right) :
+          lookup(a)!==one ? right : lookup(b)!==two ? left : Math.min(left,right);
       }
       if (pending) {
         const shape = pathShape(result.module, roots);
         if (!shape || shape.head !== head || !layout || spent < 0) return;
-        const quote = pricePath(shape,lookup,layout,a,b,path?.hit,pending.seed.branches);
         const remaining = Math.max(0,Math.min(262144,3*pending.seed.crossings)-spent);
+        if (internal && (!remaining || !shape.closed || head !== a || !shape.labels.has(b))) return;
+        // One region already owns both endpoints. Give the trial no
+        // credit for removing a dispatch and no right to evict peers.
+        const quote = internal ? {ends:new Map(), gain:0} :
+          pricePath(shape,lookup,layout,a,b,path?.hit,pending.seed.branches);
         const setup = launched-beginAnalysis + (compileMs ?? path?.forecast.costMs ?? 0) +
           (path?.penalty ?? 0) + (this.#pathDemand?.linkCost() ?? 0.1);
-        displaced = replacePath(quote,remaining,setup,result.wasmBytes);
+        displaced = internal ? [] : replacePath(quote,remaining,setup,result.wasmBytes);
         if (!displaced) {
           if (path) this.#pathDemand.settle(compileMs,0,performance.now()-launched,path.blocks);
           return;
@@ -1721,9 +1748,7 @@ export class PagedCpu {
         const width = this.#longMode ? 64 : 32;
         let missing;
         if (rejected?.missing?.length) {
-          const lookup = pc => this.#regions.get(pc & MASK)?.entries.get(pc);
-          if (pathSource(lookup(a)) !== one || pathSource(lookup(b)) !== two ||
-              (extra && [...extra].some(([entry,pc]) => lookup(pc) !== entry))) {
+          if (!live()) {
             pool.stale(pending);
           } else {
             missing = rejected.missing.map(delta => BigInt.asUintN(width,origin+delta));

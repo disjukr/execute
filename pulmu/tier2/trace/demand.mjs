@@ -1,4 +1,28 @@
 // SPDX-License-Identifier: MIT
+// A direct call can disappear from the dispatcher's crossing samples
+// when a baseline already includes its continuation. Look for a real
+// return vote inside that region. Its target names the continuation,
+// not a second public binding. Only the callee can become a new head.
+// Decoding and proving the closed cycle still belong to the compiler.
+export function internalCall(rows,owner,callee,lookup,requiredSite) {
+  if (!owner.edges || owner.joining || owner.rejectedPeer!==undefined) return;
+  let best;
+  for (const row of rows.values()) {
+    const site=row.target;
+    if (site===undefined || row.owner!==owner || row.visits<4096) continue;
+    if (requiredSite!==undefined && site!==requiredSite) continue;
+    const at=rows.get(site);
+    if (at?.owner!==owner || at.visits<4096) continue;
+    const head=callee(site);
+    if (head===undefined || (head&-4096n)===(site&-4096n)) continue;
+    const to=rows.get(head);
+    if (to?.owner!==owner || to.visits<4096 || lookup(head)!==owner) continue;
+    const votes=Math.min(row.visits,at.visits,to.visits);
+    if (!best || votes>best.votes) best={head,site,votes};
+  }
+  return best;
+}
+
 // A seed can enter a callee whose return reaches a different
 // baseline. Use only observed destinations as discovery hints. Bound
 // both failed lookups and additional owners, including cyclic chains.

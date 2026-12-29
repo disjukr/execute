@@ -140,6 +140,9 @@ export class PathCandidates {
     // re-reads the owners, live counters and actual code generation.
     this.#changed.delete(seed);
     this.#waiting.delete(seed);
+    // The private continuation can share its owner with the head.
+    // Remember the anchor address alone while another job is busy.
+    seed.internal=one===two ? a : undefined;
     seed.waitingFor=roots;
     let concurrent=0;
     for (const job of this.#pending) {
@@ -227,6 +230,14 @@ export class PathCandidates {
     for (const seed of changed) {
       if (!this.#records.has(seed)) continue;
       const {a,b}=seed;
+      if (seed.internal!==undefined) {
+        const head=seed.internal, site=head===a?b:a;
+        const owner=lookup(head);
+        if (owner?.tier===1 && owner.observer && owner.edges && owner.rejectedPeer===undefined &&
+            owner.blocks?.includes(head) && owner.blocks.includes(site))
+          submit(head,site,owner,owner);
+        continue;
+      }
       const one=pathSource(lookup(a)),two=pathSource(lookup(b));
       if (!one?.observer || !two?.observer || one===two || one.run===two.run ||
           !one.blocks || !two.blocks || one.rejectedPeer!==undefined || two.rejectedPeer!==undefined) continue;
