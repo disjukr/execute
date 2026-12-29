@@ -161,6 +161,8 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [생성기](compiler/backend/wasm/float_leaf.mbt)는 제어 워드와 누적 PE, TOP 0과 빈 태그, 주소·권한·비겹침과 버전, 원래 값의 범위와 정확한 단정도 변환, 선택한 반환까지의 예산을 검사한다. 쓰기 권한을 확보하고 읽은 버전이 일치할 때만 최종 스택 바이트와 CPU 상태를 반영한다. 조건이 깨지면 원래 진입의 정밀 경로를 사용한다.
 - [실행 검사](../lib/tests/pulmu-moonbit.mjs) `Whole x87`은 예산, 제어·상태어, 부호 있는 0과 범위 경계, 비정상 입력, 포인터 별칭, 읽기와 쓰기의 세대 충돌 및 중단 후 재개를 대조한다. [재생 검사](../lib/tests/pulmu-replay.mjs) `whole function replay`는 두 길이의 호출에서 완료와 중단 시 프레임·메모리·예산, T1과 고정 경로 바이트를 확인한다.
 - [재생 도구](../dev/bench-pulmu-cycle.mjs)의 A01 022·032 녹화에 `--page-call 0x9b73d0,0x9b74ac,0x9b757e --lengths 36,57,78,99,124,143 --calculation vector --float-functions --limit 128`을 사용한다. `--memory exclusive`와 `--memory shared` 각각에서 시간 측정과 별도로 `--check-cuts --slots`를 검사하고 `--float-functions` 대신 `--count-functions`로 실제 완료를 센다. [실험 기록](PROGRESS.md#vector-leaf-253).
+- 같은 녹화와 Tier 1에서 수집한 `--loop-profile FILE --leaf-site 0x569a92`를 지정하고 `--lengths 57,78,99,124,143`로 제한한다. [일반 경로](tier2/trace/hot_path.mbt)가 진입 시 검사하는 호출자 예산을 포함해 38명령이 필요하다. [비교 도구](bench/leaf.mjs)는 36명령 호출처럼 양쪽이 같은 예산으로 실행할 수 없는 입력을 거부한다. [관측과 프레임 비교](PROGRESS.md#vector-entry-254).
+- 실험용 `jit.fpFunctions`를 켜면 비동기 컴파일 중인 PE32 경로에서 전체 함수 본문을 시도한다. `"count"`는 상세 추적에서 반환까지 완료한 횟수를 `functionCommits`로 기록한다. [워커 검사](../lib/tests/pulmu-workers.mjs)에서 일반 작업·함수 작업·계측 작업의 분리와 실행 모드 검증을 확인한다. 기본값은 꺼져 있다.
 
 ### 비용 분해와 V8 진단
 
