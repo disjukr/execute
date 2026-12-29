@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-/// A window starts at an actual loop entry. Every moving address
-/// advances by the same absolute stride, possibly in reverse. Room
-/// measures byte positions including the current one. It is bounded
-/// by the first page end and the first possible new physical alias.
+/// A window starts at an actual loop entry. With a common absolute
+/// stride we can minimize remaining byte positions directly. With
+/// mixed strides take the minimum number of complete iterations.
+/// Both counts include the current one. The first page end or
+/// possible new physical alias terminates the window.
 priv struct LoopWindow {
   done : Int32
   room : Int32
-  stride : Int32
+  step : Int32
+  trips : Bool
 }
 
 ///|
@@ -22,17 +24,18 @@ fn Code::loop_window(
     return None
   }
   let mut stride = 0
+  let mut trips = false
   for span in plan.spans {
     if span.stride != 0 {
       if stride != 0 && stride != span.stride.abs() {
-        return None
+        trips = true
       }
       stride = span.stride.abs()
     }
   }
   guard stride > 0 else { return None }
   let done = c.slot(scratch)
-  Some({ done, room: done + 1, stride, })
+  Some({ done, room: done + 1, step: if trips { 1 } else { stride }, trips, })
 }
 
 ///|
@@ -43,6 +46,20 @@ fn Code::loop_room(
 ) -> Unit {
   if span.stride != 0 {
     c.range_bytes(span.high - span.low, span.stride, MOVE_ADDRESS)
+    if w.trips {
+      // The first element fits. Only its successors are spaced by
+      // the stride. This also works for a partial stride at the end
+      // and for a backwards walk starting at the first page byte.
+      let stride = span.stride.abs()
+      if stride > 1 {
+        c.lit(1UL)
+        c.op(0x7d)
+        c.lit(stride.to_uint64())
+        c.op(0x80)
+        c.lit(1UL)
+        c.op(0x7c)
+      }
+    }
     c.tee(TARGET)
     c.get(w.room)
     c.get(TARGET)
@@ -97,10 +114,10 @@ fn Code::loop_advance(
   c.lit(plan.count.to_uint64())
   c.raw(b"\x54\x0d\x00")
   c.get(w.room)
-  c.lit(w.stride.to_uint64())
+  c.lit(w.step.to_uint64())
   c.raw(b"\x58\x0d\x00")
   c.get(w.room)
-  c.lit(w.stride.to_uint64())
+  c.lit(w.step.to_uint64())
   c.op(0x7d)
   c.set(w.room)
   for i, span in plan.spans {

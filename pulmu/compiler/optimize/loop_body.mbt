@@ -164,7 +164,7 @@ pub fn loop_body(
 ) -> LoopBody? {
   guard block.successors.contains(block.pc) &&
     block.steps.any(s => s.nodes.any(n => n is FloatEval(_, _, _, _, _, _))) &&
-    array_walk(block.steps, partial=true) is Some(walk) &&
+    walk_spans(block.steps, true, true) is Some(walk) &&
     region_graph([{ ..block, root: true, }], [walk.parts], []) is Some(g) else {
     return None
   }

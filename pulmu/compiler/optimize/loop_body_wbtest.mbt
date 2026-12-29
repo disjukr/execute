@@ -1,6 +1,18 @@
 // SPDX-License-Identifier: MIT
 
 ///|
+test "the loop body retains separate strides without giving the byte walk a mixed plan" {
+  let code = b"\x0f\xbf\x06\x0f\xbf\x56\x02\x01\xd0\x0f\x57\xc0\xf3\x0f\x2a\xc0\xf3\x0f\x11\x07\x48\x83\xc6\x0c\x48\x83\xc7\x04\xff\xc9\x75\xe0"
+  let head = ssa_block(0UL, code, [0UL, 32UL], long_mode=true)
+  assert_true(array_walk(head.steps, partial=true) is None)
+  let body = loop_body(head).unwrap()
+  assert_eq(body.count, 10)
+  assert_eq(body.spans.map(s => s.stride), [12, 4])
+  assert_eq(body.reads.length(), 2)
+  assert_eq(body.stores.length(), 1)
+}
+
+///|
 test "loop body forwards a covered high word and rejects a partial overlap" {
   let suffix = b"\x41\x0f\xbf\x04\x4a\x0f\x57\xc0\xf3\x0f\x2a\xc0\xf3\x0f\x59\xc1\xf3\x0f\x11\x03\x48\x83\xc3\x04\x83\xed\x01\x75\xda"
   let good = b"\x48\x8b\x06\x48\x01\x07\x8b\x4f\x04" + suffix

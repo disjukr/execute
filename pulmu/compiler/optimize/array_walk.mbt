@@ -87,6 +87,18 @@ pub fn array_walk(
   steps : Array[@ir.Step],
   partial~ : Bool = false,
 ) -> ArrayWalk? {
+  walk_spans(steps, partial, false)
+}
+
+///|
+/// The pointer-walk backend counts bytes and needs one common
+/// absolute stride. A Region SSA loop advances each span separately
+/// and bounds its inner loop by the shortest remaining trip count.
+fn walk_spans(
+  steps : Array[@ir.Step],
+  partial : Bool,
+  independent : Bool,
+) -> ArrayWalk? {
   guard steps.length() >= 4 &&
     steps.length() <= (if partial { 192 } else { 20 }) &&
     steps.any(s => !s.stores.is_empty()) else {
@@ -198,8 +210,10 @@ pub fn array_walk(
         return None
       }
       if advance != 0 {
-        guard distance == 0 || distance == advance.abs() else { return None }
-        distance = advance.abs()
+        guard independent || distance == 0 || distance == advance.abs() else {
+          return None
+        }
+        distance = distance.max(advance.abs())
       }
       let rights = if update { 3 } else if write { 2 } else { 1 }
       let mut at = -1
