@@ -150,6 +150,11 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [Wasm 생성](compiler/backend/wasm/loop_vectors.mbt)은 입력 폭과 주소 검사를 유지하고 레인 순서대로 변환·산술을 수행한다. [실행 검사](../lib/tests/pulmu-moonbit.mjs) `Region SSA loop commits`에서 3·4·5개 출력, 미정렬과 페이지 경계, 공유 충돌, 단독 매핑, 정밀도 가드, 최종 XMM과 예산을 대조한다.
 - [보간 재생](#단일-헤더의-region-ssa-본문과-정밀-재개)에 `--loop-pass slp --loop-baseline window` 또는 `--loop-pass slp-carry --loop-baseline carry`를 추가한다. 같은 컴파일러에서 두 모듈을 저장해 `--targets tier2,candidateTier2,stereo`로 [V8 진단](#비용-분해와-v8-진단)이 가능하다. 시간 측정과 진단은 분리한다. [결과](PROGRESS.md#loop-slp-252).
 
+### 보간의 실제 자동 승급 확인
+
+- [단일 헤더 승급](runtime/js/paged.mjs)에 실험 옵션 `loopBodies: "window"`를 지정한다. [페이지 검증을 재사용하는 본문](#페이지-안의-순환-묶음)을 생성할 수 있는 헤더만 설치한다. `count-window`에서는 Wasm 인스턴스의 `q.value`로 일반 경로와 분리해 성공한 반복을 센다. 계수는 진단에서만 사용한다.
+- 헬테이커에서 155명령 보간 헤더의 요청·설치·첫 실행과 평가 뒤 유지, 첫 퍼즐과 두 차례 이동 이후의 누적 완료를 확인했다. A01은 대상 밖인 PE32 회귀 대조군이다. 두 게임에서 같은 컴파일러로 프로필을 매번 비우고 네 쌍씩 교차 비교했다. [수치와 적용 판정](PROGRESS.md#loop-window-games-252).
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
