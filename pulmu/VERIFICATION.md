@@ -166,6 +166,13 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 
 - [두 게임 비교](PROGRESS.md#vector-games-255)는 `paths` 자동 승급에서 함수 옵션만 바꾸고 `installedLoops`의 진입점·형태·용량·시각을 대조한다. 별도의 `"count"` 추적에서 `pulmu.json`의 `functionCommits`와 주행 중 [진입점별 CPU 표본](../dev/pulmu-body-times.mjs)을 확인한다. 설치 로그만으로 완료 횟수를 추정하지 않는다.
 
+### 객체 순회와 x87 호출을 한 루프로 실행
+
+- [경로 복원](tier2/trace/hot_path.mbt)과 [호출부 분석](compiler/optimize/float_prefix.mbt)은 기존 Tier 1 관측에서 직접 호출과 복귀 지점이 닫힌 PE32 순환을 찾는다. 복귀 뒤 한 경로나 한 번의 분기·합류를 거쳐 같은 호출에 도달할 때만 다음 노드와 스택 인자를 피호출자의 값에 연결한다. 분석 예산 안에서 피호출자의 모든 반환을 확인해야 한다.
+- [생성기](compiler/backend/wasm/float_leaf.mbt)는 반복마다 실제로 선택한 경로의 명령 수와 예산, 가정, 페이지 권한, 주소 별칭과 세대를 확인한다. 같은 스택 워드를 읽는 연산에는 이미 계산한 값을 전달하고 호출이 남길 최종 바이트를 보존한다. 첫 CALL에서 시작한 경우 이미 수행한 이전 판정을 다시 실행하지 않는다. 복귀 레이블은 호출을 끝낸 **같은 실행**에서만 다시 진입할 수 있다.
+- [분석 검사](compiler/optimize/float_prefix_wbtest.mbt)와 [재생 검사](../lib/tests/pulmu-replay.mjs)의 `an observed caller`는 두 반환, 두 진입점, 도중에 깨진 수치 가정, 덮어쓴 반환 주소, 입력과 실제 스택의 별칭 및 세대 변경을 검사한다. [워커 검사](../lib/tests/pulmu-workers.mjs)의 `PE32 function jobs`는 일반 경로와 분석·계수용 경로의 요청을 구분한다.
+- [순환 재생](../dev/bench-pulmu-cycle.mjs)에서 A01 022·032·023에 `--lengths 52,53,73,74,94,95,115,116,140,141,159,160 --calculation sweep --inline-functions --limit 128`을 적용한다. 복귀 지점부터 한 순환을 실행하고, 같은 구간을 `--caller-entry 0x9cec52,0x9b73d0,0x9cec60`으로 첫 CALL부터도 비교한다. 매핑별 시간, `--check-cuts --slots`, `--count-functions`는 별도 실행이다. [복구 검증과 직접 Wasm 비교](PROGRESS.md#sweep-caller-259).
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
