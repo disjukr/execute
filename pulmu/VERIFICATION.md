@@ -506,6 +506,14 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [헬테이커](../dev/bench-helltaker.mjs)에 `--engine page=full=DIR --engine desktop=desktop=DIR --rounds 4 --measure 20 --out OUT`을 준다. [A01](../dev/graphics-targets.mjs)은 `--tm-roundtrip --tm-fixed-step --tm-no-notices`와 `--tm-engine full` 또는 `--tm-engine desktop`을 쓴다. 각 게임에서 BD, DB, BD, DB 순서로 새 프로필을 사용한다. 설치 통지, 상세 추적과 카메라 추출은 끈다.
 - [실행 조건](../dev/bench-cpu.mjs)은 B가 명시적 `true`, D가 옵션 생략이다. 두 설정 모두 배포 파일을 그대로 사용한다. 빌드 해시, 실행 파일, 설정, 새 프로필과 매 프레임의 조향을 대조한다. [주행 검사](../dev/compare-trackmania.mjs)에 여덟 개의 `tm.json`을 순서대로 주고, `--check-reference`로 고정 속도·거리와도 비교한다. [이전 네 구성](#selection-square-318)과 [반복 출발](#series-320)은 코드 팩을 끈 측정이다.
 
+<a id="mapping-interval-331"></a>
+
+### 같은 물리 페이지 안에서 읽기 주소가 바뀌는 순환
+
+- [조건](compiler/optimize/float_leaf.mbt)은 PE32의 한 순환에서 항상 검사하는 고정 쓰기 구간 하나다. [생성기](compiler/backend/wasm/leaf_pages.mbt)는 읽기가 처음 성공하면 실제 페이지와 쓰기가 겹치지 않는 쪽에서 허용되는 **읽기 시작 주소**의 하한과 폭을 저장한다. 다음 유효 주소는 32비트 순환 뒤에 검사한다. 두 주소가 같은 물리 페이지를 가리킬 수 있어 가상 페이지 번호만으로 비겹침을 추론하지 않는다.
+- 읽고 있는 매핑의 수명이 끝나거나 처음 진입할 때 이전 범위는 무효다. 유효 범위를 통과해도 값과 동기화 세대는 새로 읽고, 버전이 일치해야만 반영한다. [실행 검사](../lib/tests/pulmu-replay.mjs)의 `count-intervals`에서 캐시가 비었을 때와 상주 페이지, 쓰기 바로 앞·뒤, 한 바이트 겹침, CALL에 의한 입력 변경, 4GiB를 지나 0번 페이지로 이동하는 경우를 검사한다. 공유 경합과 재매핑은 같은 검사의 `verifyReadStripes`와 `verifySecondRead`에서 확인한다.
+- [순환 재생](../dev/bench-pulmu-cycle.mjs)에서 `--cycle-baseline feasible --cycle-pass intervals`로 비교한다. `--check-cuts`와 `--count-functions --count-mappings`는 각각 별도 실행한다. [실측](PROGRESS.md#mapping-interval-331) 후 자동 선택에서는 제외했다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
