@@ -6,7 +6,7 @@
 ;; The pointer table, node fields, stack and lookup pages were checked
 ;; separately on every recorded access. Keep all three PUSH/CALL words
 ;; visible to the test and keep the next motion vector input dynamic.
-(func (export "f") (param i64 i64 i64 i64) (param $budget i64) (result i64)
+(func $sweep (param i64 i64 i64 i64) (param $budget i64) (result i64)
   (local $sp i32) (local $s i64) (local $index i32) (local $node i32)
   (local $done i64) (local $steps i64)
   ;; An in-flight CALL already has a verified return address in memory.

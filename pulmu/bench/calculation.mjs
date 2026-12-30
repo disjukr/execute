@@ -25,11 +25,15 @@ const calculations={
   scan:{wide:true,lengths:[7],reads:{record:8},writes:{}},
   fill:{wide:false,lengths:[1],reads:{},writes:{fillPage:1}},
 };
-function source(name) {
+function source(name,consumer=false) {
   const read=file=>readFileSync(new URL("./"+file+".wat",import.meta.url),"utf8");
   if (name==="bounds") return ["extended","vector","bounds"].map(read).join("\n");
-  if (name==="vector" || name==="sweep")
-    return [read("extended"),read("vector"),name==="sweep"?read(name):'(export "f" (func $vector))'].join("\n");
+  if (name==="vector" || name==="sweep") {
+    const parts=[read("extended"),read("vector")];
+    if (name==="sweep") parts.push(read(name),consumer?read("sweep-call"):'(export "f" (func $sweep))');
+    else parts.push('(export "f" (func $vector))');
+    return parts.join("\n");
+  }
   return name==="plane" || name==="overlap"?read("extended")+"\n"+read(name):read(name);
 }
 const normal=x=>Number.isFinite(x) && (x===0 || Math.abs(x)>=2**-126);
@@ -272,7 +276,8 @@ function compute(context,name,layout,file,exposure) {
   const {env,pages,maximum,frame}=data;
   const proof=addressProof(part,pages,layout);
   const face=name==="triangle",bounds=name==="bounds";
-  const body=face?projectedFace():exposure?publication(source(name),exposure.flags,exposure.late):source(name);
+  const shifted=name==="sweep" && context.consumer!==undefined;
+  const body=face?projectedFace():exposure?publication(source(name),exposure.flags,exposure.late):source(name,shifted);
   const spec=[];
   if (face) spec.push(...projectionLayout(part,head));
   const sweep=name==="sweep",vector=name==="vector";
@@ -299,10 +304,24 @@ function compute(context,name,layout,file,exposure) {
       const fn=sweep?callee:head;
       const exits=[fn+0xdcn,fn+0x1aen];
       if (sweep) {
-        for (const {entry,lengths} of windows) {
+        const pc=context.consumer ?? context.caller?.afterReturn ?? head;
+        for (const {entry,lengths,before} of windows) {
+          if (shifted) {
+            const miss=head===pc+4n,setup=miss?17:16,end=entry+lengths[0];
+            // The input is already past TEST and JNZ. Require the actual
+            // incoming edge and one complete CALL, RET and consumer.
+            if (lengths.length!==1 || context.caller || context.via!==pc-14n ||
+                (!miss && head!==pc-0x35n) ||
+                before.subarray(DATA_BASES,DATA_BASES+4).some(Boolean) ||
+                part.pcs[entry]!==head || part.pcs[entry+setup-7]!==context.via ||
+                part.pcs[entry+setup-3]!==pc-5n || part.pcs[entry+setup-2]!==callee ||
+                !exits.includes(part.pcs[end-3]) || part.pcs[end-2]!==pc ||
+                part.pcs[end-1]!==pc+2n || !vectorSteps.includes(lengths[0]-setup))
+              throw Error("Expected one traversal through the result branch");
+            continue;
+          }
           let at=entry;
           for (const n of lengths) {
-            const pc=context.caller?.afterReturn ?? head;
             const first=(atCall || atCallee) && at===entry;
             const setup=first?(atCallee?0:5):part.pcs[at+2]===pc+4n?17:16;
             if (part.pcs[at] !== (first?head:pc) || (setup===16 && part.pcs[at+2]!==pc-0x35n) ||
@@ -313,7 +332,7 @@ function compute(context,name,layout,file,exposure) {
             at+=n;
           }
         }
-        spec.push("(global $head i32 (i32.const "+(context.caller?.afterReturn ?? head)+"))",
+        spec.push("(global $head i32 (i32.const "+pc+"))",
           "(global $callee i64 (i64.const "+callee+"))","(global $atCallee i32 (i32.const "+Number(atCallee)+"))",
           "(global $atCall i32 (i32.const "+Number(atCall)+"))",
           "(global $firstPC i64 (i64.const "+head+"))");
@@ -366,9 +385,9 @@ function compute(context,name,layout,file,exposure) {
         if (done!==n) throw Error("Unexpected "+name+" path length");
         retired+=done;
         if (sweep) {
-          if (frame[PC] !== (context.caller?.afterReturn ?? head))
-            throw Error("Unexpected box return address");
-          const ret=part.pcs[w.entry+Number(retired)-1];
+          const next=shifted?context.consumer+(frame[0]?-0x35n:4n):(context.caller?.afterReturn ?? head);
+          if (frame[PC]!==next) throw Error("Unexpected box return address");
+          const ret=part.pcs[w.entry+Number(retired)-(shifted?3:1)];
           if (frame[0]!==BigInt(ret===callee+0x1aen))
             throw Error("Unexpected box test result at "+ret.toString(16));
         }
