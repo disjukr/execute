@@ -5,21 +5,29 @@
 /// explicitly merges the previous value for high/low byte and word
 /// writes. A 32-bit write in long mode needs no such merge. Keep all
 /// source reads before the simultaneous writes of one instruction.
-fn call_use_def(block : @cfg.Block, flags~ : Bool) -> (Int32, Int32) {
+fn call_use_def(
+  block : @cfg.Block,
+  flags~ : Bool,
+  bank~ : Int32,
+) -> (Int32, Int32) {
   fn eligible(id : Int32) -> Bool {
-    (id >= 0 && id < @ir.PC) || (flags && id >= @ir.CF && id <= @ir.OF)
+    if bank == 0 {
+      (id >= 0 && id < @ir.PC) || (flags && id >= @ir.CF && id <= @ir.OF)
+    } else {
+      id >= bank && id < bank + 32
+    }
   }
   let mut read = 0
   let mut changed = 0
   for step in block.steps {
     step.each_input(id => {
       if eligible(id) {
-        read = read | ((1 << id) & changed.lnot())
+        read = read | ((1 << (id - bank)) & changed.lnot())
       }
     })
     for (slot, value) in step.writes {
       if eligible(slot) && value != slot {
-        changed = changed | (1 << slot)
+        changed = changed | (1 << (slot - bank))
       }
     }
   }
@@ -35,10 +43,11 @@ fn call_use_def(block : @cfg.Block, flags~ : Bool) -> (Int32, Int32) {
 fn call_liveness(
   blocks : Array[@cfg.Block],
   flags~ : Bool = false,
+  bank~ : Int32 = 0,
 ) -> (Int32, Array[Int32]) {
   let n = blocks.length()
   let labels = Map([])
-  let facts = blocks.map(b => call_use_def(b, flags~))
+  let facts = blocks.map(b => call_use_def(b, flags~, bank~))
   let live = FixedArray::make(n, 0)
   let dirty = FixedArray::make(n, 0)
   let exits = []
@@ -83,6 +92,8 @@ priv struct CallSignature {
   results : Array[Int32]
   incoming : Int32
   outgoing : Int32
+  args : Array[CallLane]
+  returns : Array[CallLane]
   mut delayed : ReturnedFlags?
   mut overwrite : Int32
 }
@@ -103,15 +114,21 @@ fn CallSignature::new(incoming : Int32, outgoing : Int32) -> CallSignature {
     results: slots(outgoing),
     incoming,
     outgoing,
+    args: [],
+    returns: [],
     delayed: None,
     overwrite: 0,
   }
 }
 
 ///|
-fn CallGroup::plan_values(group : CallGroup, body : Array[@cfg.Block]) -> Unit {
+fn CallGroup::value_flow(
+  group : CallGroup,
+  body : Array[@cfg.Block],
+  bank : Int32,
+) -> (Int32, Int32, Array[Int32]) {
   let flags = group.mode >= 6
-  let (read, exits) = call_liveness(body, flags~)
+  let (read, exits) = call_liveness(body, flags~, bank~)
   let mut changed = 0
   for mask in exits {
     changed = changed | mask
@@ -120,10 +137,10 @@ fn CallGroup::plan_values(group : CallGroup, body : Array[@cfg.Block]) -> Unit {
   let mut needed = 0
   let uses = []
   for b in group.prefix {
-    produced = produced | call_use_def(b, flags~).1
+    produced = produced | call_use_def(b, flags~, bank~).1
   }
   for i, b in group.members {
-    let (consumed, defined) = call_use_def(b, flags~)
+    let (consumed, defined) = call_use_def(b, flags~, bank~)
     if (i & 1) == 0 {
       produced = produced | defined
     } else {
@@ -133,9 +150,18 @@ fn CallGroup::plan_values(group : CallGroup, body : Array[@cfg.Block]) -> Unit {
   }
   // Values already resident in the frame have no caller store to
   // eliminate. Leave them there until an instruction actually needs them.
-  group.signatures.push(CallSignature::new(read & produced, needed & changed))
+  (read & produced, needed & changed, uses.map(mask => mask & changed))
+}
+
+///|
+fn CallGroup::plan_values(group : CallGroup, body : Array[@cfg.Block]) -> Unit {
+  let (incoming, outgoing, uses) = group.value_flow(body, 0)
+  group.signatures.push(CallSignature::new(incoming, outgoing))
   for consumed in uses {
-    group.signatures.push(CallSignature::new(consumed & changed, 0))
+    group.signatures.push(CallSignature::new(consumed, 0))
+  }
+  if group.mode >= 7 {
+    group.plan_vectors(body)
   }
 }
 

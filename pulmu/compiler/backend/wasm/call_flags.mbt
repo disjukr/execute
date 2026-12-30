@@ -100,7 +100,7 @@ fn CallGroup::return_flags(
 }
 
 ///|
-fn CallSignature::return_words(sig : CallSignature) -> Int32 {
+fn CallSignature::scalar_returns(sig : CallSignature) -> Int32 {
   let extra = match sig.delayed {
     Some(flags) => 1 + flags.captures
     None => 0

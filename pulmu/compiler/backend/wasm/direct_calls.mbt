@@ -211,7 +211,7 @@ fn Code::group_call(c : Code, group : CallGroup) -> Unit {
     // The callee stopped early, changed the return address or lost
     // its generation. Publish the state returned by the callee.
     if group.mode >= 5 {
-      c.publish_results(group.signature(-1), results, 0)
+      c.publish_results(group.signature(-1), results, None)
       c.restore_return_flags(group.signature(-1), results)
     } else {
       c.save(@ir.SP, VALUE + @ir.SP)
@@ -223,9 +223,7 @@ fn Code::group_call(c : Code, group : CallGroup) -> Unit {
   if values {
     // The call edge itself failed. The caller still owns its values.
     if group.mode >= 5 {
-      for slot in group.signature(-1).inputs {
-        c.save(slot, VALUE + slot)
-      }
+      group.signature(-1).each_argument(slot => c.save(slot, VALUE + slot))
     } else {
       c.save(@ir.SP, VALUE + @ir.SP)
       if group.argument >= 0 {
@@ -314,8 +312,13 @@ fn CallGroup::entry(
       code.save(@ir.SP, 6)
     }
   }
+  let base_local = if group.mode >= 5 {
+    group.signature(-1).wrapper_base()
+  } else {
+    5
+  }
   if group.mode >= 5 {
-    code.next_local = 5 + group.signature(-1).return_words().max(1)
+    code.next_local = base_local + group.signature(-1).return_words().max(1)
   } else if values {
     code.raw(b"\x01\x02\x7e")
   } else {
@@ -331,9 +334,9 @@ fn CallGroup::entry(
   if !wide {
     code.raw(b"\xa7\xad")
   }
-  code.set(5)
+  code.set(base_local)
   fn route(pc : UInt64, index : Int32) -> Unit {
-    code.get(5)
+    code.get(base_local)
     let delta = pc - base
     code.lit(if wide { delta } else { delta & 0xffffffffUL })
     code.raw(b"\x51\x04\x40")
@@ -354,8 +357,12 @@ fn CallGroup::entry(
   code.op(0x0b)
   if group.mode >= 5 {
     let wrapper = Code::new()
-    wrapper.op(1)
-    wrapper.uint(code.next_local - 5)
+    if base_local == 6 {
+      wrapper.raw(b"\x02\x01\x7b")
+    } else {
+      wrapper.op(1)
+    }
+    wrapper.uint(code.next_local - base_local)
     wrapper.op(0x7e)
     wrapper.bytes.append(code.bytes)
     wrapper

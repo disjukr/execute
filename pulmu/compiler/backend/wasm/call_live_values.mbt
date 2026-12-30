@@ -7,7 +7,7 @@
 fn CallRole::parameters(role : CallRole) -> Int32 {
   match role {
     Recipient(_) | Consumer => 6
-    Private(sig) => 4 + sig.inputs.length().max(1)
+    Private(sig) => 4 + sig.inputs.length().max(1) + sig.args.length()
     _ => 5
   }
 }
@@ -16,13 +16,18 @@ fn CallRole::parameters(role : CallRole) -> Int32 {
 fn Code::call_type(c : Code, sig : CallSignature) -> Unit {
   c.op(0x60)
   c.uint(Private(sig).parameters())
-  for _ in 0..<Private(sig).parameters() {
+  for _ in 0..<(4 + sig.inputs.length().max(1)) {
     c.op(0x7e)
   }
-  c.uint(1 + sig.return_words())
-  c.op(0x7e)
-  for _ in 0..<sig.return_words() {
+  for lane in sig.args {
+    c.op(lane.kind)
+  }
+  c.uint(1 + sig.scalar_returns() + sig.returns.length())
+  for _ in 0..<(1 + sig.scalar_returns()) {
     c.op(0x7e)
+  }
+  for lane in sig.returns {
+    c.op(lane.kind)
   }
 }
 
@@ -32,26 +37,27 @@ fn Code::live_inputs(c : Code, sig : CallSignature) -> Unit {
     c.with_index(0x20, if i == 0 { 3 } else { 4 + i })
     c.set(VALUE + slot)
   }
+  let base = 4 + sig.inputs.length().max(1)
+  for i, lane in sig.args {
+    c.with_index(0x20, base + i)
+    c.unpack_lane(lane, slot => c.set(VALUE + slot))
+  }
   // A short slice or segment guard can precede the first write.
   // This old value is a recovery input only. Initialize it *before*
   // the independent arithmetic prelude, even when the hot path is
   // guaranteed to replace it.
-  for slot in sig.results {
-    if (sig.incoming & (1 << slot)) == 0 {
+  sig.each_result((_, slot) => {
+    if !sig.takes(slot) {
       c.get(FRAME)
       c.mem(0x29, 3, slot * 8)
       c.set(VALUE + slot)
     }
-  }
+  })
 }
 
 ///|
 fn Code::live_results(c : Code, sig : CallSignature) -> Unit {
-  for slot in sig.inputs {
-    if (sig.outgoing & (1 << slot)) == 0 {
-      c.save(slot, VALUE + slot)
-    }
-  }
+  sig.each_argument(slot => if !sig.gives(slot) { c.save(slot, VALUE + slot) })
   for slot in sig.results {
     c.get(VALUE + slot)
   }
@@ -60,6 +66,9 @@ fn Code::live_results(c : Code, sig : CallSignature) -> Unit {
     for i in 0..<flags.captures {
       c.get(FLAG_COPY + i)
     }
+  }
+  for lane in sig.returns {
+    c.pack_lane(lane, slot => c.get(VALUE + slot))
   }
 }
 
@@ -70,9 +79,7 @@ fn Code::live_results(c : Code, sig : CallSignature) -> Unit {
 fn Code::collect_results(c : Code, sig : CallSignature) -> Int32 {
   let base = c.next_local
   c.next_local += sig.return_words()
-  for i = sig.return_words() - 1; i >= 0; i = i - 1 {
-    c.with_index(0x21, base + i)
-  }
+  c.take_results(sig, base)
   base
 }
 
@@ -81,15 +88,15 @@ fn Code::publish_results(
   c : Code,
   sig : CallSignature,
   base : Int32,
-  except : Int32,
+  except : CallSignature?,
 ) -> Unit {
-  for i, slot in sig.results {
-    if (except & (1 << slot)) == 0 {
+  sig.each_result((i, slot) => {
+    if !(except is Some(other) && other.takes(slot)) {
       c.get(FRAME)
       c.with_index(0x20, base + i)
       c.mem(0x37, 3, slot * 8)
     }
-  }
+  })
 }
 
 ///|
@@ -110,6 +117,9 @@ fn Code::call_arguments(
   for i = 1; i < sig.inputs.length(); i = i + 1 {
     push(sig.inputs[i])
   }
+  for lane in sig.args {
+    c.pack_lane(lane, push)
+  }
 }
 
 ///|
@@ -125,9 +135,9 @@ fn Code::transfer_arguments(
   } else {
     let callee = group.signature(-1)
     // An unconsumed result still belongs to the architectural frame.
-    c.publish_results(callee, base, sig.incoming)
+    c.publish_results(callee, base, Some(sig))
     c.call_arguments(sig, FUEL, slot => {
-      c.with_index(0x20, base + (callee.outgoing & ((1 << slot) - 1)).popcnt())
+      c.with_index(0x20, base + callee.result_offset(slot))
     })
   }
 }
@@ -144,11 +154,10 @@ fn Code::invoke_private(c : Code, sig : CallSignature, index : Int32) -> Unit {
     c.mem(0x29, 3, slot * 8)
   })
   c.with_index(0x10, index)
-  for i = sig.return_words() - 1; i >= 0; i = i - 1 {
-    c.with_index(0x21, 5 + i)
-  }
-  c.publish_results(sig, 5, 0)
-  c.restore_return_flags(sig, 5)
+  let base = sig.wrapper_base()
+  c.take_results(sig, base)
+  c.publish_results(sig, base, None)
+  c.restore_return_flags(sig, base)
 }
 
 ///|
@@ -157,20 +166,35 @@ fn Code::invoke_private(c : Code, sig : CallSignature, index : Int32) -> Unit {
 fn Code::call_contract(m : Code, group : CallGroup) -> Unit {
   m.op(0)
   let flags = group.mode >= 6
-  let size = if flags {
+  let mut size = if flags {
     13 + 6 * group.signatures.length()
   } else {
     11 + 4 * group.signatures.length()
   }
+  let typed = group.mode >= 7
+  if typed {
+    for sig in group.signatures {
+      size += 2 + 2 * (sig.args.length() + sig.returns.length())
+    }
+  }
   m.uint(size)
   m.raw(b"\x09pulmu:abi")
-  m.op(if flags { 2 } else { 1 })
+  m.op(if typed { 3 } else if flags { 2 } else { 1 })
   for sig in group.signatures {
     for mask in [sig.incoming, sig.outgoing] {
       m.op(mask & 255)
       m.op((mask >> 8) & 255)
       if flags {
         m.op(mask >> @ir.CF)
+      }
+    }
+    if typed {
+      for lanes in [sig.args, sig.returns] {
+        m.op(lanes.length())
+        for lane in lanes {
+          m.op(lane.slot)
+          m.op(lane.kind)
+        }
       }
     }
   }

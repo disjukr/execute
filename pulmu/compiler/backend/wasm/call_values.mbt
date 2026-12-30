@@ -10,7 +10,7 @@ priv enum CallRole {
   Sender(Int32)
   Recipient(Int32)
   Consumer
-  Sending(Int32)
+  Sending(CallSignature)
   Private(CallSignature)
 }
 
@@ -25,9 +25,8 @@ fn Code::private_entry(c : Code) -> Bool {
 fn Code::forwarded(c : Code, slot : Int32) -> Bool {
   match c.role {
     Ordinary => false
-    Sending(mask) => slot <= @ir.OF && (mask & (1 << slot)) != 0
-    Private(sig) =>
-      slot <= @ir.OF && ((sig.incoming | sig.outgoing) & (1 << slot)) != 0
+    Sending(sig) => sig.takes(slot)
+    Private(sig) => sig.takes(slot) || sig.gives(slot)
     Sender(reg) => slot == @ir.SP || slot == reg
     Recipient(reg) => slot == @ir.SP || slot == reg || slot == 0
     Consumer => slot == @ir.SP || slot == 0
@@ -77,7 +76,7 @@ fn CallGroup::pick_argument(
 fn CallGroup::role(group : CallGroup) -> CallRole {
   if group.mode >= 5 {
     if group.current >= 0 && (group.current & 1) == 0 {
-      Sending(group.signature(-1).incoming)
+      Sending(group.signature(-1))
     } else {
       Private(group.signature(group.current))
     }

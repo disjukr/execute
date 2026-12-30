@@ -6,8 +6,13 @@ import {existsSync,readFileSync,realpathSync} from "node:fs";
 import {join} from "node:path";
 import {studyModes} from "./pulmu-reuse.mjs";
 import {tier1Assets} from "./pulmu-live.mjs";
+import {pulmuCallPolicies} from "../pulmu/tier2/specialize/function-options.mjs";
 
-const callModes=new Map([["auto-call","call"],["auto-return","return"],["auto-values","values"],["auto-share","values"],["auto-live","live"],["auto-live-share","live"],["auto-flags","flags"],["auto-flags-share","flags"]]);
+const callModes=new Map([["auto-call","call"],["auto-return","return"],["auto-values","values"],["auto-share","values"]]);
+for(const policy of pulmuCallPolicies.slice(4)) {
+  callModes.set("auto-"+policy,policy);
+  callModes.set("auto-"+policy+"-share",policy);
+}
 export const cpuModes=["tier0","sync","module","worker","loop","paths","auto","promote","aot","full","desktop","profile","profile-aot",...callModes.keys(),...studyModes];
 
 // Rotate a balanced Latin square. For an odd number of engines the
