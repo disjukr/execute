@@ -3047,6 +3047,15 @@ pub fn emit(
       closed_region=traced ||
         expanding ||
         prepaid ||
+        // A changed function pointer may even point back at the
+        // calling block. Return the committed PC for dispatch once.
+        (
+          call_group is Some({ indirect: Some(_), current, .. }) &&
+          (
+            (current == 0 && @cfg.call(terminal)) ||
+            (current < 0 && @cfg.returns(terminal))
+          )
+        ) ||
         (
           c.role is Private({ delayed: Some(_), .. }) &&
           @cfg.returns(block.steps[block.steps.length() - 1])

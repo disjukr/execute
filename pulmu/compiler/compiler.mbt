@@ -360,13 +360,14 @@ pub fn compile(
     ((experiments >> 1) & 7) == 5
   // Direct-call groups are separate from a weighted path. One
   // immutable callee graph serves every admitted call and public
-  // entry. No observed prefix can turn an indirect CALL into one.
+  // entry. An indirect CALL requires its own guarded request.
   let prefixed = (experiments & 256) != 0
   // Bits 8..10 already encode prefix and alias count. Leave the
   // original policy encodings intact when extending the experiment.
   let transfer = ((experiments >> 5) & 7) | ((experiments >> 8) & 0xf8)
   let roots = 1 + ((experiments >> 9) & 3)
   let chain = (experiments & 65536) != 0
+  let indirect = (experiments & 131072) != 0
   let mut prefix = []
   let mut aliases = []
   let members = if transfer >= 1 &&
@@ -382,7 +383,11 @@ pub fn compile(
     (experiments & 15) == 0 &&
     product.entries.length() > 1 &&
     region_pages.length() <= 8 {
-    if chain && (prefixed || !(transfer is (1 | 3 | 5))) {
+    if (
+        indirect &&
+        (chain || prefixed || !(transfer is (1 | 2 | 3 | 4 | 5 | 14)))
+      ) ||
+      (chain && (prefixed || !(transfer is (1 | 3 | 5)))) {
       None
     } else if prefixed {
       match @trace.call_prefix(product.entries, region_pages, roots~) {
@@ -398,8 +403,14 @@ pub fn compile(
     } else if roots > 1 {
       None
     } else {
-      @trace.call_members(product.entries, region_pages, chain~)
+      @trace.call_members(product.entries, region_pages, chain~, indirect~)
     }
+  } else {
+    None
+  }
+  // The input entries are released before the Wasm module is built.
+  let prediction = if indirect && members is Some(_) {
+    Some(product.entries[0])
   } else {
     None
   }
@@ -435,7 +446,7 @@ pub fn compile(
     Unmatched => None
   }
   let blocks = match series {
-    _ if (transfer != 0 || chain) && members is None => []
+    _ if (transfer != 0 || chain || indirect) && members is None => []
     _ if independent || members is Some(_) =>
       // A broad leaf can have many tiny conditional arms. Sharing it
       // across callers does not raise the instruction or page limits.
@@ -444,6 +455,7 @@ pub fn compile(
           session.image,
           product.entries[0],
           max_blocks=if members is Some(_) { 32 } else { 20 },
+          exit_calls=indirect,
         ) {
         Some(body) => body
         None => []
@@ -659,6 +671,7 @@ pub fn compile(
             None
           },
           count=(experiments & 16) != 0,
+          indirect=prediction,
           chain~,
           prefix~,
           aliases~,

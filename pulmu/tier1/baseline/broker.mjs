@@ -157,7 +157,7 @@ export function createPulmuBaselineBroker(compile,notify=postPulmuUpdate) {
     const {bytes,longMode,maximum,shared,entries,hints,installed}=request;
     const page=pulmuPageKey(bytes,longMode,maximum,shared);
     const profile=request.advice==="returns" ? "/returns" : request.advice===true ? "/profile" : "";
-    if ((request.directCalls || request.callPrefix || request.callRoots!==undefined || request.callChain!==undefined || request.inlineHeat!==undefined) && !validPulmuCalls(request)) return finish();
+    if ((request.directCalls || request.callPrefix || request.callRoots!==undefined || request.callChain!==undefined || request.indirectCall!==undefined || request.inlineHeat!==undefined) && !validPulmuCalls(request)) return finish();
     if (request.passPlan && !validPulmuPlan(request)) return finish();
     if (request.windows) {
       // The scheduler also checks every byte of the concatenated windows.
@@ -179,7 +179,7 @@ export function createPulmuBaselineBroker(compile,notify=postPulmuUpdate) {
         ? [request.loopBody ? "body-"+request.loopBody : request.callLoop ? "paths" : "path",request.pairCount??0,
           request.weights.join(","),request.advice.join(",")].join("/")
         : request.callLoop ? "loop" : "region";
-      const calls=request.callChain?"/calls-v4-":request.callRoots?"/calls-v3-"+request.callRoots+"-":request.callPrefix?"/calls-v2-":"/calls-v1-";
+      const calls=request.indirectCall?"/calls-v5-":request.callChain?"/calls-v4-":request.callRoots?"/calls-v3-"+request.callRoots+"-":request.callPrefix?"/calls-v2-":"/calls-v1-";
       const variant=request.directCalls ? path+calls+request.directCalls+(request.countPasses?"/count":"")+
         (request.inlineHeat?"/heat-"+request.inlineHeat.join(","):"") :
         request.passPlan ? path+"/select-v1-"+request.passPlan.budget+(request.countPasses?"/count":"") :

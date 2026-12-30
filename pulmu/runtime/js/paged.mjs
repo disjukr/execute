@@ -5,7 +5,7 @@ import { baselineProfile, bindEngine, keepPage } from "./engine.mjs";
 import { BaselineDemand } from "../../tier1/baseline/demand.mjs";
 import { PassDemand } from "../../tier2/promotion/budget.mjs";
 import { passSite, priorPass, passReceipt, recordPass } from "../../tier2/promotion/feedback.mjs";
-import { observedCaller, sharedCallPrefix, sharedCallIndex, expandTransfers, extendBoundaries, internalCall, orderTransfers, TransferDemand } from "../../tier2/trace/demand.mjs";
+import { observedCaller, observedIndirectCaller, sharedCallPrefix, sharedCallIndex, expandTransfers, extendBoundaries, internalCall, orderTransfers, TransferDemand } from "../../tier2/trace/demand.mjs";
 import { PathCandidates, pathShape, pathSource, pricePath, replacePath } from "../../tier2/promotion/candidates.mjs";
 import { FRAME_BYTES, PC, CODE_SELECTORS, DATA_BASES, STOP, FAULT, LOCK, LOCK_MASK } from "./flat.mjs";
 
@@ -1600,15 +1600,23 @@ export class PagedCpu {
     forEachTransfer(one.observer,one.edges?2:1,(word,size,visits,branch,index,_,ret)=>{
       const k=word&4095;
       const pc=one.edges ? one.blocks[k] : (a&MASK)+BigInt(k);
-      if (pc!==undefined) rows.push({pc,size,visits,branch,ret,index});
+      if (pc!==undefined) rows.push({pc,size,visits,branch,ret,index,writes:!!(word&0x10000000)});
     });
-    const offer=observedCaller(page.code,a,b,rows,this.#longMode);
+    let offer=observedCaller(page.code,a,b,rows,this.#longMode);
+    if (!offer && this.#options.indirectCalls && this.#options.directCalls==="adaptive" &&
+        two.tier===1 && two.observer) {
+      const returns=[];
+      forEachTransfer(two.observer,two.edges?2:1,(_word,_size,count,_arm,_i,pc,ret)=>{
+        if (ret && pc!==undefined) returns.push({pc,count});
+      });
+      offer=observedIndirectCaller(a,b,rows,returns);
+    }
     if (!offer) return;
     if (priced) {
       const root=rows.find(r=>r.pc===a);
       const continuation=rows.find(r=>r.pc===offer.site)?.visits;
-      let matching=0;
-      if (two.observer)
+      let matching=offer.matched ?? 0;
+      if (!offer.indirect && two.observer)
         forEachTransfer(two.observer,two.edges?2:1,(_word,_size,count,_arm,_i,target,ret)=>{
           if (ret && target===offer.site) matching+=count;
         });
@@ -1711,8 +1719,11 @@ export class PagedCpu {
       .sort((a,b)=>b.visits-a.visits);
     if (ranked[0]?.bid) ranked.sort((a,b)=>b.bid.forecast.savedMs-a.bid.forecast.savedMs);
     const share=this.#options.shareCallers;
-    if (share) ranked=ranked.filter(row=>!this.#shareCaller(target,owner,body,row));
+    if (share) ranked=ranked.filter(row=>row.indirect || !this.#shareCaller(target,owner,body,row));
     if (!ranked.length) return;
+    // Never mix guarded and static sites in one executable receipt.
+    if (ranked[0].indirect) ranked=ranked.slice(0,1);
+    else if (this.#options.indirectCalls) ranked=ranked.filter(row=>!row.indirect);
     // One adaptive body per destination and code generation. A label
     // covered by that body may still join it above. Later unrelated
     // sites keep their existing links instead of cloning the callee.
@@ -1742,6 +1753,7 @@ export class PagedCpu {
       [target,...sites.map(v=>v.pc),...(sites[0].prefix??[])];
     const request=this.#regionJob(origin,chunks,roots,[],"tier2");
     request.directCalls=this.#options.directCalls;
+    if (sites[0].indirect) request.indirectCall=true;
     if(inlinePulmuCall(request.directCalls))request.inlineHeat=inlineHeatFor(target,body);
     if (sites[0].bid) request.forecast=sites[0].bid.forecast;
     if(plan || sites[0].prefix)request.callPrefix=true;
@@ -2157,8 +2169,8 @@ export class PagedCpu {
     // Only reconnect an edge that the *same live Tier 1 body* already
     // covered. A borrowed label or a recompiled peer is not evidence.
     if (one?.choice && this.#engine.prefixExit(a&MASK,a,b)) {
-      // A changed first arm never reaches the shared CALL. Restore
-      // just this entry. The sibling and its observations stay live.
+      // A changed first arm can miss the CALL, or the CALL can
+      // repeatedly target a different function. Restore just this PC.
       if (this.#restoreBaseline(a&MASK,this.#regions.get(a&MASK),a,one)) {
         ++this.#prefixRestored;
         this.#candidates?.observed(a);
@@ -2419,7 +2431,7 @@ export class PagedCpu {
         if (this.#autoPasses && entry.retry && proposal && !proposal.shape.closed &&
             proposal.shape.spine > 1 && proposal.shape.head === pc && old.blocks.length > 1)
           this.#engine.watchPrefix(base, pc, proposal.shape.blocks[0].steps);
-        if (entry.choice && callers.get(pc).prefix && callers.get(pc).steps)
+        if (entry.choice && (callers.get(pc).prefix || callers.get(pc).indirect) && callers.get(pc).steps)
           this.#engine.watchPrefix(base,pc,callers.get(pc).steps);
       } else {
         const baseline = old.baselines?.get(pc);
@@ -2430,7 +2442,7 @@ export class PagedCpu {
       const sample = this.#note(pc, tier, path ? "path" : "joined", run, size, layout);
       if (sample?.body && entry.completions) sample.body.completions = entry.completions;
       if (sample && callers) {
-        const {visits,site,size,prefix,bid,spent,sponsor,index}=callers.get(pc);
+        const {visits,site,size,prefix,bid,spent,sponsor,index,indirect}=callers.get(pc);
         let choice=entry.choice;
         // Only the first physical caller gets a copy. Other sites
         // still invoke the shared leaf with its selected signature.
@@ -2439,6 +2451,7 @@ export class PagedCpu {
           delete choice.inline;
         }
         sample.callGroup={policy:this.#options.directCalls,target:String(b),site:String(site),size,visits,
+          ...(indirect && {indirect:true}),
           ...(prefix && {via:String(prefix[0]),prefix:prefix.length}),
           ...(bid && {choice,entries:bid.entries,hit:bid.hit,resume:bid.resume,
             spent,expectedNs:bid.extra,...(sponsor && {sponsor})})};

@@ -61,6 +61,7 @@ export function createProcessor(module, core, memory, maximum, location, options
         fpFunctions: options.jit?.fpFunctions ?? false,
         internalCalls: options.jit?.internalCalls ?? false,
         directCalls: options.jit?.directCalls ?? false,
+        indirectCalls: options.jit?.indirectCalls === true,
         priceCalls: options.jit?.priceCalls === true,
         shareCallers: options.jit?.shareCallers === true,
         warmup, follow: "observed", deopt: true, pages: options.jit?.pages, trace: !!trace,

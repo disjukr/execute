@@ -57,6 +57,26 @@ export function observedCaller(code,root,target,rows,wide) {
   return {...best,pc:root,visits:Math.min(first.visits,best.visits),prefix};
 }
 
+// A stable dispatcher pair names the destination, but does not
+// identify the instruction that got there. Require the peer's RET
+// votes to identify a unique continuation in the sending block.
+// The worker must still decode a real indirect CALL ending there.
+export function observedIndirectCaller(root,target,rows,returns) {
+  const first=rows.find(r=>r.pc===root);
+  if(!first?.writes || first.ret || first.branch || !first.size || first.size>64 ||
+      first.visits<4096 || (target&-4096n)===(root&-4096n))return;
+  const last=rows.reduce((end,{pc})=>pc>root && pc<end?pc:end,root+15n*BigInt(first.size));
+  let site,matched=0;
+  for(const {pc,count} of returns) {
+    if(pc<root+BigInt(first.size)+1n || pc>last || (pc&-4096n)!==(root&-4096n))continue;
+    if(site!==undefined && site!==pc)return;
+    site=pc;
+    matched+=count;
+  }
+  if(site===undefined || matched<4096)return;
+  return {...first,site,visits:Math.min(first.visits,matched),matched,indirect:true};
+}
+
 // A common prefix may already contain several public Tier 1 dispatch
 // roots. Reserve at most four entries of that existing graph. Only a
 // separate, observed crossing from each root may later bind its PC.

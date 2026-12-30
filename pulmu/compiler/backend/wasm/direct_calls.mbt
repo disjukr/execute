@@ -12,6 +12,7 @@ pub struct CallGroup {
   priv choice : Array[Int32]
   priv count : Bool
   priv chain : Bool
+  priv indirect : UInt64?
   priv members : Array[@cfg.Block]
   priv prefix : Array[@cfg.Block]
   priv expanded : @trace.InlineLeaf?
@@ -34,6 +35,7 @@ pub fn CallGroup::new(
   members : Array[@cfg.Block],
   count~ : Bool = false,
   chain~ : Bool = false,
+  indirect~ : UInt64? = None,
   prefix~ : Array[@cfg.Block] = [],
   expanded~ : @trace.InlineLeaf? = None,
   aliases~ : Array[UInt64] = [],
@@ -48,6 +50,7 @@ pub fn CallGroup::new(
       mode
     },
     chain,
+    indirect,
     choice: [],
     count,
     members,
@@ -332,7 +335,13 @@ fn Code::group_call(c : Code, group : CallGroup) -> Unit {
   }
   let caller = group.members[i]
   let site = caller.steps[caller.steps.length() - 1]
-  let target = @cfg.fixed_target(site).unwrap()
+  // The actual PC was computed by the original x86 CALL, including
+  // its checked loads and stack write. Only the comparison operand
+  // comes from the selected entry. A miss publishes the committed PC.
+  let target = match group.indirect {
+    Some(pc) => pc
+    None => @cfg.fixed_target(site).unwrap()
+  }
   let values = group.mode >= 4
   if group.chain {
     c.relay_boundary(group)

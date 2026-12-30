@@ -42,6 +42,7 @@ pub fn function_blocks(
   image : @ir.Image,
   entry : UInt64,
   max_blocks~ : Int32 = 20,
+  exit_calls~ : Bool = false,
 ) -> Array[@cfg.Block]? {
   guard entry - image.base < 4096UL else { return None }
   let pages = Map([(image.base, image)])
@@ -55,9 +56,16 @@ pub fn function_blocks(
       observed_block(pages, heads, queue[i], remaining, i == 0) is Some(b) else {
       return None
     }
-    blocks.push(b)
     remaining -= b.steps.length()
     let last = b.steps[b.steps.length() - 1]
+    if exit_calls && @cfg.call(last) {
+      // Do not claim a block containing another CALL. Its incoming
+      // edges return the original block PC and the full live state.
+      // The dispatcher alone is responsible for that entire block.
+      guard i > 0 else { return None }
+      continue
+    }
+    blocks.push(b)
     if @cfg.returns(last) {
       continue
     }
@@ -71,6 +79,10 @@ pub fn function_blocks(
         queue.push(pc)
       }
     }
+  }
+  guard !exit_calls ||
+    blocks.any(b => @cfg.returns(b.steps[b.steps.length() - 1])) else {
+    return None
   }
   Some(blocks)
 }

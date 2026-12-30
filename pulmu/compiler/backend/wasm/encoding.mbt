@@ -918,10 +918,12 @@ fn Code::finish(
   }
   if call_group is Some(group) {
     m.op(0)
-    m.uint(16)
+    m.uint(if group.indirect is Some(_) { 40 } else { 16 })
     m.raw(b"\x0bpulmu:calls")
     m.op(
-      if group.chain {
+      if group.indirect is Some(_) {
+        5
+      } else if group.chain {
         4
       } else if !group.aliases.is_empty() {
         3
@@ -934,6 +936,19 @@ fn Code::finish(
     m.op(group.requested)
     m.op(group.count_sites())
     m.op(crossings)
+    if group.indirect is Some(target) {
+      // The guarded prediction is absent from the caller's bytes.
+      // Bind this response to all three displacements independently
+      // of the label array returned by the worker.
+      let (origin, wide) = self.relocate.unwrap()
+      let mask = if wide { 0xffffffffffffffffUL } else { 0xffffffffUL }
+      for pc in [target, group.members[0].pc, group.members[1].pc] {
+        let delta = (pc - origin) & mask
+        for i in 0..<8 {
+          m.op(((delta >> (8 * i)) & 255UL).to_int())
+        }
+      }
+    }
     if group.adaptive() {
       m.op(0)
       m.uint(15 + group.choice.length())

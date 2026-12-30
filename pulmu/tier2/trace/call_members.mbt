@@ -9,10 +9,14 @@ pub fn call_members(
   entries : Array[UInt64],
   pages : Map[UInt64, @ir.Image],
   chain~ : Bool = false,
+  indirect~ : Bool = false,
 ) -> Array[@cfg.Block]? {
   guard entries.length() >= (if chain { 3 } else { 2 }) && entries.length() <= 5 else {
     return None
   }
+  // A single predicted destination is a separate experiment. The
+  // CALL must still decode to a dynamic PC and store its real return.
+  guard !indirect || (!chain && entries.length() == 2) else { return None }
   let labels = Map([])
   for pc in entries {
     guard !labels.contains(pc) else { return None }
@@ -28,7 +32,8 @@ pub fn call_members(
       is Some(caller) &&
       caller.steps.last() is Some(call) &&
       @cfg.call(call) &&
-      @cfg.fixed_target(call) == Some(target) &&
+      call.event is None &&
+      @cfg.fixed_target(call) == (if indirect { None } else { Some(target) }) &&
       !labels.contains(call.next) else {
       return None
     }

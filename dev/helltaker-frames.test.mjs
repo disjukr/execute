@@ -109,6 +109,15 @@ test("call comparisons change only the private call setting under automatic prom
     assert.equal(result.config.autoSha256,control.config.sha256);
     assert.equal(promotionPolicy(mode),"auto");
   }
+  assert.throws(()=>prepareEngine("i=auto-indirect-share="+dir),/indirect/);
+  writeFileSync(join(files,"run.js"),"options.jit?.directCalls; options.jit?.shareCallers; options.jit?.indirectCalls");
+  const guarded=prepareEngine("i=auto-indirect-share="+dir);
+  const same=prepareEngine("e=auto-adaptive-share="+dir);
+  assert.equal(guarded.config.autoSha256,same.config.autoSha256);
+  assert.notEqual(guarded.config.sha256,same.config.sha256);
+  assert.equal(promotionPolicy("auto-indirect-share"),"auto");
+  assert.equal(guarded.override.get("process-worker.js").toString().replace(" indirectCalls:true,",""),
+    same.override.get("process-worker.js").toString());
   writeFileSync(join(files,"run.js"),"");
   assert.throws(()=>prepareEngine("b=auto-call="+dir),/direct-call/);
 });
