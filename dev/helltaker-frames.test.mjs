@@ -60,6 +60,34 @@ test("puzzle input uses presentation time and keeps verification distinct from t
   assert.throws(()=>movementTimes(result,keys,frames.slice(1)),/ArrowLeft/);
 });
 
+test("call comparisons change only the private call setting under automatic promotion",t=>{
+  const dir=mkdtempSync(join(tmpdir(),"execute-calls-"));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const files=join(dir,"assets");
+  mkdirSync(files);
+  const original="const jit = { pages, baseline, };";
+  writeFileSync(join(files,"process-worker.js"),original);
+  writeFileSync(join(files,"server-worker.js"),"const pulmuManifest = {};");
+  writeFileSync(join(files,"run.js"),"options.jit?.directCalls");
+  const base=prepareEngine("a=auto="+dir);
+  const hashes=new Set([base.config.sha256]);
+  for(const policy of ["call","return"]) {
+    const mode="auto-"+policy;
+    const {override,config}=prepareEngine("b="+mode+"="+dir);
+    assert.equal(promotionPolicy(mode),"auto");
+    assert.equal(config.mode,mode);
+    assert(!hashes.has(config.sha256));
+    hashes.add(config.sha256);
+    assert.deepEqual(override.get("server-worker.js"),base.override.get("server-worker.js"));
+    assert.equal(override.get("process-worker.js").toString()
+      .replace(" directCalls:"+JSON.stringify(policy)+",",""),original);
+    assert.equal(override.size,base.override.size+1);
+  }
+  assert.equal(readFileSync(join(files,"process-worker.js"),"utf8"),original);
+  writeFileSync(join(files,"run.js"),"");
+  assert.throws(()=>prepareEngine("b=auto-call="+dir),/direct-call/);
+});
+
 test("application comparisons separate the model under test from automatic promotion",()=>{
   for (const mode of ["tier0","worker","module","sync","aot"])
     assert.equal(promotionPolicy(mode),false,mode);
