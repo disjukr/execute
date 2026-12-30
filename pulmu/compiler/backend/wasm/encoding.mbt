@@ -826,7 +826,7 @@ fn Code::finish(
     m.op(0)
     m.uint(16)
     m.raw(b"\x0bpulmu:calls")
-    m.op(1)
+    m.op(if group.prefix.is_empty() { 1 } else { 2 })
     m.op(group.mode)
     m.op(group.members.length() / 2)
     m.op(crossings)

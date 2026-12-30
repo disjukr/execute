@@ -820,8 +820,13 @@ pub fn emit(
     }
     for i, block in group.members {
       group.current = i
+      let piece = if i == 0 && !group.prefix.is_empty() {
+        group.prefix
+      } else {
+        [block]
+      }
       let _ = emit(
-        [block],
+        piece,
         maximum,
         optimize=true,
         epoch_global~,
@@ -2658,6 +2663,9 @@ pub fn emit(
       c.op(0x0b)
     }
     let depth = link_depth
+    if call_group is Some(group) {
+      group.mark_call(c, block.pc, terminal)
+    }
     if float_states is Some((_, states)) && c.float_facts is Some(state) {
       states[index] = state
     }

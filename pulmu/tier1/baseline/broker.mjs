@@ -157,7 +157,7 @@ export function createPulmuBaselineBroker(compile,notify=postPulmuUpdate) {
     const {bytes,longMode,maximum,shared,entries,hints,installed}=request;
     const page=pulmuPageKey(bytes,longMode,maximum,shared);
     const profile=request.advice==="returns" ? "/returns" : request.advice===true ? "/profile" : "";
-    if (request.directCalls && !validPulmuCalls(request)) return finish();
+    if ((request.directCalls || request.callPrefix) && !validPulmuCalls(request)) return finish();
     if (request.passPlan && !validPulmuPlan(request)) return finish();
     if (request.windows) {
       // The scheduler also checks every byte of the concatenated windows.
@@ -179,7 +179,7 @@ export function createPulmuBaselineBroker(compile,notify=postPulmuUpdate) {
         ? [request.loopBody ? "body-"+request.loopBody : request.callLoop ? "paths" : "path",request.pairCount??0,
           request.weights.join(","),request.advice.join(",")].join("/")
         : request.callLoop ? "loop" : "region";
-      const variant=request.directCalls ? path+"/calls-v1-"+request.directCalls+(request.countPasses?"/count":"") :
+      const variant=request.directCalls ? path+(request.callPrefix?"/calls-v2-":"/calls-v1-")+request.directCalls+(request.countPasses?"/count":"") :
         request.passPlan ? path+"/select-v1-"+request.passPlan.budget+(request.countPasses?"/count":"") :
         request.fpFunctions ? path+"/fp-"+request.fpFunctions : path;
       const key=[variant,page.key,+!!request.atomicEpoch,layout.join(","),entries.join(","),

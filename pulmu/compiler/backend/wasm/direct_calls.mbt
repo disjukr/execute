@@ -9,6 +9,8 @@ pub struct CallGroup {
   priv mode : Int32
   priv count : Bool
   priv members : Array[@cfg.Block]
+  priv prefix : Array[@cfg.Block]
+  priv mut committed : Int32
   priv pieces : Array[Code]
   priv links : Array[(Int32, Int32, Int32)]
   priv mut current : Int32
@@ -20,8 +22,43 @@ pub fn CallGroup::new(
   mode : Int32,
   members : Array[@cfg.Block],
   count~ : Bool = false,
+  prefix~ : Array[@cfg.Block] = [],
 ) -> CallGroup {
-  { mode, count, members, pieces: [], links: [], current: -1, argument: -1, }
+  {
+    mode,
+    count,
+    members,
+    prefix,
+    committed: -1,
+    pieces: [],
+    links: [],
+    current: -1,
+    argument: -1,
+  }
+}
+
+///|
+/// Another block can reach the same PC through a jump, RET or a
+/// different CALL. Only the decoded site can arm this direct edge.
+/// The marker is local to the current invocation and initially zero.
+fn CallGroup::mark_call(
+  group : CallGroup,
+  c : Code,
+  pc : UInt64,
+  last : @ir.Step,
+) -> Unit {
+  guard group.mode >= 2 &&
+    group.current == 0 &&
+    !group.prefix.is_empty() &&
+    pc == group.members[0].pc &&
+    @cfg.call(last) &&
+    last.next == group.members[1].pc else {
+    return
+  }
+  group.committed = c.next_local
+  c.next_local += 1
+  c.lit(1UL)
+  c.with_index(0x21, group.committed)
 }
 
 ///|
@@ -35,6 +72,14 @@ fn Code::group_edge(
   destination : Int32,
 ) -> Unit {
   c.raw(b"\x02\x40")
+  if destination < 0 && !group.prefix.is_empty() {
+    if group.committed < 0 {
+      c.raw(b"\x0c\x00")
+    } else {
+      c.with_index(0x20, group.committed)
+      c.raw(b"\x50\x0d\x00")
+    }
+  }
   c.get(FUEL)
   c.raw(b"\x50\x0d\x00")
   c.get(FRAME)
@@ -218,7 +263,12 @@ fn CallGroup::entry(
   code.set(5)
   for i, block in group.members {
     code.get(5)
-    let delta = block.pc - base
+    let pc = if i == 0 && !group.prefix.is_empty() {
+      group.prefix[0].pc
+    } else {
+      block.pc
+    }
+    let delta = pc - base
     code.lit(if wide { delta } else { delta & 0xffffffffUL })
     code.raw(b"\x51\x04\x40")
     invoke(first + i)

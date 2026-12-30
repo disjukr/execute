@@ -40,3 +40,48 @@ pub fn call_members(
   }
   Some(members)
 }
+
+///|
+/// The public PC may be the start of a multi-block Tier 1 dispatch.
+/// Entries are [callee, dispatch root, actual calling block, other
+/// observed boundaries...]. All labels stay in one caller page. These
+/// are hints, including those after a RET. The emitter always follows
+/// the committed PC and exits at a missing label.
+pub fn call_prefix(
+  entries : Array[UInt64],
+  pages : Map[UInt64, @ir.Image],
+) -> (Array[@cfg.Block], Array[@cfg.Block])? {
+  guard entries.length() >= 3 && entries.length() <= 34 else { return None }
+  let target = entries[0]
+  let root = entries[1]
+  let caller = entries[2]
+  let page = root >> 12
+  guard target >> 12 != page &&
+    call_members([target, caller], pages) is Some(sites) else {
+    return None
+  }
+  let labels = Map([(sites[1].pc, true)])
+  for i = 1; i < entries.length(); i = i + 1 {
+    let pc = entries[i]
+    guard pc >> 12 == page && !labels.contains(pc) else { return None }
+    labels[pc] = true
+  }
+  let prefix = []
+  let mut left = 192 - sites[0].steps.length() - sites[1].steps.length()
+  for i = 1; i < entries.length(); i = i + 1 {
+    if i == 2 {
+      continue
+    }
+    guard left > 0 &&
+      observed_block(pages, labels, entries[i], left.min(64), i == 1)
+      is Some(block) else {
+      return None
+    }
+    left -= block.steps.length()
+    prefix.push(block)
+  }
+  // The selected CALL is terminal for this Wasm invocation. Other
+  // guest calls in the prefix are ordinary bounded region edges.
+  prefix.push({ ..sites[0], root: false, })
+  Some((sites, prefix))
+}

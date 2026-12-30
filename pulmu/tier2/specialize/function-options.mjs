@@ -57,11 +57,15 @@ export function pulmuPassRequest({longMode,callLoop,hotPath,loopBody,visits,inde
 export const pulmuCallPolicies=Object.freeze(["dispatch","call","return","values"]);
 
 export function validPulmuCalls(job) {
-  const {windows,entries}=job;
+  const {windows,entries,callPrefix}=job;
+  if (callPrefix!==undefined && callPrefix!==true) return false;
+  if (callPrefix && (!(entries?.length>=3 && entries.length<=34) ||
+      typeof entries[1]!=="bigint" || entries[1]>>12n===0n ||
+      entries.slice(2).some(pc=>typeof pc!=="bigint" || pc>>12n!==entries[1]>>12n))) return false;
   return pulmuCallPolicies.includes(job.directCalls) && job.tier==="tier2" &&
     job.shared===2 && job.atomicEpoch===true && typeof job.longMode==="boolean" &&
     windows?.length>0 && windows.length<=8 && windows[0].delta===0n &&
-    entries?.length>=2 && entries.length<=5 && entries[0]>=0n && entries[0]<4096n &&
+    entries?.length>=2 && (callPrefix || entries.length<=5) && entries[0]>=0n && entries[0]<4096n &&
     entries.every(pc=>typeof pc==="bigint") && new Set(entries).size===entries.length &&
     job.edges?.length===0 && !job.advice && !job.weights && !job.hotPath && !job.pairCount &&
     !job.callLoop && !job.loopBody && !job.fpFunctions && !job.passPlan && !job.installed;
@@ -70,12 +74,12 @@ export function validPulmuCalls(job) {
 // Reply labels are signed displacements relative to the callee page.
 // The policy and tracing bit are part of the executable receipt.
 export function validPulmuCallResult(request,module,starts) {
-  const count=request.entries.length-1;
+  const count=request.callPrefix?1:request.entries.length-1;
   if (starts?.length!==2*count+1 || starts[0]!==request.entries[0])return false;
   const sections=WebAssembly.Module.customSections(module,"pulmu:calls");
   if (sections.length!==1 || sections[0].byteLength!==4) return false;
   const [version,mode,sites,counters]=new Uint8Array(sections[0]);
-  return version===1 && pulmuCallPolicies[mode-1]===request.directCalls &&
+  return version===(request.callPrefix?2:1) && pulmuCallPolicies[mode-1]===request.directCalls &&
     count===sites && counters===(request.countPasses?count*2:0);
 }
 

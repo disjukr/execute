@@ -361,7 +361,9 @@ pub fn compile(
   // Direct-call groups are separate from a weighted path. One
   // immutable callee graph serves every admitted call and public
   // entry. No observed prefix can turn an indirect CALL into one.
-  let transfer = experiments >> 5
+  let prefixed = (experiments & 256) != 0
+  let transfer = (experiments >> 5) & 7
+  let mut prefix = []
   let members = if transfer >= 1 &&
     transfer <= 4 &&
     !requested &&
@@ -375,7 +377,17 @@ pub fn compile(
     (experiments & 15) == 0 &&
     product.entries.length() > 1 &&
     region_pages.length() <= 8 {
-    @trace.call_members(product.entries, region_pages)
+    if prefixed {
+      match @trace.call_prefix(product.entries, region_pages) {
+        Some((sites, before)) => {
+          prefix = before
+          Some(sites)
+        }
+        None => None
+      }
+    } else {
+      @trace.call_members(product.entries, region_pages)
+    }
   } else {
     None
   }
@@ -545,8 +557,14 @@ pub fn compile(
     }
   }
   if members is Some(sites) && !blocks.is_empty() {
-    for site in sites {
-      product.starts.push(site.pc)
+    for i, site in sites {
+      product.starts.push(
+        if i == 0 && !prefix.is_empty() {
+          prefix[0].pc
+        } else {
+          site.pc
+        },
+      )
     }
   }
   if measure is Some(mark) {
@@ -616,7 +634,12 @@ pub fn compile(
       byte_fills=(experiments & 1) != 0,
       count_passes=members is None && (experiments & 16) != 0,
       call_group=members.map(sites => {
-        @wasm.CallGroup::new(transfer, sites, count=(experiments & 16) != 0)
+        @wasm.CallGroup::new(
+          transfer,
+          sites,
+          count=(experiments & 16) != 0,
+          prefix~,
+        )
       }),
       pass_budget=if members is Some(_) && !session.image.long_mode {
         5
