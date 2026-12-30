@@ -313,6 +313,7 @@ export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,c
         report.choice=pulmuCallChoice(body.module);
         report.flagRecipes=body.metrics.flagRecipes??0;
         report.recoveryOps=body.metrics.recoveryOps??0;
+        report.flagHelpers=body.metrics.flagHelpers??0;
       }
     }
     if(prepared) {

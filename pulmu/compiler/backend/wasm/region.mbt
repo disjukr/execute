@@ -1508,7 +1508,7 @@ pub fn emit(
   }
   let private_flags = if short_access &&
     call_group is Some(group) &&
-    group.requested == 15 &&
+    group.requested >= 15 &&
     plans is Some(flow) &&
     loop_edges is None &&
     series is None {
@@ -2949,6 +2949,10 @@ pub fn emit(
   }
   let untouched = c.recipes is Some(_) &&
     region is Some({ input_flags: false, .. })
+  let repair = match call_group {
+    Some(group) => c.flag_helper(group)
+    None => None
+  }
   c.recover_flags()
   let mut outputs = 0
   for slot, changed in dirty {
@@ -2985,6 +2989,9 @@ pub fn emit(
   }
   c.save_boundary()
   if call_group is Some(group) {
+    if repair is Some((count, captures, helper)) {
+      c.publish_flags(group, count, captures, helper)
+    }
     c.group_call(group)
   }
   c.get(BUDGET)
@@ -2993,6 +3000,9 @@ pub fn emit(
   c.private_results()
   c.op(0x0b)
   if measure is Some(mark) {
+    if call_group is Some(group) && group.requested >= 16 {
+      mark(116, group.repairs.length())
+    }
     mark(17, hoisted)
     mark(18, pointer_loops)
     mark(28, mixed_blocks)

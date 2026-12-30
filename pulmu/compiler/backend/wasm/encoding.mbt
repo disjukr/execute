@@ -512,7 +512,12 @@ fn Code::finish(
     Some(group) => group.signatures
     None => []
   }
-  types.op(private_type + 2 * values.to_int() + signatures.length())
+  let repair_type = private_type + 2 * values.to_int() + signatures.length()
+  let repairs = match call_group {
+    Some(group) => group.repairs.length()
+    None => 0
+  }
+  types.op(repair_type + repairs)
   types.entry_type()
   let globals_count = self.imported_globals()
   imports.op(imported + 1 + globals_count)
@@ -590,6 +595,17 @@ fn Code::finish(
   for sig in signatures {
     types.call_type(sig)
   }
+  if call_group is Some(group) {
+    for helper in group.repairs {
+      // frame, local tag, and the exact capture bank of this member
+      types.op(0x60)
+      types.op(2 + helper.captures)
+      for _ in 0..<(2 + helper.captures) {
+        types.op(0x7e)
+      }
+      types.op(0)
+    }
+  }
   m.op(1)
   m.payload(types)
   if self.epoch_global {
@@ -638,7 +654,12 @@ fn Code::finish(
       self.bytes[offset] = refs[index].to_byte()
     }
   }
+  let ordinary = helpers.length()
   let extra = if call_group is Some(group) {
+    for helper in group.repairs {
+      helper.install(group, self, main_end, imported + start + helpers.length())
+      helpers.push(helper.body)
+    }
     group.pieces.length() + 1
   } else {
     0
@@ -670,7 +691,11 @@ fn Code::finish(
     m.op(reader_type)
   }
   for i, _ in helpers {
-    m.op(if probe && i == 0 { 0 } else { move_index + 1 })
+    if i >= ordinary {
+      m.op(repair_type + i - ordinary)
+    } else {
+      m.op(if probe && i == 0 { 0 } else { move_index + 1 })
+    }
   }
   for i in 0..<extra {
     if i == 0 &&

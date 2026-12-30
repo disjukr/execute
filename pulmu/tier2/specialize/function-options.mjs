@@ -54,10 +54,10 @@ export function pulmuPassRequest({longMode,callLoop,hotPath,loopBody,visits,inde
 // Private call groups use an ordered list: the shared callee,
 // then each calling block. The compiler derives the continuations.
 // They never share a cache key with ranked paths or a page job.
-export const pulmuCallPolicies=Object.freeze(["dispatch","call","return","values","live","flags","simd","x87","hold","stack","pages","budget","exit","adaptive","lazy"]);
+export const pulmuCallPolicies=Object.freeze(["dispatch","call","return","values","live","flags","simd","x87","hold","stack","pages","budget","exit","adaptive","lazy","cold"]);
 
 export function adaptivePulmuCall(mode) {
-  return mode==="adaptive" || mode==="lazy";
+  return mode==="adaptive" || mode==="lazy" || mode==="cold";
 }
 
 function validCallChain(job) {

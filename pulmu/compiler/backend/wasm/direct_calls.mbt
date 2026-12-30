@@ -18,6 +18,7 @@ pub struct CallGroup {
   priv mut sender : Int32
   priv mut committed : Int32
   priv pieces : Array[Code]
+  priv repairs : Array[FlagHelper]
   priv links : Array[(Int32, Int32, Int32)]
   priv mut current : Int32
   priv mut argument : Int32
@@ -53,6 +54,7 @@ pub fn CallGroup::new(
     sender: -1,
     committed: -1,
     pieces: [],
+    repairs: [],
     links: [],
     current: -1,
     argument: -1,
