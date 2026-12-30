@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { Compiler } from "./compiler.mjs";
+import { pulmuPassBudget, pulmuPassResult, validPulmuPlan } from "../../tier2/specialize/function-options.mjs";
 
 // Keep only the current upload in each of 64 slots. No live guest
 // memory, layout hints or module references are retained. The id is
@@ -44,9 +45,13 @@ export function createPulmuOptimizer(module, {foldRegion = false, pruneStores = 
   extendExit = false, frameCells = false, floatArms = false, loopBodies = false, fpFunctions = false, byteFills = false} = {}) {
   const compiler = new Compiler(module);
   const base = 0x10000000n;
-  return function optimize({ bytes, entries, maximum, longMode, shared, measure, hints, weights, installed,
-    tier: requested, windows, edges, atomicEpoch, inputHash, advice, callLoop, hotPath, pairCount, loopBody,
-    fpFunctions: requestedFunctions }) {
+  return function optimize(job) {
+    const {bytes, entries, maximum, longMode, shared, measure, hints, weights, installed,
+      tier: requested, windows, edges, atomicEpoch, inputHash, advice, callLoop, hotPath, pairCount, loopBody,
+      fpFunctions: requestedFunctions, passPlan} = job;
+    if (passPlan && (!validPulmuPlan(job) || foldRegion || pruneStores || walks || extendExit ||
+        frameCells || floatArms || loopBodies || fpFunctions || byteFills))
+      return {unsupported:true};
     const report = (measure || loopBody) && compiler.measureNext();
     const start = performance.now();
     const width = longMode ? 64 : 32;
@@ -60,7 +65,8 @@ export function createPulmuOptimizer(module, {foldRegion = false, pruneStores = 
     if (windows) {
       const pages = windows.map(({delta,length}) => ({base:at(delta),length}));
       wasm = compiler.compileRegion(bytes, pages, edges.map(at), entries.map(at), maximum,
-        {shared,longMode,atomicEpoch,tier,installed:installed?.map(at),advice,weights,callLoop,hotPath,pairCount,foldRegion,pruneStores,arrayWalks,extendExit,frameCells,floatArms,byteFills,loopBodies:loopBody || loopBodies,
+        {shared,longMode,atomicEpoch,tier,installed:installed?.map(at),advice,weights,callLoop,hotPath,pairCount,foldRegion,pruneStores,arrayWalks,extendExit,frameCells,floatArms,byteFills,
+          passBudget:passPlan && pulmuPassBudget(passPlan),loopBodies:!passPlan && (loopBody || loopBodies),
           fpFunctions:(hotPath || callLoop) && (requestedFunctions ?? fpFunctions)});
     } else {
       cachedSteps=compiler.load(bytes, base, longMode, inputHash);
@@ -79,6 +85,8 @@ export function createPulmuOptimizer(module, {foldRegion = false, pruneStores = 
     if (loopBody && (metrics?.loopBodies!==1 || metrics.blocks!==1))
       return {unsupported:true,elapsed:emitted-start};
     const module = new WebAssembly.Module(wasm);
+    const selection = passPlan && pulmuPassResult(module,passPlan);
+    if (passPlan && !selection) return {unsupported:true,elapsed:performance.now()-start};
     const prepare = tier === 1;
     const built = report && prepare ? performance.now() : 0;
     if (prepare) preparePulmuEntry(module);
@@ -95,6 +103,7 @@ export function createPulmuOptimizer(module, {foldRegion = false, pruneStores = 
       module, starts: windows ? compiler.blocks().map(pc => BigInt.asIntN(width, pc - base))
         : compiler.blocks().map(pc => Number(pc - base)).filter(pc=>pc>=0 && pc<4096),
       tier, deopt: true, wasm, wasmBytes: wasm.length,
+      ...(selection && {selection}),
       // A second subscriber incurs no additional compilation time.
       // Keep the cost estimate for its independent promotion decision.
       elapsed: end - start, compileMs: end - start,

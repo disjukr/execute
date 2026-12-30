@@ -20,7 +20,7 @@ if (interactive) {
   status.hidden=false;
 }
 const policy = target==="tm" && params.has("solo") ? params.get("promotions") : null;
-const promotions = policy===null ? undefined : policy==="loop" || policy==="paths" ? policy : policy==="1";
+const promotions = policy===null ? undefined : policy==="loop" || policy==="paths" || policy==="auto" ? policy : policy==="1";
 const events: {ms: number, kind: string, title?: string}[] = [];
 const output = new TextDecoder();
 const probe = { events, stdout: "", resources:0, resourceBytes:0, files: [] as string[], fontReads: [] as string[],

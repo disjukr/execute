@@ -190,7 +190,7 @@ for (const [name,data] of study?.assets??[]) files.set("assets/"+name,data);
 // Keep the two CPU builds and their on-disk assets unmodified.
 const clockChannel=fixed && randomUUID();
 let loopNotices=false;
-if (fixed && ["loop","paths","worker"].includes(mode)) {
+if (fixed && ["loop","paths","auto","worker"].includes(mode)) {
   const path="assets/run.js",source=files.get(path);
   const run=reportLoopInstall((typeof source==="string"?readFileSync(source):source).toString(),clockChannel);
   if (run) {

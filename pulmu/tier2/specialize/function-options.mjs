@@ -29,3 +29,53 @@ export function pulmuFunctionBits(mode, hotPath, callLoop, page=false) {
     }
   }
 }
+
+// The CPU sends one analysis budget to the compiler. Decoded IR and
+// the actual path determine which proof to attempt. Only a successful
+// proof can change the emitted code. A profile is never a guard.
+const pulmuBudgets = ["", "path", "bounded", "extended", "loop"];
+
+export function pulmuPassBudget(plan) {
+  return plan?.version===1 && typeof plan.reason==="string" && plan.reason.length>0 ?
+    Math.max(0,pulmuBudgets.indexOf(plan.budget)) : 0;
+}
+
+export function pulmuPassRequest({longMode,callLoop,hotPath,loopBody,visits}) {
+  // A cold entry is not a reason to compile its entire containing
+  // function. A hot inner loop may qualify on its own counter.
+  if (!(visits>=2)) return;
+  if (loopBody) return longMode ? {version:1,budget:"loop",reason:"repeated-backedge"} : undefined;
+  if (longMode) return hotPath ? {version:1,budget:"path",reason:"observed-transfer"} : undefined;
+  if (callLoop || hotPath) return {version:1,budget:"extended",
+    reason:callLoop ? "observed-call" : "weighted-path"};
+}
+
+// Disjoint from manual experiments and unprofiled, shared page jobs.
+// The same validation is used on both sides of the compiler broker.
+export function validPulmuPlan(job) {
+  const budget=pulmuPassBudget(job.passPlan);
+  if (!budget || job.tier!=="tier2" || !job.windows?.length || job.shared!==2 ||
+      job.fpFunctions || !job.atomicEpoch) return false;
+  if (budget===4) return !!(job.longMode && job.loopBody===true &&
+    !job.hotPath && !job.callLoop && job.windows.length===1 &&
+    job.entries.length===1 && !job.edges.length && job.weights?.length===1);
+  return !job.loopBody && (budget===1 || !job.longMode) &&
+    !!(job.hotPath || (job.callLoop && !job.longMode));
+}
+
+// Check the generated receipt against the request when installing a
+// worker result. The code uses the usual public PC and deopt ABI.
+export function pulmuPassResult(module,plan) {
+  const sections=WebAssembly.Module.customSections(module,"pulmu:passes");
+  if (sections.length!==1 || sections[0].byteLength!==5) return;
+  const [version,budget,facts,attempt,actual]=new Uint8Array(sections[0]);
+  if (version!==1 || !budget || budget!==pulmuPassBudget(plan) ||
+      (actual && actual!==attempt)) return;
+  const mode=n=>n===0 ? "path" : n===128 && budget===4 ? "window" :
+    budget===3 && n===18 ? "feasible" : (budget===2 || budget===3) && n===10 ? "resident" : undefined;
+  const tried=mode(attempt),applied=mode(actual);
+  if (!tried || !applied || (budget===4 && applied!=="window")) return;
+  return {version,budget:plan.budget,reason:plan.reason,tried,applied,facts,
+    reads:!!(facts&1),writes:!!(facts&2),closed:!!(facts&4),call:!!(facts&8),
+    returns:!!(facts&16),x87:!!(facts&32),multipleCalls:!!(facts&64),graph:!!(facts&128)};
+}

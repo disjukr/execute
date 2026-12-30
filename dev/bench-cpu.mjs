@@ -7,7 +7,7 @@ import {join} from "node:path";
 import {studyModes} from "./pulmu-reuse.mjs";
 import {tier1Assets} from "./pulmu-live.mjs";
 
-export const cpuModes=["tier0","sync","module","worker","loop","paths","promote","aot","full","profile","profile-aot",...studyModes];
+export const cpuModes=["tier0","sync","module","worker","loop","paths","auto","promote","aot","full","profile","profile-aot",...studyModes];
 
 // Rotate a balanced Latin square. For an odd number of engines the
 // reversed second square balances immediate predecessor effects.
@@ -18,7 +18,7 @@ export function launchOrder(engines,round) {
 }
 
 export function promotionPolicy(mode) {
-  if (mode==="loop" || mode==="paths") return mode;
+  if (mode==="loop" || mode==="paths" || mode==="auto") return mode;
   return ["promote","full","profile","profile-aot",...studyModes].includes(mode);
 }
 
@@ -27,7 +27,7 @@ export function parseEngine(spec) {
   if (!parts || !cpuModes.includes(parts[2])) throw Error("Expected --engine NAME=MODE=DIR");
   const [,label,mode,limit,path]=parts;
   const maxWorkers=limit && Number(limit);
-  if (limit && (!Number.isSafeInteger(maxWorkers) || !["worker","loop","paths","promote","aot","full","profile","profile-aot"].includes(mode)))
+  if (limit && (!Number.isSafeInteger(maxWorkers) || !["worker","loop","paths","auto","promote","aot","full","profile","profile-aot"].includes(mode)))
     throw Error("Invalid compiler worker limit");
   return {label,mode,maxWorkers,path};
 }

@@ -10,7 +10,7 @@ import { downloadContent, testNetwork } from "./chrome-network";
 import "../browser/style.css";
 
 type Inputs = {
-  tier2?: boolean;
+  tier2?: boolean | "loop" | "paths" | "auto";
   icons?: ExecuteShellIcons;
   directories?: string[];
   version: string;

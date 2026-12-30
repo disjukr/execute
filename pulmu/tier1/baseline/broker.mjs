@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { pulmuFunctionBits } from "../../tier2/specialize/function-options.mjs";
+import { pulmuFunctionBits, validPulmuPlan } from "../../tier2/specialize/function-options.mjs";
 import { pulmuPageKey, samePulmuPage } from "../../runtime/memory/page-key.mjs";
 
 // The guest only yields to the worker message loop when a notification
@@ -157,6 +157,7 @@ export function createPulmuBaselineBroker(compile,notify=postPulmuUpdate) {
     const {bytes,longMode,maximum,shared,entries,hints,installed}=request;
     const page=pulmuPageKey(bytes,longMode,maximum,shared);
     const profile=request.advice==="returns" ? "/returns" : request.advice===true ? "/profile" : "";
+    if (request.passPlan && !validPulmuPlan(request)) return finish();
     if (request.windows) {
       // The scheduler also checks every byte of the concatenated windows.
       // A region must never enter the registry or disk under one page key.
@@ -177,7 +178,8 @@ export function createPulmuBaselineBroker(compile,notify=postPulmuUpdate) {
         ? [request.loopBody ? "body-"+request.loopBody : request.callLoop ? "paths" : "path",request.pairCount??0,
           request.weights.join(","),request.advice.join(",")].join("/")
         : request.callLoop ? "loop" : "region";
-      const variant=request.fpFunctions ? path+"/fp-"+request.fpFunctions : path;
+      const variant=request.passPlan ? path+"/select-v1-"+request.passPlan.budget :
+        request.fpFunctions ? path+"/fp-"+request.fpFunctions : path;
       const key=[variant,page.key,+!!request.atomicEpoch,layout.join(","),entries.join(","),
         request.edges.join(","),installed?.join(",")].join("/")+profile;
       const baseline=request.tier==="tier1";

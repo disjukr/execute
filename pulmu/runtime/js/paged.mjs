@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { pulmuFunctionBits } from "../../tier2/specialize/function-options.mjs";
+import { pulmuFunctionBits, pulmuPassRequest, pulmuPassResult } from "../../tier2/specialize/function-options.mjs";
 import { Compiler, VERSIONED_LOCKS } from "./compiler.mjs";
 import { baselineProfile, bindEngine, keepPage } from "./engine.mjs";
 import { BaselineDemand } from "../../tier1/baseline/demand.mjs";
@@ -383,6 +383,7 @@ export class PagedCpu {
   #retries;
   #timed = false;
   #loopBodies = false;
+  #autoPasses = false;
   #measured = false;
   #trials = 0;
   #reverted = 0;
@@ -447,7 +448,9 @@ export class PagedCpu {
       this.#demand = new BaselineDemand(options.baselineStats, options.demandClock);
     this.#measured = !!(options.trace && options.sampleClock);
     const paths = !!(this.#offload && options.pages?.hotPaths);
-    this.#loopBodies = !!(options.loopBodies && paths && this.#warmGroups && this.#longMode &&
+    this.#autoPasses = !!(paths && options.pages.autoPasses && epochAddress &&
+      shared===VERSIONED_LOCKS && !options.soleThread);
+    this.#loopBodies = !!((this.#autoPasses || options.loopBodies) && paths && this.#warmGroups && this.#longMode &&
       shared===VERSIONED_LOCKS && !options.soleThread);
     this.#timed = !!(this.#linked && (paths || options.pages?.promotions) && options.promotionClock !== false);
     this.#engine = bindEngine(options.execution ?? Compiler.execution(module), this.#env, {
@@ -1580,8 +1583,8 @@ export class PagedCpu {
         if (interior?.head !== a) return;
         counts = [first, second];
       } else if (first && second) {
-        if (this.#options.internalCalls && !this.#longMode &&
-            pulmuFunctionBits(this.#options.fpFunctions, false, true)) {
+        if (!this.#longMode && (this.#autoPasses || (this.#options.internalCalls &&
+            pulmuFunctionBits(this.#options.fpFunctions, false, true)))) {
           for (const owner of [one, two]) {
             if (owner.internalCall) continue;
             const offer = internalCall(rows, owner, site => this.#callTarget(site, true), lookup);
@@ -1633,10 +1636,15 @@ export class PagedCpu {
     const returns = path ? returnLinks(path.selected) : [];
     const message = this.#regionJob(origin, chunks, roots, returns, "tier2");
     if (callLoop) message.callLoop = true;
-    const functions=this.#options.fpFunctions;
-    if (!this.#longMode && functions && pulmuFunctionBits(functions,path,callLoop))
-      message.fpFunctions=functions;
     const crosses = interior?.votes ?? (counts ? Math.min(counts[0].visits, counts[1].visits) : 0);
+    if (this.#autoPasses) {
+      message.passPlan=pulmuPassRequest({longMode:this.#longMode,callLoop,hotPath:!!path,visits:crosses});
+      if (!message.passPlan) return;
+    } else {
+      const functions=this.#options.fpFunctions;
+      if (!this.#longMode && functions && pulmuFunctionBits(functions,path,callLoop))
+        message.fpFunctions=functions;
+    }
     const pending = pool && pool.start(a, b, one, two, roots.length, crosses, evidence, roots);
     if (pool && !pending) return;
     if (pairCount) message.pairCount = pairCount;
@@ -1722,6 +1730,7 @@ export class PagedCpu {
         }
       }
       if (this.#measured && layout) layout.traceShape = proposal?.shape ?? pathShape(result.module, roots);
+      if (proposal && result.selection) proposal.selection=result.selection;
       if (!this.#installJoin(a, b, one, two, chunks, [head], result.module, result.wasmBytes, origin, [], true, layout, proposal)) return;
       if (proposal) pool.covered(proposal.ends,proposal.shape.labels);
       // Only after the new body is callable can an overlapping prefix
@@ -2005,6 +2014,7 @@ export class PagedCpu {
         // Distinguish different paths published at the same head. Keep
         // the clock on this CPU, including the first call that retires.
         sample.pathTiming = {installedMs:this.#options.sampleClock(), closed:traceShape.closed,
+          ...(proposal?.selection && {selection:proposal.selection}),
           blocks:traceShape.blocks.map(b=>[String(b.pc), b.steps, b.next===undefined ? "" : String(b.next), b.arm])};
       }
     }
@@ -2061,7 +2071,11 @@ export class PagedCpu {
     const message = this.#regionJob(origin, chunks, roots, entry.edges ?? [], "tier2");
     const requestedMs = loop && this.#measured ? this.#options.sampleClock() : undefined;
     if (loop) {
-      message.loopBody = this.#options.loopBodies;
+      if (this.#autoPasses) {
+        message.passPlan=pulmuPassRequest({longMode:this.#longMode,loopBody:true,visits:loop.taken});
+        if (!message.passPlan) return;
+        message.loopBody=true;
+      } else message.loopBody = this.#options.loopBodies;
       message.advice = loop.advice;
       message.weights = loop.weights;
     } else if (entry.observer) {
@@ -2094,6 +2108,7 @@ export class PagedCpu {
         const sample = this.#note(start, 2, loop?"loop":"region", run, result.wasmBytes, layout);
         if (sample && loop && this.#measured) {
           sample.pathTiming = {requestedMs,installedMs:this.#options.sampleClock(),closed:true,
+            ...(result.selection && {selection:result.selection}),
             visits:loop.visits,taken:loop.taken,costMs:forecast?.costMs,savedMs:forecast?.savedMs,
             compileMs:result.compileMs,queueMs:result.queueMs,blocks:[[String(pc),loop.size,String(pc),0]]};
         }
@@ -2133,6 +2148,11 @@ export class PagedCpu {
       if (!active || delivered) return;
       delivered = true;
       const starts = result?.starts;
+      if (message.passPlan && result?.module) {
+        const selection=pulmuPassResult(result.module,message.passPlan);
+        if (!selection) { release({unsupported:true}); return; }
+        result={...result,selection};
+      }
       if (!result?.module || (message.callLoop || message.hotPath
         ? starts?.length !== 1 || (starts[0] !== message.entries[0] &&
           (!message.callLoop || starts[0] !== message.entries[1]))

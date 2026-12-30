@@ -338,7 +338,7 @@ interface LaunchOptions {
   /** Pace D3D9 beyond a frame budget in ms. PE32 auto-detects sustained slow rendering. False keeps wall time. */
   d3d9FrameBudgetMs?: number | false;
   /** Enable page promotion (default), disable it or try measured paths on both ISAs or PE32 call loops. */
-  tier2?: boolean | "loop" | "paths";
+  tier2?: boolean | "loop" | "paths" | "auto";
   onPulmu?: (event: PulmuEvent) => void;
   audioState?: EventTarget;
   isMuted?: () => boolean;

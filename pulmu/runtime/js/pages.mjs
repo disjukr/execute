@@ -356,9 +356,10 @@ export function createPulmuPageRegistry({notify, onEvent, compile, aot, version,
 // Installation is deliberately lazy. Most threads visit only a few
 // blocks of a shared DLL. Their memories, frames and imports stay local.
 export function createPulmuPageClient(index,send,promotions=true,heat) {
-  // Both policies use private subscriptions from stable transfers.
-  // Only path selection also needs the baseline's branch counters.
-  const hotPaths=promotions==="paths";
+  // Private paths share Tier 1 branch counters. Automatic jobs also
+  // choose an analysis budget after a transfer becomes hot.
+  const autoPasses=promotions==="auto";
+  const hotPaths=autoPasses || promotions==="paths";
   const callLoops=hotPaths || promotions==="loop";
   if (callLoops) promotions=false;
   let seq=0;
@@ -436,5 +437,5 @@ export function createPulmuPageClient(index,send,promotions=true,heat) {
     if (!channel || !samePulmuPage(bytes,channel.bytes)) return;
     for (const artifact of modules) channel.offer(artifact);
   }
-  return {observe,receive,image,promotions,callLoops,hotPaths,sharedHeat:!!heat};
+  return {observe,receive,image,promotions,callLoops,hotPaths,autoPasses,sharedHeat:!!heat};
 }

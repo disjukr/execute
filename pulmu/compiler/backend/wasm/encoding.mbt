@@ -336,6 +336,7 @@ fn Code::finish(
   layout : Int32?,
   indexed : Array[@cfg.Block]?,
   summary~ : Array[Int32]? = None,
+  selection~ : (Int32, Int32, Int32, Int32)? = None,
   trip_counter~ : Bool = false,
   preface~ : Int32 = 0,
   route~ : (Map[UInt64, Int32], Array[@cfg.Block], Array[@ir.LoopEdge])? = None,
@@ -740,6 +741,18 @@ fn Code::finish(
         }
       }
     }
+  }
+  if selection is Some((budget, facts, attempt, actual)) {
+    // Link the decision to the emitted code. No input addresses or
+    // profiling counters are embedded in a shareable Wasm module.
+    m.op(0)
+    m.uint(18)
+    m.raw(b"\x0cpulmu:passes")
+    m.op(1)
+    m.op(budget)
+    m.op(facts)
+    m.op(attempt)
+    m.op(actual)
   }
   if route is Some((roots, selected, edges)) {
     // Charge only emitted transitions. Use request ordinals, including

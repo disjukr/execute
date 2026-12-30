@@ -783,6 +783,7 @@ pub fn emit(
   prune_stores~ : Bool = false,
   array_walks~ : Bool = false,
   byte_fills~ : Bool = false,
+  pass_budget~ : Int32 = 0,
   loop_bodies~ : Int32 = 0,
   float_functions~ : Int32 = 0,
   function_pages~ : Map[UInt64, @ir.Image]? = None,
@@ -817,6 +818,23 @@ pub fn emit(
     None
   }
   let traced = loop_edges is Some(_)
+  let (attempt, pass_facts) = if pass_budget != 0 {
+    @specialize.select_pass(
+      blocks,
+      loop_edges,
+      relocate is Some((_, true)),
+      pass_budget,
+    )
+  } else {
+    (0, 0)
+  }
+  // Keep manual comparison modes exact. In automatic jobs the path
+  // and the single-entry loop have mutually exclusive recovery layouts.
+  let cycle = attempt == 10 || attempt == 18
+  let call_state = if cycle { 2 } else { call_state }
+  let cycle_limit = if cycle { attempt } else { cycle_limit }
+  let float_functions = if cycle { 1 } else { float_functions }
+  let loop_bodies = if attempt == 128 { 1 | 4 | 8 } else { loop_bodies }
   let blocks = if traced {
     blocks
   } else if optimize {
@@ -2854,6 +2872,17 @@ pub fn emit(
     },
     summary~,
     preface~,
+    selection=if pass_budget != 0 {
+      let actual = if (cycle && leaf is Some(_)) ||
+        (attempt == 128 && !bodies.is_empty()) {
+        attempt
+      } else {
+        0
+      }
+      Some((pass_budget, pass_facts, attempt, actual))
+    } else {
+      None
+    },
     trip_counter=((loop_bodies & 2) != 0 && !bodies.is_empty()) ||
       (float_functions == 2 && leaf is Some(_)),
     route=if entry_layout &&

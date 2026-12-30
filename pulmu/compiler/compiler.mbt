@@ -553,6 +553,17 @@ pub fn compile(
       prune_stores=private_path && (path_kind & 2048) != 0,
       array_walks=(path_kind & 4096) != 0,
       byte_fills=(experiments & 1) != 0,
+      pass_budget=if tier == 2 &&
+        regional &&
+        paged &&
+        relocate &&
+        deopt &&
+        sharing == 2 &&
+        (requested || session.image.long_mode) {
+        (experiments >> 1) & 7
+      } else {
+        0
+      },
       loop_bodies=if tier == 2 { (path_kind >> 17) & 127 } else { 0 },
       // Older cycle passes require a verified primary chain.
       // Region mode can reconstruct its own from a closed weighted CFG.
