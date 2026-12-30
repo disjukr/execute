@@ -474,6 +474,14 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [수익성 검사](../lib/tests/pulmu-workers.mjs)의 `hot direct continuation`에서 PE32 주소 순환, 틀린 호출 대상, 방문이 적은 복귀 지점, AMD64, 이전 손실과 강한 RET 관측 우선순위를 대조한다. [두 페이지 실행](../lib/tests/pulmu-moonbit.mjs)의 `sampled CALL and continuation`은 RET 표본을 끄고 실제 배치와 CPU 결과를 검사한다.
 - [고정 주행 기록](../dev/trackmania-clock.mjs)은 기존 설치 통지에 한해 요청 이유 `reason`, 시도한 구성 `tried`, 결과 `applied`를 구분한다. `direct-continuation` 요청이 실제로 `continuation`을 설치했는지 확인한다. 통지가 없는 경우를 미설치나 실행 시간 0으로 해석하지 않는다.
 
+<a id="selection-square-318"></a>
+
+### 같은 빌드의 비동기 T1·제품 기본·기존 경로·자동 선택
+
+- [헬테이커](../dev/bench-helltaker.mjs)에서 `--engine worker=worker=DIR --engine default=promote=DIR --engine paths=paths=DIR --engine auto=auto=DIR --measure 3 --rounds 4 --out OUT`을 쓴다. DIR은 같은 빌드, OUT은 새 결과 폴더다. 네 구성 각각 같은 프로필을 다시 쓰지 않게 실행한다. 첫 퍼즐, 왼쪽·아래 키 전달과 다음 표시, 위치 확인, 두 번 이동한 뒤 3초의 표시 횟수와 p95 간격을 비교한다.
+- [A01](../dev/graphics-targets.mjs)에서 같은 DIR과 게임·설정·글꼴로 `--tm-roundtrip --tm-fixed-step --tm-engine MODE`를 쓴다. MODE는 A `worker`, B `promote`, C `paths`, D `auto`다. ABDC, BCAD, CDBA, DACB 순으로 매번 새 프로필과 결과 폴더를 사용한다. 실행 순서대로 16개 `tm.json`을 [비교기](../dev/compare-trackmania.mjs)에 `--selection`으로 넘긴다. 같은 SHA-256·실행 정책·새 프로필 여부, 실제 입력 틱, 161개 HUD 값, 종료를 검증한다. 설치가 빠져도 포함한다.
+- 표본 단위는 브라우저 한 번이다. FPS는 160을 게임 시계 6.4초 구간의 실제 소요 초로 나눈다. 조향은 키 전달 시각을 해당 표시 간격 안에서 확인한다. 첫 이동, FPS 비율, p90, 조향과 종료 차이는 같은 라운드끼리 짝지어 판정한다. 각각의 실험 전후에 추가한 A 기준 실행은 쌍에서 제외한다. [헬테이커 결과](PROGRESS.md#ht-default-318)와 [A01 결과](PROGRESS.md#default-drive-318)에는 전체 시간순 결과를 보존했다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
