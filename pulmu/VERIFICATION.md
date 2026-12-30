@@ -497,6 +497,15 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 
 `node --test lib/tests/pulmu-images.mjs`의 [AOT 검사](../lib/tests/pulmu-images.mjs)는 PE32와 AMD64 양쪽에서 한 명령과 23명령 예산을 쓴다. NOP 뒤 SP를 바꾸고 빈 x87 스택에서 매핑이 없거나 쓰기 가능한 곳으로 FSTP한다. [검증기](tier3/pack/verify.mjs)는 [실행기](runtime/js/paged.mjs)와 같은 재개 판정으로 남은 명령만 실행한다. 완료 수, 오류와 PC를 포함한 전체 프레임, 변경된 데이터까지 Tier 0과 비교한다. 한 명령 검사 뒤에 끝낸 ADD의 상수만 바꾼 본문은 23명령 검사에서 SP가 달라 실패해야 한다. [DLL 재현](PROGRESS.md#pack-guard-325)도 확인했다.
 
+<a id="packed-325"></a>
+
+### 배포 빌드의 경로별 자동 선택과 명시적 페이지 승급
+
+- 빈 디렉터리 DIR에 `node lib/build.js --with-tests DIR`로 [DLL 팩까지 검증한 빌드](#pack-guard-325)를 만든다. `node lib/tests/pulmu-process.mjs DIR`과 `node lib/tests/pulmu-process-browser.mjs DIR`를 실행한다.
+- [실제 워커 전송 검사](../lib/tests/pulmu-process-browser.mjs)는 번들에서 x86·x64 Windows 컨트롤의 반환값과 옵션을 생략한 브로커 요청을 모두 확인한다. 별도 실행기에서 페이지 승급, 영속 캐시와 DLL 코드의 실제 실행을 확인한 뒤 같은 프로필에 `tier2: false`를 전달한다. 이때 브로커 요청은 `false`, Tier 2 완료 명령은 0이어야 한다.
+- [헬테이커](../dev/bench-helltaker.mjs)에 `--engine page=full=DIR --engine desktop=desktop=DIR --rounds 4 --measure 20 --out OUT`을 준다. [A01](../dev/graphics-targets.mjs)은 `--tm-roundtrip --tm-fixed-step --tm-no-notices`와 `--tm-engine full` 또는 `--tm-engine desktop`을 쓴다. 각 게임에서 BD, DB, BD, DB 순서로 새 프로필을 사용한다. 설치 통지, 상세 추적과 카메라 추출은 끈다.
+- [실행 조건](../dev/bench-cpu.mjs)은 B가 명시적 `true`, D가 옵션 생략이다. 두 설정 모두 배포 파일을 그대로 사용한다. 빌드 해시, 실행 파일, 설정, 새 프로필과 매 프레임의 조향을 대조한다. [주행 검사](../dev/compare-trackmania.mjs)에 여덟 개의 `tm.json`을 순서대로 주고, `--check-reference`로 고정 속도·거리와도 비교한다. [이전 네 구성](#selection-square-318)과 [반복 출발](#series-320)은 코드 팩을 끈 측정이다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
