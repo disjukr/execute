@@ -71,7 +71,7 @@ test("call comparisons change only the private call setting under automatic prom
   writeFileSync(join(files,"run.js"),"options.jit?.directCalls");
   const base=prepareEngine("a=auto="+dir);
   const hashes=new Set([base.config.sha256]);
-  for(const policy of ["call","return","values","live","flags","simd","x87","hold","stack","pages","budget","exit","adaptive","lazy","cold","words","reals","inline","bounds","slots"]) {
+  for(const policy of ["call","return","values","live","flags","simd","x87","hold","stack","pages","budget","exit","adaptive","lazy","cold","words","reals","inline","bounds","slots","sparse"]) {
     const mode="auto-"+policy;
     const {override,config}=prepareEngine("b="+mode+"="+dir);
     assert.equal(promotionPolicy(mode),"auto");

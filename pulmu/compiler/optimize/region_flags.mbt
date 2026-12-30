@@ -277,7 +277,47 @@ fn split_flags(
 pub(all) struct BodyValues {
   widths : Map[(Int32, Int32), WordPlan]
   locate : ((@ir.Step, Int32, Int32) -> Int32?)?
+  reduce : Bool
+  mut schedule : RegionSchedule?
   mut stack : RegionStack?
+}
+
+///|
+/// A mask may leave all 64 bits unchanged at one use of an SSA
+/// definition, but not at a sibling reached on another branch.
+/// Index the proof by the *node*, not the source's definition.
+fn RegionGraph::body_words(
+  graph : RegionGraph,
+  blocks : Array[@cfg.Block],
+  out : Map[(Int32, Int32), WordPlan],
+  unchanged~ : Map[Int32, Int32]? = None,
+) -> Unit {
+  graph.word_inputs(blocks, (i, k, v) => {
+    let item = graph.code[i][k]
+    let s = item.step
+    if unchanged is Some(masks) {
+      for j, n in s.nodes {
+        if n is Bin(And, x, k) &&
+          x < @ir.PC &&
+          k >= @ir.SLOTS &&
+          s.nodes[k - @ir.SLOTS] is Literal(mask) &&
+          (v.bits(x).may & mask.lnot()) == 0UL {
+          masks[item.first + j] = item.value(x)
+        }
+      }
+    }
+    if s.nodes.any(node => {
+        node
+        is (Bin(_, _, _)
+        | Bit(_, _)
+        | Select(_, _, _)
+        | Auxiliary(_, _, _)
+        | EvenParity(_))
+      }) &&
+      v.plan_words(s, true) is Some(plan) {
+      out[(i, k)] = plan
+    }
+  })
 }
 
 ///|
@@ -298,25 +338,25 @@ pub fn body_flags(
     region_graph(blocks, parts, []) is Some(graph) else {
     return None
   }
+  let (graph, parts) = if values is Some(body) &&
+    body.reduce &&
+    graph.inline_schedule(blocks, parts, widths=body.widths)
+    is Some((plan, verified)) {
+    body.schedule = Some(plan)
+    (verified, plan.parts)
+  } else {
+    (graph, parts)
+  }
   if values is Some(body) {
-    let out = body.widths
     if body.locate is Some(address) {
       body.stack = graph.stack_words(blocks, parts, address, qwords=true)
     }
-    graph.word_inputs(blocks, (i, k, v) => {
-      let s = graph.code[i][k].step
-      if s.nodes.any(node => {
-          node
-          is (Bin(_, _, _)
-          | Bit(_, _)
-          | Select(_, _, _)
-          | Auxiliary(_, _, _)
-          | EvenParity(_))
-        }) &&
-        v.plan_words(s, true) is Some(plan) {
-        out[(i, k)] = plan
-      }
-    })
+    if !body.reduce || body.schedule is Some(_) {
+      // A successful rewrite changes logical node IDs. Rebuild
+      // width, demand and recovery facts on the verified fragments.
+      body.widths.clear()
+      graph.body_words(blocks, body.widths)
+    }
   }
   let labels = Map([])
   for block in blocks {

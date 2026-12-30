@@ -351,6 +351,9 @@ export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,c
           report.inlineWordOps=body.metrics.inlineWordOps;
           report.stackUses=body.metrics.stackUses;
           report.savedLoads=body.metrics.savedLoads;
+          report.reusedNodes=body.metrics.regionExpressions;
+          report.deadNodes=body.metrics.regionDeadNodes;
+          report.foldedEdges=body.metrics.regionBranches;
         }
       }
     }

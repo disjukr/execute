@@ -17,10 +17,14 @@ pub(all) struct RegionSchedule {
 /// The value numbers name scalar expressions, independently of a
 /// particular consumer. Only substitute a live architectural register
 /// when every incoming edge still carries the same version or number.
-fn RegionGraph::numbers(g : RegionGraph) -> ValueNumbers? {
+fn RegionGraph::numbers(
+  g : RegionGraph,
+  unchanged~ : Map[Int32, Int32]? = None,
+) -> ValueNumbers? {
   let v : ValueNumbers = {
     names: Map([]),
     expressions: Map([]),
+    unchanged,
     first: g.count,
   }
   for block in g.order {
@@ -43,8 +47,13 @@ fn RegionGraph::numbers(g : RegionGraph) -> ValueNumbers? {
         continue
       }
       for (slot, id) in s.writes {
-        if slot < @ir.PC {
-          v.names[item.after.slots[slot]] = v.number(item, id, 5)
+        if slot < @ir.PC || (unchanged is Some(_) && arithmetic_flag(slot)) {
+          v.names[item.after.slots[slot]] = v.number(
+            item,
+            id,
+            5,
+            flag=arithmetic_flag(slot),
+          )
         }
       }
     }
@@ -258,6 +267,7 @@ fn RegionGraph::sparse(
   blocks : Array[@cfg.Block],
   parts : Array[Array[Fragment]],
   v : ValueNumbers,
+  checked~ : Bool = false,
 ) -> RegionSchedule? {
   let n = blocks.length()
   guard n >= 2 && n <= 63 && g.count <= 8192 else { return None }
@@ -269,6 +279,11 @@ fn RegionGraph::sparse(
     users: Map([]),
   }
   let succ = Array::makei(n + 1, _ => [])
+  let reads : Map[(Int32, Int32), (Fragment, Int32)]? = if checked {
+    Some(Map([]))
+  } else {
+    None
+  }
   let mut reuse = 0
   let mut possible = false
   let mut budget = 4096
@@ -281,7 +296,7 @@ fn RegionGraph::sparse(
       succ[parent].push(b)
     }
     let row = []
-    for item in body {
+    for index, item in body {
       let s = item.step
       if s.nodes.any(node => {
           node is CommitIf(_, writes) && writes.any(w => arithmetic_flag(w.0))
@@ -292,8 +307,23 @@ fn RegionGraph::sparse(
         budget -= s.nodes.length()
         guard budget >= 0 else { return None }
         let (folded, copies) = v.substitute(item)
+        let (folded, same) = if checked {
+          v.same_flags(item, folded)
+        } else {
+          (folded, 0)
+        }
+        let copies = copies + same
         reuse += copies
         row.push(Some((folded, copies)))
+        if same > 0 {
+          // fold() forwards the incoming value when a write has gone
+          // away. A backedge can invalidate that implicit operand.
+          for (slot, _) in s.writes {
+            if arithmetic_flag(slot) && !folded.writes.any(w => w.0 == slot) {
+              f.use_value(item.value(slot), b)
+            }
+          }
+        }
         folded.each_input(id => {
           if scalar_slot(id) {
             f.use_value(item.value(id), b)
@@ -307,6 +337,14 @@ fn RegionGraph::sparse(
           }
         }
       } else {
+        if reads is Some(projections) {
+          budget -= s.nodes.length()
+          guard budget >= 0 else { return None }
+          if v.checked_read(item, parts[b][index]) is Some((part, copies)) {
+            projections[(b, index)] = (part, copies)
+            reuse += copies
+          }
+        }
         row.push(None)
       }
     }
@@ -342,7 +380,13 @@ fn RegionGraph::sparse(
     }
     let row = parts[b].copy()
     for i, item in body {
-      guard source[b][i] is Some((s, copies)) else { continue }
+      guard source[b][i] is Some((s, copies)) else {
+        if reads is Some(projections) &&
+          projections.get((b, i)) is Some((part, _)) {
+          row[i] = part
+        }
+        continue
+      }
       budget -= s.nodes.length()
       guard budget >= 0 else { return None }
       let step = f.fold(item, s, copies, first)
@@ -370,7 +414,16 @@ fn RegionGraph::sparse(
   for b, row in updated {
     guard visited[b] else { continue }
     for i, fragment in row {
-      if source[b][i] is Some((_, count)) {
+      let source = match source[b][i] {
+        Some((_, count)) => Some(count)
+        None =>
+          if reads is Some(projections) {
+            projections.get((b, i)).map(found => found.1)
+          } else {
+            None
+          }
+      }
+      if source is Some(count) {
         eliminated += parts[b][i].step.nodes.length() -
           fragment.step.nodes.length()
         reused += count

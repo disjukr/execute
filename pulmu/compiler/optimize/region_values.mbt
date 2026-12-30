@@ -8,6 +8,7 @@
 priv struct ValueNumbers {
   names : Map[Int32, Int32]
   expressions : Map[@ir.Node, Int32]
+  unchanged : Map[Int32, Int32]?
   first : Int32
 }
 
@@ -22,13 +23,20 @@ fn ValueNumbers::number(
   item : RegionStep,
   id : Int32,
   depth : Int32,
+  flag~ : Bool = false,
 ) -> Int32 {
   let version = item.value(id)
   if id < @ir.SLOTS || depth == 0 || v.expressions.length() >= 256 {
     return v.name(version)
   }
   let n = item.step.nodes[id - @ir.SLOTS]
-  guard n is (Literal(_) | CodeAddress(_) | Bin(_, _, _) | SignExtend(_, _)) else {
+  if n is Bin(And, _, _) &&
+    v.unchanged is Some(masks) &&
+    masks.get(version) is Some(source) {
+    return v.name(source)
+  }
+  guard n is (Literal(_) | CodeAddress(_) | Bin(_, _, _) | SignExtend(_, _)) ||
+    (flag && n is (Bit(_, _) | EvenParity(_))) else {
     return version
   }
   let n = map_inputs(n, input => v.number(item, input, depth - 1))

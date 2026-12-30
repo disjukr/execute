@@ -1246,6 +1246,7 @@ pub fn emit(
       folded_words: 0,
       stack_uses: 0,
       saved_loads: 0,
+      reduced: None,
       reals: group.requested >= 18,
       graph: None,
       real_loads: 0,
@@ -1593,6 +1594,8 @@ pub fn emit(
     Some({
       widths: Map([]),
       locate: activation.map(f => (s, a, size) => f.offset(s, a, size)),
+      reduce: group.requested >= 22,
+      schedule: None,
       stack: None,
     })
   } else {
@@ -1637,8 +1640,19 @@ pub fn emit(
     ) {
     c.recipes = Some([])
   }
-  let plans = if plans is Some(flow) &&
-    region is Some({ schedule: Some(schedule), .. }) {
+  let reduced = if region is Some(plan) {
+    plan.schedule
+  } else if narrow is Some(body) {
+    body.schedule
+  } else {
+    None
+  }
+  let plans = if plans is Some(flow) && reduced is Some(schedule) {
+    if expanding && c.typed is Some(temps) {
+      temps.reduced = Some(
+        (schedule.reused, schedule.eliminated, schedule.branches),
+      )
+    }
     if measure is Some(mark) {
       mark(108, schedule.reused)
       mark(109, schedule.eliminated)
@@ -3142,6 +3156,11 @@ pub fn emit(
         if group.requested >= 21 {
           mark(125, clone.stack_uses)
           mark(126, clone.saved_loads)
+          if clone.reduced is Some((expressions, deleted, branches)) {
+            mark(108, expressions)
+            mark(109, deleted)
+            mark(110, branches)
+          }
         }
       }
     }

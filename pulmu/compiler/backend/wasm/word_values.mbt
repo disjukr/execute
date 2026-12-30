@@ -12,6 +12,7 @@ priv struct TypedLocals {
   mut folded_words : Int32
   mut stack_uses : Int32
   mut saved_loads : Int32
+  mut reduced : (Int32, Int32, Int32)?
   reals : Bool
   mut graph : LeafTypes?
   mut real_loads : Int32
