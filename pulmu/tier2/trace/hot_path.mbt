@@ -38,7 +38,11 @@ pub fn called_function(
 /// sampled spine decides whether to try. It never supplies control
 /// flow or numerical assumptions for a branch that wasn't observed.
 /// This private graph doesn't add a single published entry.
-pub fn function_blocks(image : @ir.Image, entry : UInt64) -> Array[@cfg.Block]? {
+pub fn function_blocks(
+  image : @ir.Image,
+  entry : UInt64,
+  max_blocks~ : Int32 = 20,
+) -> Array[@cfg.Block]? {
   guard entry - image.base < 4096UL else { return None }
   let pages = Map([(image.base, image)])
   let heads = Map([(entry, true)])
@@ -46,7 +50,7 @@ pub fn function_blocks(image : @ir.Image, entry : UInt64) -> Array[@cfg.Block]? 
   let blocks = []
   let mut remaining = 192
   for i = 0; i < queue.length(); i = i + 1 {
-    guard i < 20 &&
+    guard i < max_blocks &&
       remaining > 0 &&
       observed_block(pages, heads, queue[i], remaining, i == 0) is Some(b) else {
       return None

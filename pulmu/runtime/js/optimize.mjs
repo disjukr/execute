@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { Compiler } from "./compiler.mjs";
+import { Compiler, VERSIONED_LOCKS } from "./compiler.mjs";
 import { pulmuPassBudget, pulmuPassResult, validPulmuPlan } from "../../tier2/specialize/function-options.mjs";
 
 // Keep only the current upload in each of 64 slots. No live guest
@@ -49,6 +49,11 @@ export function createPulmuOptimizer(module, {foldRegion = false, pruneStores = 
     const {bytes, entries, maximum, longMode, shared, measure, hints, weights, installed,
       tier: requested, windows, edges, atomicEpoch, inputHash, advice, callLoop, hotPath, pairCount, loopBody,
       fpFunctions: requestedFunctions, passPlan} = job;
+    if (job.directCalls && (!windows || !atomicEpoch || shared!==VERSIONED_LOCKS ||
+        requested!=="tier2" || passPlan || hotPath || callLoop || loopBody || weights ||
+        advice || edges?.length || requestedFunctions || fpFunctions ||
+        !["dispatch","call","return"].includes(job.directCalls)))
+      return {unsupported:true};
     if (passPlan && (!validPulmuPlan(job) || foldRegion || pruneStores || walks || extendExit ||
         frameCells || floatArms || loopBodies || fpFunctions || byteFills))
       return {unsupported:true};
@@ -67,6 +72,7 @@ export function createPulmuOptimizer(module, {foldRegion = false, pruneStores = 
       wasm = compiler.compileRegion(bytes, pages, edges.map(at), entries.map(at), maximum,
         {shared,longMode,atomicEpoch,tier,installed:installed?.map(at),advice,weights,callLoop,hotPath,pairCount,foldRegion,pruneStores,arrayWalks,extendExit,frameCells,floatArms,byteFills,
           passBudget:passPlan && pulmuPassBudget(passPlan),countPasses:job.countPasses===true,
+          directCalls:job.directCalls,
           loopBodies:!passPlan && (loopBody || loopBodies),
           fpFunctions:(hotPath || callLoop) && (requestedFunctions ?? fpFunctions)});
     } else {

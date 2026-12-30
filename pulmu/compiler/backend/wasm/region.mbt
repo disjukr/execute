@@ -809,7 +809,34 @@ pub fn emit(
   private_memory~ : Bool = false,
   paged~ : Bool = false,
   relocate~ : (UInt64, Bool)? = None,
+  call_group~ : CallGroup? = None,
 ) -> Bytes {
+  // Use the ordinary checked lowering for each caller and continuation.
+  // A member is bounded to one basic block. Only the outer invocation
+  // closes the module and emits its one copy of the callee.
+  if call_group is Some(group) && group.current < 0 {
+    for i, block in group.members {
+      group.current = i
+      let _ = emit(
+        [block],
+        maximum,
+        optimize=true,
+        epoch_global~,
+        outline=true,
+        deopt=true,
+        image~,
+        shared~,
+        versioned~,
+        paged~,
+        relocate~,
+        call_group~,
+      )
+      if group.pieces.length() != i + 1 {
+        return b""
+      }
+    }
+    group.current = -1
+  }
   let preferred = if outline &&
     deopt &&
     series is None &&
@@ -1131,7 +1158,8 @@ pub fn emit(
   let c = Code::new(
     compact=true,
     epoch_global~,
-    leased=leaf is Some(_) ||
+    leased=call_group is Some(_) ||
+      leaf is Some(_) ||
       (
         shared &&
         versioned &&
@@ -1198,7 +1226,7 @@ pub fn emit(
       c.set(WINDOW_BASE)
     }
   }
-  if across {
+  if across || call_group is Some(_) {
     // Paged entry ABI: the third argument carries the validated epoch.
     c.get(DATA)
     c.set(EPOCH)
@@ -1224,7 +1252,8 @@ pub fn emit(
   // The linked entry receives a 1-based label for this exact body.
   // Parameterized templates, folded series, guarded plans and offline
   // images keep their normal PC dispatch.
-  let indexed = entry_layout &&
+  let indexed = call_group is None &&
+    entry_layout &&
     short_access &&
     parameters == 0 &&
     series is None &&
@@ -2821,6 +2850,9 @@ pub fn emit(
   }
   c.save(@ir.SLOTS, STOP)
   c.save(@ir.SLOTS + 1, FAULT)
+  if call_group is Some(group) {
+    c.group_call(group)
+  }
   c.get(BUDGET)
   c.get(FUEL)
   c.op(0x7d)
@@ -2908,6 +2940,10 @@ pub fn emit(
     mark(97, linear_tests)
     mark(6, 0)
   }
+  if call_group is Some(group) && group.current >= 0 {
+    group.pieces.push(c)
+    return b""
+  }
   let wasm = c.finish(
     maximum,
     private_memory,
@@ -2923,6 +2959,7 @@ pub fn emit(
     },
     summary~,
     preface~,
+    call_group~,
     selection=if pass_budget != 0 {
       let actual = if attempt == 21 && leaf is Some(_) && rejoin is None {
         18

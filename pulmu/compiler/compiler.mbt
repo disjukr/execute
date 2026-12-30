@@ -358,6 +358,27 @@ pub fn compile(
     region_pages.length() == 1 &&
     product.entries.length() == 1 &&
     ((experiments >> 1) & 7) == 5
+  // Direct-call groups are separate from a weighted path. One
+  // immutable callee graph serves every admitted call and public
+  // entry. No observed prefix can turn an indirect CALL into one.
+  let transfer = experiments >> 5
+  let members = if transfer >= 1 &&
+    transfer <= 3 &&
+    !requested &&
+    regional &&
+    tier == 2 &&
+    paged &&
+    relocate &&
+    deopt &&
+    sharing == 2 &&
+    region_atomic.val &&
+    (experiments & 15) == 0 &&
+    product.entries.length() > 1 &&
+    region_pages.length() <= 8 {
+    @trace.call_members(product.entries, region_pages)
+  } else {
+    None
+  }
   if requested {
     exits.clear()
     waiting_for_labels.val = false
@@ -390,8 +411,16 @@ pub fn compile(
     Unmatched => None
   }
   let blocks = match series {
-    _ if independent =>
-      match @trace.function_blocks(session.image, product.entries[0]) {
+    _ if transfer != 0 && members is None => []
+    _ if independent || members is Some(_) =>
+      // A broad leaf can have many tiny conditional arms. Sharing it
+      // across callers does not raise the instruction or page limits.
+      match
+        @trace.function_blocks(
+          session.image,
+          product.entries[0],
+          max_blocks=if members is Some(_) { 32 } else { 20 },
+        ) {
         Some(body) => body
         None => []
       }
@@ -418,6 +447,14 @@ pub fn compile(
       )
     }
     None => discover(product.entries)
+  }
+  let blocks = if members is Some(_) &&
+    blocks.any(b => b.steps.any(s => @cfg.call(s))) {
+    // No recursion or unbounded host stack growth. Nested calls
+    // remain ordinary dispatch boundaries outside this first group.
+    []
+  } else {
+    blocks
   }
   let reused = !template_cache.variants.is_empty()
   if measure is Some(mark) {
@@ -496,7 +533,7 @@ pub fn compile(
       continue
     }
     if (series is None || block.pc - session.image.base >= 4096UL) &&
-      ((!requested && !independent) || block.root) {
+      ((!requested && !independent && members is None) || block.root) {
       product.starts.push(block.pc)
     }
     if paged && !keep && block.pc - session.image.base < 4096UL {
@@ -505,6 +542,11 @@ pub fn compile(
       for step in block.steps {
         session.image.discard(step.pc)
       }
+    }
+  }
+  if members is Some(sites) && !blocks.is_empty() {
+    for site in sites {
+      product.starts.push(site.pc)
     }
   }
   if measure is Some(mark) {
@@ -573,7 +615,10 @@ pub fn compile(
       array_walks=(path_kind & 4096) != 0,
       byte_fills=(experiments & 1) != 0,
       count_passes=(experiments & 16) != 0,
-      pass_budget=if tier == 2 &&
+      call_group=members.map(sites => @wasm.CallGroup::new(transfer, sites)),
+      pass_budget=if members is Some(_) && !session.image.long_mode {
+        5
+      } else if tier == 2 &&
         regional &&
         paged &&
         relocate &&

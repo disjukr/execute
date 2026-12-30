@@ -326,6 +326,100 @@ fn route_reader(n : Int32, first : Int32) -> Code {
 }
 
 ///|
+fn Code::entry_body(
+  self : Code,
+  indexed : Bool,
+  preface : Int32,
+  source : Array[Byte],
+  start : Int32,
+  end : Int32,
+) -> (Code, Int32) {
+  let function = Code::new()
+  // Vector temporaries receive ascending local numbers on first use.
+  // The separate scratch vector can appear anywhere among them.
+  let mut scratch = self.locals[VECTOR]
+  let mut first = 5
+  let mut groups = 0
+  function.op(0)
+  fn vector_at(end : Int32) -> Unit {
+    if end > first {
+      function.uint(end - first)
+      function.op(0x7e)
+      groups += 1
+    }
+    if end >= 0 && end < self.next_local {
+      function.raw(b"\x01\x7b")
+      groups += 1
+      first = end + 1
+    }
+  }
+  for id = VECTOR_SOURCE
+      id < (VECTOR_SOURCE + VECTOR_TEMPS).min(self.locals.length())
+      id = id + 1 {
+    let source = self.locals[id]
+    if source < 0 {
+      break
+    }
+    if scratch >= 0 && scratch < source {
+      vector_at(scratch)
+      scratch = -1
+    }
+    vector_at(source)
+  }
+  if scratch >= 0 {
+    vector_at(scratch)
+  }
+  vector_at(self.next_local) // trailing i64 locals
+  function.bytes[0] = groups.to_byte()
+  // The background compiler can make a no-work call to the emitted
+  // body before dispatch. This must precede even the first frame load.
+  if self.paged && self.relocate is Some(_) {
+    function.get(BUDGET)
+    function.raw(b"\x50\x04\x40\x42\x00\x0f\x0b")
+  }
+  // Independent whole functions have a small set of live inputs.
+  // A miss falls into the original prologue before any guest effect.
+  // Preserve the linked label across the prelude's use of SIZE.
+  if preface > 0 {
+    if indexed {
+      function.get(SIZE)
+      function.set(self.locals[PARAM])
+    }
+    for i in 0..<preface {
+      function.bytes.push(source[start + i])
+    }
+  }
+  // Frame-backed slots read their current value at the use site.
+  // Propagate a slot through every exit only when it can participate in
+  // this region. A dirty slot can still be read at a side exit before
+  // its first write. The epilogue's local.get marks those slots too.
+  let mut inputs = 0
+  for slot, used in self.used {
+    if used {
+      inputs += 1
+      function.get(FRAME)
+      function.mem(0x29, 3, slot * 8)
+      function.set(self.locals[VALUE + slot])
+    }
+  }
+  if preface == 0 {
+    if indexed {
+      // Capture the label before SIZE becomes the write cache tag.
+      function.get(SIZE)
+      function.set(self.locals[PARAM])
+    }
+  }
+  if start == 0 && preface == 0 && end == source.length() {
+    function.bytes.append(source)
+  } else {
+    for i in (start + preface)..<end {
+      function.bytes.push(source[i])
+    }
+  }
+  (function, inputs)
+}
+
+///|
 /// (frame, guest base, mapping in host memory, size, budget) -> retired.
 /// The caller supplies the actual memory descriptor and disjoint frame
 /// and guest storage inside the imported memory.
@@ -339,10 +433,15 @@ fn Code::finish(
   selection~ : (Int32, Int32, Int32, Int32)? = None,
   trip_counter~ : Bool = false,
   preface~ : Int32 = 0,
+  call_group~ : CallGroup? = None,
   route~ : (Map[UInt64, Int32], Array[@cfg.Block], Array[@ir.LoopEdge])? = None,
   regional~ : Bool = false,
   polls~ : Bool = false,
 ) -> Bytes {
+  let main_end = self.bytes.length()
+  if call_group is Some(group) {
+    group.merge_code(self)
+  }
   let m = Code::new()
   m.raw(b"\x00asm\x01\x00\x00\x00")
   let imports = Code::new()
@@ -520,7 +619,12 @@ fn Code::finish(
       self.bytes[offset] = refs[index].to_byte()
     }
   }
-  let total = start + helpers.length()
+  let extra = if call_group is Some(group) {
+    group.pieces.length() + 1
+  } else {
+    0
+  }
+  let total = start + helpers.length() + extra
   m.op(1 + total)
   m.op(total)
   m.op(0)
@@ -548,6 +652,9 @@ fn Code::finish(
   }
   for i, _ in helpers {
     m.op(if probe && i == 0 { 0 } else { move_index + 1 })
+  }
+  for _ in 0..<extra {
+    m.op(0)
   }
   let arm_count = if self.arm_steps.is_empty() {
     0
@@ -578,7 +685,7 @@ fn Code::finish(
     m.op(imported + count)
     m.raw(b"\x01j\x00")
   }
-  m.op(imported)
+  m.op(if extra > 0 { imported + total - 1 } else { imported })
   // An alias of the linked entry, never a second function or ABI.
   if polls {
     m.raw(b"\x01v\x00")
@@ -594,86 +701,13 @@ fn Code::finish(
     m.op(globals_count)
     m.export_arms(self.arm_steps, globals_count)
   }
-  let function = Code::new()
-  // Vector temporaries receive ascending local numbers on first use.
-  // The separate scratch vector can appear anywhere among them.
-  let mut scratch = self.locals[VECTOR]
-  let mut first = 5
-  let mut groups = 0
-  function.op(0)
-  fn vector_at(end : Int32) -> Unit {
-    if end > first {
-      function.uint(end - first)
-      function.op(0x7e)
-      groups += 1
-    }
-    if end >= 0 && end < self.next_local {
-      function.raw(b"\x01\x7b")
-      groups += 1
-      first = end + 1
-    }
-  }
-  for id = VECTOR_SOURCE
-      id < (VECTOR_SOURCE + VECTOR_TEMPS).min(self.locals.length())
-      id = id + 1 {
-    let source = self.locals[id]
-    if source < 0 {
-      break
-    }
-    if scratch >= 0 && scratch < source {
-      vector_at(scratch)
-      scratch = -1
-    }
-    vector_at(source)
-  }
-  if scratch >= 0 {
-    vector_at(scratch)
-  }
-  vector_at(self.next_local) // trailing i64 locals
-  function.bytes[0] = groups.to_byte()
-  // The background compiler can make a no-work call to the emitted
-  // body before dispatch. This must precede even the first frame load.
-  if self.paged && self.relocate is Some(_) {
-    function.get(BUDGET)
-    function.raw(b"\x50\x04\x40\x42\x00\x0f\x0b")
-  }
-  // Independent whole functions have a small set of live inputs.
-  // A miss falls into the original prologue before any guest effect.
-  // Preserve the linked label across the prelude's use of SIZE.
-  if preface > 0 {
-    if indexed is Some(_) {
-      function.get(SIZE)
-      function.set(self.locals[PARAM])
-    }
-    for i in 0..<preface {
-      function.bytes.push(self.bytes[i])
-    }
-  }
-  // Frame-backed slots read their current value at the use site.
-  // Propagate a slot through every exit only when it can participate in
-  // this region. A dirty slot can still be read at a side exit before
-  // its first write. The epilogue's local.get marks those slots too.
-  let mut inputs = 0
-  for slot, used in self.used {
-    if used {
-      inputs += 1
-      function.get(FRAME)
-      function.mem(0x29, 3, slot * 8)
-      function.set(self.locals[VALUE + slot])
-    }
-  }
-  if preface == 0 {
-    if indexed is Some(_) {
-      // Capture the label before SIZE becomes the write cache tag.
-      function.get(SIZE)
-      function.set(self.locals[PARAM])
-    }
-    function.bytes.append(self.bytes)
-  } else {
-    for i in preface..<self.bytes.length() {
-      function.bytes.push(self.bytes[i])
-    }
-  }
+  let (function, inputs) = self.entry_body(
+    indexed is Some(_),
+    preface,
+    self.bytes,
+    0,
+    main_end,
+  )
   let functions = Code::new()
   functions.op(total)
   functions.payload(function)
@@ -717,6 +751,23 @@ fn Code::finish(
   }
   for helper in helpers {
     functions.payload(helper)
+  }
+  if call_group is Some(group) {
+    let first = imported + total - extra
+    let mut at = main_end
+    for i, piece in group.pieces {
+      for (owner, offset, target) in group.links {
+        if owner == i {
+          let index = if target < 0 { imported } else { first + target }
+          self.bytes[at + offset] = index.to_byte()
+        }
+      }
+      let end = at + piece.bytes.length()
+      let (body, _) = piece.entry_body(false, 0, self.bytes, at, end)
+      functions.payload(body)
+      at = end
+    }
+    functions.payload(group.entry(self.relocate.unwrap(), imported, first))
   }
   m.op(10)
   m.payload(functions)
