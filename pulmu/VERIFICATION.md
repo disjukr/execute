@@ -720,6 +720,14 @@ node dev/bench-pulmu-calls.mjs --runtime DIR --abi live --prepared --leaf-only -
 - `pkg-ret369`의 설정별 실행 해시가 같은 헬테이커 36회와 A01 36회를 [여섯 구성으로 비교했다](PROGRESS.md#abi-drive-393). 컴파일러는 `bbdec1463493`이다. 새 프로필, 세부 추적 해제, 여섯 라운드 순서 교대, 같은 라운드 안에서의 차이를 사용했다.
 - 헬테이커에서 첫 퍼즐과 두 번 이동 및 이후 18초를 확인했다. A01은 매회 고정 40 ms 입력 160구간과 HUD 161개를 `node dev/compare-trackmania.mjs --check-reference 파일…`로 대조하고 조향과 정상 종료를 확인했다. `--internal-abi`로 첫 이동·FPS·p90·조향·종료 차이를 구했다. 별도 추적에서 확인한 실행 횟수와 결합한 추정값은 실제 주행 차이와 구분한다.
 
+<a id="inline-private-window"></a>
+
+### 2단계 ⑤ 실제 호출 지점의 인라이닝과 영역 SSA
+
+- `pulmu/tier2/trace/inline_leaf.mbt`에서 비용을 평가하고 `auto-inline-share`와 재생의 `--abi reals,inline`으로 워커부터 실제 본문 생성까지 비교한다. 발신자에 피호출자와 후속 구간이 포함되면 모듈의 `pulmu:inline` 섹션에서 블록 수, 명령 수, 경계와 복귀율 추정치를 읽을 수 있다.
+- `private inline leaves`, `a changed private RET`, `live call groups`와 `a code write during` 검사가 i386·AMD64의 짧은 예산, 독립 진입, 드문 분기, 누락되거나 잘못된 프로필, 큰 함수, RET 변조, 페이지 예외와 세대 변경을 비교한다. 일반 루프와 복수 발신자, 실제 CALL 이전의 RET와 겹치는 공개 진입의 교대도 검사한다.
+- `vinline396`의 열 녹화에서 공유와 단독 메모리, 230개 전체 호출과 독립 진입의 모든 절단 위치를 검사했다. 헬테이커의 같은 CALL에 도달하는 두 공개 진입에서만 본문을 펼쳤다. 비교용 정책으로 제공한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
