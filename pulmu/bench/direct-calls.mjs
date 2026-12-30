@@ -384,7 +384,20 @@ export function benchCalls(module,sample,{caller,target,consumer,via,shareWith,s
     options.save?.(control[0].name,control[0].image);
   }
   const direct=control?.[0];
-  const timing=compareCycles(groups.rows,windows,{rounds,warmup,repeats});
+  // Validate the entire comparison set. Narrow only the rotated
+  // timing matrix, keeping the direct control and both entry costs.
+  let measured=groups.rows;
+  if(options.timed!==undefined) {
+    const names=new Set(options.timed);
+    check(rounds>0 && !options.cuts && !options.inspect && names.size>0 &&
+      names.size===options.timed.length && [...names].every(name=>groups.results.some(r=>r.name===name)),
+      "Invalid timed call groups");
+    measured=groups.rows.filter(row=>row===direct || names.has(row.name) ||
+      row.name.endsWith("Prepared") && names.has(row.name.slice(0,-8)));
+    check(measured.length===names.size*(options.prepared?2:1)+Number(!!direct),
+      "Missing prepared call group");
+  }
+  const timing=compareCycles(measured,windows,{rounds,warmup,repeats});
   const inspection=options.inspect?.({module,part,wide,mode,windows,head,control:direct?.name,
     callGroup:{pcs:groups.pcs.map(pc=>BigInt("0x"+pc)),sharedPcs:groups.sharedPcs,
       sharedBinding:shared?.binding,origin:page(target)}});
