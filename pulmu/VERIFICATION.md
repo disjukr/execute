@@ -533,6 +533,21 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [워커와 실행 검사](../lib/tests/pulmu-moonbit.mjs)의 `a PE32 entry`, `an open x87 entry`에서 두 응답 순서, 낡은 세대, 작업량 소진, 다른 반환 주소, 중간 레이블 유지와 한 번만 설치하는 조건을 확인한다. [재생 검사](../lib/tests/pulmu-replay.mjs)의 `whole function replay`에서 참조 실행기와 두 팔의 중간 상태와 재개 결과를 대조한다.
 - [V8 입력](#entry-v8-333)을 [순환 재생기](../dev/bench-pulmu-cycle.mjs)에 주고 `--check-cuts`, 패스 완료 수집, 시간 비교를 분리한다. `022`와 `032` 모두 36·57·78·99·124·143명령 반환을 포함한다. 열린 경로의 이전 자동 선택기는 36명령 거절을 완료할 수 없어 그 비교에만 57명령부터 쓴다. 짧은 반환을 포함한 두 경로는 새 빌드에서 강제 요청과 자동 요청도 비교한다. [수치와 판정](PROGRESS.md#entry-333)은 생성·설치와 준비된 본문을 분리한다.
 
+### 직접 호출과 내부 인자 전달
+
+- [공유 함수 생성](compiler/backend/wasm/direct_calls.mbt)은 외부의 5개 인자와 Memory64 프레임을 유지한다. [빌드 요청](tier2/trace/call_members.mbt)의 첫 진입점은 피호출자다. 최대 네 호출자 각각의 CALL과 복귀 블록을 원본 바이트에서 다시 디코딩한다. 한 모듈 안에서 피호출자 하나를 공유하고 중첩 CALL·재귀는 거절한다. 기존 공개 진입은 유지하고 아직 유효한 호출자 링크만 교체한다.
+- 비교 모드는 `auto`, `auto-call`, `auto-return`, `auto-values`다. 마지막 모드의 [내부 ABI](compiler/backend/wasm/call_values.mbt)는 SP와 기회가 있는 GPR 한 개를 인자로, 완료량·SP·누산기를 다중 결과로 연결한다. 실제 스택에 반환 주소를 쓰고 RET에서 다시 읽는다. 정상 종료, 남은 예산, 재개 PC와 세대를 두 간선에서 검사한다. 중간 이탈·복귀 주소 불일치·예외에는 다음 계산으로 넘어가지 않고 해당 시점의 값을 확정한다.
+- `node --test --test-name-pattern 'direct calls keep|live call groups|recorded CALLs' lib/tests/pulmu-moonbit.mjs lib/tests/pulmu-replay.mjs`로 i386·AMD64 독립 진입, 다중 호출자, 실행 중 수정한 복귀 주소, 잘못된 스택, 짧은 예산, 세대 변경, 워커 응답 검사를 실행한다. 실험용 수집기는 호출자 바인딩별로 직접 호출과 검증된 복귀를 분리한다. `node --test dev/report-pulmu.test.mjs dev/report-pulmu-v8.test.mjs dev/compare-trackmania.test.mjs dev/helltaker-frames.test.mjs`로 수집·역전·교체·공통 빌드 판정을 확인한다.
+- [호출 재생](../dev/bench-pulmu-calls.mjs)의 `--site`에는 CALL을 끝에 둔 블록 PC, 피호출자 PC, RET 후 PC를 차례로 넣는다. `--tail`은 복귀부터 포함할 명령 수다. 참조 실행기의 동일 입력과 완료량, 종료 프레임·접근 페이지를 각 구현에서 확인한다. `--check-cuts`는 명령 경계마다 멈춘 뒤 남은 작업까지 검증한다. `--rounds` 시간 측정과 분리한다.
+- [기계어 검사](../dev/profile-pulmu-cycle.mjs)는 `--site`에서 공개 디스패처를 통해 동일한 실행 구간을 반복한다. `groupReturn`은 외부 래퍼, `groupReturn_caller`, `groupReturn_callee`, `groupReturn_consumer`는 개별 내부 함수다. 증명 파일의 operation 카운터는 기계어 계측과 분리한 Wasm 연산 수다. 별도 프로세스에서 인라인 로그를 수집해야 한다. 로그를 합치면 V8의 병렬 출력이 함수명을 끊을 수 있다.
+
+```sh
+node dev/bench-pulmu-calls.mjs --runtime DIR --site 0x9c079d,0x569980,0x9c07af --tail 2 --memory shared --check-cuts A01-030.json
+node dev/bench-pulmu-calls.mjs --runtime DIR --site 0xeeb790,0xee7830,0xeeb7ba --tail 2 --memory shared --warmup 48 --rounds 40 --repeats 48 HT-016.json
+node dev/bench-pulmu-cycle.mjs --runtime DIR --call-groups --nested-entry 0x569a20,0x9b73d0,0x569a92,0x56c0dd --lengths 111,132,153,178,199 --calculation bounds --check-cuts A01-022.json
+node dev/profile-pulmu-cycle.mjs NEW_DIR --targets groupCall_caller,groupReturn_caller,groupValues_caller --ms 1500 -- --runtime DIR --memory shared --site 0x9c079d,0x569980,0x9c07af A01-030.json
+```
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
