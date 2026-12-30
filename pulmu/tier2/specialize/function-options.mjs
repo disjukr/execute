@@ -54,7 +54,7 @@ export function pulmuPassRequest({longMode,callLoop,hotPath,loopBody,visits,inde
 // Private call groups use an ordered list: the shared callee,
 // then each calling block. The compiler derives the continuations.
 // They never share a cache key with ranked paths or a page job.
-export const pulmuCallPolicies=Object.freeze(["dispatch","call","return","values","live","flags","simd","x87","hold","stack","pages","budget","exit"]);
+export const pulmuCallPolicies=Object.freeze(["dispatch","call","return","values","live","flags","simd","x87","hold","stack","pages","budget","exit","adaptive"]);
 
 export function validPulmuCalls(job) {
   const {windows,entries,callPrefix,callRoots}=job;
@@ -73,6 +73,28 @@ export function validPulmuCalls(job) {
     !job.callLoop && !job.loopBody && !job.fpFunctions && !job.passPlan && !job.installed;
 }
 
+// Adaptive code still has one concrete convention per shared body.
+// Validate both the request identity and the selected ABI. The five
+// counts describe the full live signature before any narrowing.
+export function pulmuCallChoice(module) {
+  const rows=WebAssembly.Module.customSections(module,"pulmu:choice");
+  if (rows.length!==1 || rows[0].byteLength!==7) return;
+  const [version,mode,inputs,results,typedInputs,typedResults,kept]=new Uint8Array(rows[0]);
+  if (version!==1 || mode<3 || mode>9 || inputs>22 || results>22 ||
+      typedInputs>48 || typedResults>48 || kept>86) return;
+  const sections=WebAssembly.Module.customSections(module,"pulmu:abi");
+  if (mode<5) {
+    if (sections.length) return;
+  } else {
+    if (sections.length!==1) return;
+    const contract=new Uint8Array(sections[0]);
+    const format=mode<7 ? mode-4 : mode===9 ? 4 : 3;
+    if (contract[0]!==format || contract.length<9) return;
+    if (mode>5 && (inputs>2 || results>1 || typedInputs>2 || typedResults>1 || kept>2)) return;
+  }
+  return {version,applied:pulmuCallPolicies[mode-1],inputs,results,typedInputs,typedResults,kept};
+}
+
 // Reply labels are signed displacements relative to the callee page.
 // The policy and tracing bit are part of the executable receipt.
 export function validPulmuCallResult(request,module,starts) {
@@ -88,7 +110,8 @@ export function validPulmuCallResult(request,module,starts) {
   if (sections.length!==1 || sections[0].byteLength!==4) return false;
   const [version,mode,sites,counters]=new Uint8Array(sections[0]);
   return version===(request.callRoots?3:request.callPrefix?2:1) && pulmuCallPolicies[mode-1]===request.directCalls &&
-    count===sites && counters===(request.countPasses?count*2:0);
+    count===sites && counters===(request.countPasses?count*2:0) &&
+    (request.directCalls!=="adaptive" || !!pulmuCallChoice(module));
 }
 
 // Disjoint from manual experiments and unprofiled, shared page jobs.

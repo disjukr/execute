@@ -6,7 +6,9 @@
 /// the same relocation origin, memory and epoch. Direct edges only
 /// connect the caller to its callee and to its own continuation.
 pub struct CallGroup {
-  priv mode : Int32
+  priv requested : Int32
+  priv mut mode : Int32
+  priv choice : Array[Int32]
   priv count : Bool
   priv members : Array[@cfg.Block]
   priv prefix : Array[@cfg.Block]
@@ -31,7 +33,9 @@ pub fn CallGroup::new(
   aliases~ : Array[UInt64] = [],
 ) -> CallGroup {
   {
+    requested: mode,
     mode,
+    choice: [],
     count,
     members,
     prefix,

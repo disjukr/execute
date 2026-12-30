@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { pulmuCallPolicies, pulmuFunctionBits, pulmuPassRequest, pulmuPassResult, validPulmuCallResult } from "../../tier2/specialize/function-options.mjs";
+import { pulmuCallChoice, pulmuCallPolicies, pulmuFunctionBits, pulmuPassRequest, pulmuPassResult, validPulmuCallResult } from "../../tier2/specialize/function-options.mjs";
 import { Compiler, VERSIONED_LOCKS } from "./compiler.mjs";
 import { baselineProfile, bindEngine, keepPage } from "./engine.mjs";
 import { BaselineDemand } from "../../tier1/baseline/demand.mjs";
@@ -1574,15 +1574,39 @@ export class PagedCpu {
         one.joining || one.rejectedPeer!==undefined || one.callJobs?.has(a) ||
         !one.blocks || two.joining || (two.tier!==1 &&
           two.proposal?.selection?.applied!=="function")) return;
+    const adaptive=this.#options.directCalls==="adaptive";
+    const begin=adaptive && performance.now();
     const page=this.#regions.get(a&MASK);
     const rows=[];
     forEachTransfer(one.observer,one.edges?2:1,(word,size,visits,branch,index,_,ret)=>{
       const k=word&4095;
       const pc=one.edges ? one.blocks[k] : (a&MASK)+BigInt(k);
-      if (pc!==undefined) rows.push({pc,size,visits,branch,ret});
+      if (pc!==undefined) rows.push({pc,size,visits,branch,ret,index});
     });
     const offer=observedCaller(page.code,a,b,rows,this.#longMode);
     if (!offer) return;
+    if (adaptive) {
+      const root=rows.find(r=>r.pc===a);
+      const continuation=rows.find(r=>r.pc===offer.site)?.visits;
+      let matching=0;
+      if (two.observer)
+        forEachTransfer(two.observer,two.edges?2:1,(_word,_size,count,_arm,_i,target,ret)=>{
+          if (ret && target===offer.site) matching+=count;
+        });
+      const demand=this.#passDemand ??= new PassDemand();
+      const interval=this.#timed ? this.#engine.transferTime(a,b) : 0;
+      const bid=demand.call({entries:root.visits,visits:offer.visits,continuation,matching,
+        blocks:(offer.prefix?.length ?? 0)+2+(two.blocks?.length ?? 1),
+        depth:this.#baseline.depth?.() ?? 0,interval});
+      if (!bid) {
+        if (this.#samples) ++this.#selectionStats().passCallsSkipped;
+        return;
+      }
+      offer.bid=bid;
+      offer.counter=root.index;
+      offer.steps=root.size;
+      offer.analysisMs=performance.now()-begin;
+    }
     offer.source=one;
     let calls=batch.get(b);
     if (!calls) batch.set(b,calls=new Map());
@@ -1623,6 +1647,36 @@ export class PagedCpu {
     return true;
   }
 
+  // Pending aliases share the sender, the worker and possibly the
+  // same visits. Only one surviving dispatch root sponsors the link.
+  #priceCalls(live,result,stats) {
+    let best,benefit=0,analysisMs=0;
+    const start=performance.now();
+    for (const [pc,row] of live) {
+      const {source,counter,bid}=row;
+      analysisMs+=row.analysisMs;
+      const spent=Number(source.observer.read(counter)&0xffffffffn)-bid.entries;
+      const saved=bid.extra*(bid.horizon-spent)*1e-6;
+      if (spent<0 || !(saved>bid.linkMs)) {
+        live.delete(pc);
+        continue;
+      }
+      row.spent=spent;
+      if (saved>benefit) {
+        best=row;
+        benefit=saved;
+      }
+    }
+    const quote=best && this.#passDemand.callDelivery(best.bid,result,best.spent,
+      analysisMs+(performance.now()-start));
+    if (!quote) {
+      if (stats) ++stats.passCallsLate;
+      return false;
+    }
+    if (this.#measured) best.sponsor=quote;
+    return true;
+  }
+
   // Build one immutable graph per destination and batch. The callee
   // and the post-call PCs retain their existing independent bindings.
   // Only a still-live caller is replaced. Each already paid for a real
@@ -1636,13 +1690,29 @@ export class PagedCpu {
     let ranked=[...calls.values()].filter(({pc,source})=>
       source===current(pc) && !source.joining && source.run!==body.run)
       .sort((a,b)=>b.visits-a.visits);
+    if (ranked[0]?.bid) ranked.sort((a,b)=>b.bid.forecast.savedMs-a.bid.forecast.savedMs);
     const share=this.#options.shareCallers;
     if (share) ranked=ranked.filter(row=>!this.#shareCaller(target,owner,body,row));
     if (!ranked.length) return;
+    // One adaptive body per destination and code generation. A label
+    // covered by that body may still join it above. Later unrelated
+    // sites keep their existing links instead of cloning the callee.
+    let family;
+    if (ranked[0].bid) {
+      const active=owner.callTargets?.get(target);
+      if (active && (active.pending || active.roots.some(pc=>current(pc)?.family===active))) {
+        if (this.#samples) ++this.#selectionStats().passCallsLimited;
+        return;
+      }
+    }
     const plan=share && sharedCallPrefix(ranked,pc=>current(pc)?.tier===1);
     const claims=new Map(),chunks=new Map([[origin,owner]]);
     const sites=plan ? ranked.filter(row=>sharedCallIndex(plan,row)>=0) :
       ranked[0].prefix ? ranked.slice(0,1) : ranked.filter(r=>!r.prefix).slice(0,4);
+    if (sites[0].bid) {
+      family={pending:true,roots:plan?.roots ?? sites.map(row=>row.pc)};
+      (owner.callTargets??=new Map()).set(target,family);
+    }
     for(const [i,row] of sites.entries()) {
       const {pc,source}=row;
       claims.set(pc,{...row,index:plan ? sharedCallIndex(plan,row) : i});
@@ -1653,6 +1723,7 @@ export class PagedCpu {
       [target,...sites.map(v=>v.pc),...(sites[0].prefix??[])];
     const request=this.#regionJob(origin,chunks,roots,[],"tier2");
     request.directCalls=this.#options.directCalls;
+    if (sites[0].bid) request.forecast=sites[0].bid.forecast;
     if(plan || sites[0].prefix)request.callPrefix=true;
     if(plan) {
       request.callRoots=plan.roots.length;
@@ -1692,19 +1763,23 @@ export class PagedCpu {
             source.run===now.run) continue;
         live.set(pc,row);
       }
-      if(!live.size)return;
+      if(!live.size || (sites[0].bid && !this.#priceCalls(live,result,stats))) return;
       const start=performance.now();
       const head=live.values().next().value;
       if (plan)plan.bytes=wasmBytes;
       if (this.#installJoin(head.pc,target,head.source,body,chunks,[...live.keys()],
-          module,wasmBytes,origin,[],true,undefined,undefined,live,plan) && stats) {
+          module,wasmBytes,origin,[],true,undefined,undefined,live,plan)) {
+        const linkMs=performance.now()-start;
+        if (head.bid) this.#passDemand.installed(linkMs);
+        if (!stats) return;
         stats.passCallsLinked+=live.size;
         if (plan)stats.passCallsReused+=live.size-1;
-        stats.passCallsLinkMs+=performance.now()-start;
+        stats.passCallsLinkMs+=linkMs;
         stats.passCallsBytes+=wasmBytes;
       }
     },rejected=>{
       if (plan) delete plan.pending;
+      if (family) family.pending=false;
       received(rejected);
     });
   }
@@ -2061,6 +2136,15 @@ export class PagedCpu {
     // The same early exit can become dominant after installation.
     // Only reconnect an edge that the *same live Tier 1 body* already
     // covered. A borrowed label or a recompiled peer is not evidence.
+    if (one?.choice && this.#engine.prefixExit(a&MASK,a,b)) {
+      // A changed first arm never reaches the shared CALL. Restore
+      // just this entry. The sibling and its observations stay live.
+      if (this.#restoreBaseline(a&MASK,this.#regions.get(a&MASK),a,one)) {
+        ++this.#prefixRestored;
+        this.#candidates?.observed(a);
+      }
+      return;
+    }
     if (this.#autoPasses && one?.proposal && one.retry &&
         this.#engine.prefixExit(a & MASK, a, b)) {
       const {shape,source} = one.proposal;
@@ -2235,6 +2319,11 @@ export class PagedCpu {
     const entry = path ? {tier, rank:tier, path:true, baselines:new Map()} : {tier, rank:tier, blocks, origin};
     if (proposal) entry.proposal = proposal;
     if (plan)entry.callSite=plan;
+    if (callers && this.#options.directCalls==="adaptive") {
+      entry.family=sibling?.family ?? chunks.get(b&MASK).callTargets.get(b);
+      entry.choice=sibling?.choice ?? pulmuCallChoice(mod);
+      if (!entry.choice) return false;
+    }
     if (sibling) {
       entry.polls=sibling.polls;
       entry.crossings=sibling.crossings;
@@ -2309,6 +2398,8 @@ export class PagedCpu {
         if (this.#autoPasses && entry.retry && proposal && !proposal.shape.closed &&
             proposal.shape.spine > 1 && proposal.shape.head === pc && old.blocks.length > 1)
           this.#engine.watchPrefix(base, pc, proposal.shape.blocks[0].steps);
+        if (entry.choice && callers.get(pc).prefix && callers.get(pc).steps)
+          this.#engine.watchPrefix(base,pc,callers.get(pc).steps);
       } else {
         const baseline = old.baselines?.get(pc);
         if (baseline) (entry.baselines ??= new Map()).set(pc, baseline);
@@ -2318,9 +2409,11 @@ export class PagedCpu {
       const sample = this.#note(pc, tier, path ? "path" : "joined", run, size, layout);
       if (sample?.body && entry.completions) sample.body.completions = entry.completions;
       if (sample && callers) {
-        const {visits,site,size,prefix}=callers.get(pc);
+        const {visits,site,size,prefix,bid,spent,sponsor}=callers.get(pc);
         sample.callGroup={policy:this.#options.directCalls,target:String(b),site:String(site),size,visits,
-          ...(prefix && {via:String(prefix[0]),prefix:prefix.length})};
+          ...(prefix && {via:String(prefix[0]),prefix:prefix.length}),
+          ...(bid && {choice:entry.choice,entries:bid.entries,hit:bid.hit,resume:bid.resume,
+            spent,expectedNs:bid.extra,...(sponsor && {sponsor})})};
         sample.crossings=entry.crossings?.get(pc);
       }
       if (sample && layout?.traceShape) {
@@ -2478,6 +2571,7 @@ export class PagedCpu {
       passFunctionRequested:0,passFunctionResponses:0,passFunctionPrepared:0,passFunctionLinked:0,
       passCallsRequested:0,passCallsResponses:0,passCallsPrepared:0,passCallsLinked:0,passCallsReused:0,
       passCallsWorkerMs:0,passCallsQueueMs:0,passCallsLinkMs:0,passCallsBytes:0,
+      passCallsSkipped:0,passCallsLimited:0,passCallsLate:0,
       passFunctionLate:0,passFunctionSuperseded:0,passFunctionWorkerMs:0,passFunctionQueueMs:0,
       passPaid:0,passLosses:0,passReused:0,passReusedLosses:0,passWatched:0,passReviewed:0,
       passOtherEdge:0,passOtherPages:0,passOtherLabels:0,passOtherBias:0};
@@ -2985,7 +3079,10 @@ export class PagedCpu {
         if (entry.path) this.#pathDemand?.recover();
       }
       const sample = this.#samples?.findLast(e => e.pc === pc && e.tier === 2);
-      if (sample) sample.trial = {before, after, reverted, ...(work && {work})};
+      if (sample) {
+        sample.trial = {before, after, reverted, ...(work && {work})};
+        if (entry.choice && work) sample.trial.savedMs=(before-after)*work*1e-6;
+      }
       if (work) this.#passResult(entry,reverted?"slower":"trial",{before,after,work});
       region.channel?.feedback?.({pc:Number(pc-base),before,after,reason:reverted?"slower":"trial"});
       this.#options.onTrial?.({pc, before, after, reverted});

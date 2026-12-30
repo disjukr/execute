@@ -5,7 +5,7 @@ import {createHash} from "node:crypto";
 import {PC,STOP,FAULT,LOCK} from "../runtime/js/flat.mjs";
 import {VERSIONED_LOCKS} from "../runtime/js/compiler.mjs";
 import {createPulmuOptimizer} from "../runtime/js/optimize.mjs";
-import {pulmuCallPolicies,pulmuPassRequest,validPulmuCallResult} from "../tier2/specialize/function-options.mjs";
+import {pulmuCallChoice,pulmuCallPolicies,pulmuPassRequest,validPulmuCallResult} from "../tier2/specialize/function-options.mjs";
 import {cycleBinder,directMemory,checkedCuts,compareCycles,snapshots} from "./cycle.mjs";
 import {decodeRecording,describePart,fetchWindow} from "./interval.mjs";
 import {bind,sameState} from "./replay.mjs";
@@ -280,6 +280,7 @@ export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,p
     if(abi && body) {
       const [contract]=WebAssembly.Module.customSections(body.module,"pulmu:abi");
       if(contract)report.contract=[...new Uint8Array(contract)];
+      if(request?.directCalls==="adaptive")report.choice=pulmuCallChoice(body.module);
     }
     if(prepared) {
       const row=prepareWindow(ctx,baseline,body,origin,metrics,pcs,key,

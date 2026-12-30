@@ -817,7 +817,9 @@ pub fn emit(
   // A member is bounded to one basic block. Only the outer invocation
   // closes the module and emits its one copy of the callee.
   if call_group is Some(group) && group.current < 0 {
-    if group.mode >= 5 {
+    if group.requested == 14 {
+      group.choose_abi(blocks)
+    } else if group.mode >= 5 {
       group.plan_values(blocks)
       if group.mode >= 10 {
         let wide = relocate is Some((_, true))

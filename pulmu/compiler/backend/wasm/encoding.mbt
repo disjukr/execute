@@ -862,9 +862,19 @@ fn Code::finish(
         2
       },
     )
-    m.op(group.mode)
+    m.op(group.requested)
     m.op(group.count_sites())
     m.op(crossings)
+    if group.requested == 14 {
+      m.op(0)
+      m.uint(15 + group.choice.length())
+      m.raw(b"\x0cpulmu:choice")
+      m.op(1)
+      m.op(group.mode)
+      for fact in group.choice {
+        m.op(fact)
+      }
+    }
     if !signatures.is_empty() {
       m.call_contract(group)
     }
