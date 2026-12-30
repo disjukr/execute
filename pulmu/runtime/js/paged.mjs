@@ -678,6 +678,7 @@ export class PagedCpu {
       systemState:read(20), carriedSlots:read(47),
       leaseAttempts:Number(this.#engine.leaseAttempts.value), leaseRetired:Number(this.#engine.leaseRetired.value),
       leaseContended:Number(this.#engine.leaseContended.value),
+      pollRestarts:Number(this.#engine.pollRestarts.value),
       trials:this.#trials, reverted:this.#reverted, prefixRestored:this.#prefixRestored,
       redundant:this.#redundant, linkFailures:this.#linkFailures,
       joinsRequested:this.#joinsRequested, joinsInstalled:this.#joinsInstalled, joinCompileMs:this.#joinCompileMs,

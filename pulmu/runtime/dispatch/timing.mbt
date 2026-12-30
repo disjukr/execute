@@ -11,6 +11,7 @@ priv struct Timing {
   mut enabled : Bool
   mut paths : Bool
   mut price_paths : Bool
+  mut restart_paths : Bool
   mut window_start : Double
   mut price : Bool
   mut timer : DispatchTimer?
@@ -23,6 +24,7 @@ let timing : Timing = {
   enabled: false,
   paths: false,
   price_paths: false,
+  restart_paths: false,
   window_start: -1.0,
   price: false,
   timer: None,
@@ -42,6 +44,8 @@ pub fn configure_timing(
   timing.enabled = enabled
   timing.paths = enabled && paths
   timing.price_paths = timing.paths && price_paths
+  // The execution policy is independent of sampling and test clocks.
+  timing.restart_paths = paths && price_paths
   timing.price = price
   if sampling && plan.trace {
     timing.timer = Some({

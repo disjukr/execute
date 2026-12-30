@@ -110,7 +110,8 @@ fn Entry::descriptor(self : Entry) -> UInt64 {
   // Bit 3 in the dispatch flag byte permits chargeShort.
   ((self.remaining != 0UL && !plan.trace && !trial).to_uint64() << 43) |
   (self.polls.to_uint64() << 44) |
-  (window.to_uint64() << 46)
+  (window.to_uint64() << 46) |
+  ((self.tier == 2 && timing.restart_paths).to_uint64() << 47)
 }
 
 ///|

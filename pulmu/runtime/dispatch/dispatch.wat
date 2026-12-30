@@ -53,6 +53,7 @@
   (global $attempts (export "leaseAttempts") (mut i64) (i64.const 0))
   (global $retired (export "leaseRetired") (mut i64) (i64.const 0))
   (global $contended (export "leaseContended") (mut i64) (i64.const 0))
+  (global $restarts (export "pollRestarts") (mut i64) (i64.const 0))
 
   ;; A participant may arrange for all its readers and writers to
   ;; announce contention before sleeping on a CPU-owned mapping.
@@ -221,6 +222,23 @@
                 (local.set $n (call_indirect $targets (type $entry)
                   (local.get $frame) (i64.load $state offset=24 (local.get $p)) (local.get $epoch)
                   (i64.load $state offset=32 (local.get $p)) (local.get $slice) (local.get $id)))
+                ;; A complete loop can return to its public head with
+                ;; too little of the artificial 64-instruction window
+                ;; to enter again. Refill only after progress at that PC.
+                ;; $next still checks the epoch before every re-entry.
+                (if (i32.and (local.get $flags) (i32.const 128))
+                  (then
+                    (if (i32.and (i64.ne (local.get $slice) (local.get $left))
+                          (i64.gt_u (local.get $n) (i64.const 0)))
+                      (then
+                        (if (i32.and
+                              (i64.eq (i64.load $guest offset=992 (local.get $frame)) (i64.const 24))
+                              (i64.eq (i64.load $guest offset=128 (local.get $frame)) (local.get $pc)))
+                          (then
+                            (i64.store $guest offset=992 (local.get $frame) (i64.const 1))
+                            (if (global.get $trace)
+                              (then (global.set $restarts
+                                (i64.add (global.get $restarts) (i64.const 1)))))))))))
                 (if (i32.and (local.get $flags) (i32.const 64))
                   (then
                     (if (i32.and (i64.ne (local.get $first) (i64.const 0))
