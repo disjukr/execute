@@ -46,6 +46,7 @@ fn Code::step(
   cycle~ : @optimize.Cycle? = None,
   flags~ : @optimize.ExitFlags? = None,
   deferred~ : @optimize.DeferredFlags? = None,
+  widths~ : @optimize.WordPlan? = None,
   returned~ : Bool = false,
   stack_word~ : @optimize.SavedWord? = None,
   cursor~ : @optimize.RegionRange? = None,
@@ -90,7 +91,7 @@ fn Code::step(
         cursor is None &&
         array_pointer < 0 &&
         array_cache < 0 {
-        temps.start(step, uses)
+        temps.start(step, uses, widths)
       }
     }
   }
@@ -1215,6 +1216,7 @@ pub fn emit(
       layout: [],
       active: None,
       word_ops: 0,
+      folded_words: 0,
       reals: group.requested >= 18,
       graph: None,
       real_loads: 0,
@@ -1540,6 +1542,15 @@ pub fn emit(
   } else {
     None
   }
+  // Only this combined sender has a closed set of incoming labels.
+  // The independent shared leaf can be re-entered by an arbitrary PC.
+  let narrow = if expanding &&
+    call_group is Some(group) &&
+    group.requested >= 20 {
+    Some(Map([]))
+  } else {
+    None
+  }
   let private_flags = if short_access &&
     call_group is Some(group) &&
     group.requested >= 15 &&
@@ -1550,6 +1561,7 @@ pub fn emit(
       blocks,
       flow.map(p => p.parts),
       flow.map(p => p.guards.map(g => g.slot)),
+      widths=narrow,
     )
   } else {
     None
@@ -2594,6 +2606,18 @@ pub fn emit(
           count,
           deferred~,
           returned~,
+          widths=if narrow is Some(plans) &&
+            !cycle &&
+            motion is None &&
+            combined is None &&
+            compare is None &&
+            record is None &&
+            scan is None &&
+            span is None {
+            plans.get((index, i))
+          } else {
+            None
+          },
           cursor=if primary &&
             motion is None &&
             combined is None &&
@@ -3044,6 +3068,12 @@ pub fn emit(
   if measure is Some(mark) {
     if call_group is Some(group) && group.requested >= 16 {
       mark(116, group.repairs.length())
+      if group.requested >= 20 &&
+        group.expanded is Some(_) &&
+        group.pieces[0].typed is Some(clone) {
+        mark(123, clone.folded_words)
+        mark(124, clone.word_ops)
+      }
     }
     if c.typed is Some(temps) {
       mark(117, temps.word_ops)

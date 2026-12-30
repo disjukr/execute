@@ -9,6 +9,7 @@ priv struct TypedLocals {
   layout : Array[(Int32, Int32)]
   mut active : WordStep?
   mut word_ops : Int32
+  mut folded_words : Int32
   reals : Bool
   mut graph : LeafTypes?
   mut real_loads : Int32
@@ -39,9 +40,14 @@ fn TypedLocals::start(
   temps : TypedLocals,
   s : @ir.Step,
   uses : FixedArray[Int32],
+  widths : @optimize.WordPlan?,
 ) -> Unit {
   guard !s.nodes.any(node => node is (SkipIfZero(_, _) | CommitIf(_, _))) &&
-    @optimize.word_plan(s) is Some(plan) else {
+    (match widths {
+      Some(_) => widths
+      None => @optimize.word_plan(s)
+    })
+    is Some(plan) else {
     return
   }
   temps.active = Some({
@@ -65,7 +71,7 @@ fn Code::save_word(c : Code, i : Int32) -> Bool {
     s.count < 24 else {
     return false
   }
-  c.word_node(temps, s, s.nodes[i])
+  c.word_node(temps, s, i)
   if s.count == temps.words.length() {
     temps.words.push(c.typed_slot(temps, 0x7f))
   }
@@ -86,7 +92,7 @@ fn Code::read_word(
   if s.locations[i] >= 0 {
     c.with_index(0x20, s.locations[i])
   } else if s.uses[i] == 1 && s.plan.low[i] && s.plan.full[i] {
-    c.word_node(temps, s, s.nodes[i])
+    c.word_node(temps, s, i)
   } else {
     return false
   }
@@ -114,7 +120,7 @@ fn Code::low_value(
       return c.with_index(0x20, s.locations[i])
     }
     if s.uses[i] == 1 && s.plan.low[i] {
-      return c.word_node(temps, s, s.nodes[i])
+      return c.word_node(temps, s, i)
     }
   }
   c.value(id)
@@ -126,8 +132,9 @@ fn Code::word_node(
   c : Code,
   temps : TypedLocals,
   s : WordStep,
-  node : @ir.Node,
+  index : Int32,
 ) -> Unit {
+  let node = s.nodes[index]
   fn push(id : Int32) -> Unit {
     c.low_value(temps, s, id)
   }
@@ -139,6 +146,16 @@ fn Code::word_node(
     }
     if pos != 31 {
       c.raw(b"\x41\x01\x71")
+    }
+  }
+  if s.plan.replace is Some(map) && map.get(index) is Some(value) {
+    temps.folded_words += 1
+    match value {
+      Known(n) => {
+        c.op(0x41)
+        return c.signed(n.to_int().to_int64())
+      }
+      Forward(id) => return push(id)
     }
   }
   temps.word_ops += 1

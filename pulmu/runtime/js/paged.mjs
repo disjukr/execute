@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { adaptivePulmuCall, pulmuInlineHeat, pulmuCallChoice, pulmuCallPolicies, pulmuFunctionBits, pulmuPassRequest, pulmuPassResult, validPulmuCallResult } from "../../tier2/specialize/function-options.mjs";
+import { adaptivePulmuCall, inlinePulmuCall, pulmuInlineHeat, pulmuCallChoice, pulmuCallPolicies, pulmuFunctionBits, pulmuPassRequest, pulmuPassResult, validPulmuCallResult } from "../../tier2/specialize/function-options.mjs";
 import { Compiler, VERSIONED_LOCKS } from "./compiler.mjs";
 import { baselineProfile, bindEngine, keepPage } from "./engine.mjs";
 import { BaselineDemand } from "../../tier1/baseline/demand.mjs";
@@ -1742,7 +1742,7 @@ export class PagedCpu {
       [target,...sites.map(v=>v.pc),...(sites[0].prefix??[])];
     const request=this.#regionJob(origin,chunks,roots,[],"tier2");
     request.directCalls=this.#options.directCalls;
-    if(request.directCalls==="inline")request.inlineHeat=inlineHeatFor(target,body);
+    if(inlinePulmuCall(request.directCalls))request.inlineHeat=inlineHeatFor(target,body);
     if (sites[0].bid) request.forecast=sites[0].bid.forecast;
     if(plan || sites[0].prefix)request.callPrefix=true;
     if(plan) {

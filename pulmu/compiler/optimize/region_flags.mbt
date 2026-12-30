@@ -282,11 +282,28 @@ pub fn body_flags(
   blocks : Array[@cfg.Block],
   parts : Array[Array[Fragment]],
   guards : Array[Array[Int32]],
+  widths~ : Map[(Int32, Int32), WordPlan]? = None,
 ) -> Map[(Int32, Int32), DeferredFlags]? {
   guard blocks.length() == guards.length() &&
     guards.all(row => row.all(id => id >= 0 && id < @ir.SLOTS)) &&
     region_graph(blocks, parts, []) is Some(graph) else {
     return None
+  }
+  if widths is Some(out) {
+    graph.word_inputs(blocks, (i, k, v) => {
+      let s = graph.code[i][k].step
+      if s.nodes.any(node => {
+          node
+          is (Bin(_, _, _)
+          | Bit(_, _)
+          | Select(_, _, _)
+          | Auxiliary(_, _, _)
+          | EvenParity(_))
+        }) &&
+        v.plan_words(s, true) is Some(plan) {
+        out[(i, k)] = plan
+      }
+    })
   }
   let labels = Map([])
   for block in blocks {

@@ -8,6 +8,7 @@
 pub(all) struct WordPlan {
   low : FixedArray[Bool]
   full : FixedArray[Bool]
+  replace : Map[Int32, NarrowOperand]?
 }
 
 ///|
@@ -26,6 +27,32 @@ pub fn word_plan(s : @ir.Step) -> WordPlan? {
     facts: [],
     inputs: FixedArray::make(@ir.SLOTS, any_bits),
   }
+  v.plan_words(s, false)
+}
+
+///|
+/// A closed block already has the width and constant facts computed
+/// by the regional walk. Use the same test for every narrow consumer.
+fn Values::plan_words(
+  v : Values,
+  s : @ir.Step,
+  from_region : Bool,
+) -> WordPlan? {
+  let n = s.nodes.length()
+  let replace = if from_region { Some(Map([])) } else { None }
+  let pure = from_region &&
+    s.nodes.all(node => {
+      node
+      is (Literal(_)
+      | CodeAddress(_)
+      | Bin(_, _, _)
+      | Bit(_, _)
+      | Select(_, _, _)
+      | SignExtend(_, _)
+      | EvenParity(_)
+      | Auxiliary(_, _, _)
+      | Overflow(_, _, _, _, _))
+    })
   let low = FixedArray::make(n, false)
   let full = FixedArray::make(n, false)
   fn fits(id : Int32) -> Bool {
@@ -38,8 +65,13 @@ pub fn word_plan(s : @ir.Step) -> WordPlan? {
   }
   let mut available = 0
   for i, node in s.nodes {
-    let fact = v.infer(node)
-    v.facts.push(fact)
+    let fact = if from_region {
+      v.facts[i]
+    } else {
+      let item = v.infer(node)
+      v.facts.push(item)
+      item
+    }
     full[i] = fact.may <= 0xffffffffUL
     low[i] = match node {
       Bin(Add | Mul | Sub | And | Or | Xor, _, _) => true
@@ -60,6 +92,11 @@ pub fn word_plan(s : @ir.Step) -> WordPlan? {
       EvenParity(_) | Auxiliary(_, _, _) | SignExtend(_, 8 | 16 | 32) => true
       _ => false
     }
+    if low[i] &&
+      replace is Some(changes) &&
+      v.projection(node, fact, pure) is Some(value) {
+      changes[i] = value
+    }
     if low[i] && full[i] {
       available += 1
     }
@@ -67,6 +104,6 @@ pub fn word_plan(s : @ir.Step) -> WordPlan? {
   if available == 0 {
     None
   } else {
-    Some({ low, full, })
+    Some({ low, full, replace, })
   }
 }

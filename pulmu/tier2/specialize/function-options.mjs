@@ -54,10 +54,14 @@ export function pulmuPassRequest({longMode,callLoop,hotPath,loopBody,visits,inde
 // Private call groups use an ordered list: the shared callee,
 // then each calling block. The compiler derives the continuations.
 // They never share a cache key with ranked paths or a page job.
-export const pulmuCallPolicies=Object.freeze(["dispatch","call","return","values","live","flags","simd","x87","hold","stack","pages","budget","exit","adaptive","lazy","cold","words","reals","inline"]);
+export const pulmuCallPolicies=Object.freeze(["dispatch","call","return","values","live","flags","simd","x87","hold","stack","pages","budget","exit","adaptive","lazy","cold","words","reals","inline","bounds"]);
 
 export function adaptivePulmuCall(mode) {
-  return mode==="adaptive" || mode==="lazy" || mode==="cold" || mode==="words" || mode==="reals" || mode==="inline";
+  return mode==="adaptive" || mode==="lazy" || mode==="cold" || mode==="words" || mode==="reals" || inlinePulmuCall(mode);
+}
+
+export function inlinePulmuCall(mode) {
+  return mode==="inline" || mode==="bounds";
 }
 
 function validCallChain(job) {
@@ -81,7 +85,7 @@ export function pulmuInlineHeat(votes,offset) {
 function validInlineHeat(job) {
   const heat=job.inlineHeat;
   if(heat===undefined)return true;
-  if(job.directCalls!=="inline" || !(heat instanceof BigUint64Array) ||
+  if(!inlinePulmuCall(job.directCalls) || !(heat instanceof BigUint64Array) ||
       !heat.length || heat.length>128)return false;
   let previous=-1,head=false;
   for(const word of heat) {
@@ -167,7 +171,7 @@ export function validPulmuCallResult(request,module,starts) {
   return version===(request.callChain?4:request.callRoots?3:request.callPrefix?2:1) && pulmuCallPolicies[mode-1]===request.directCalls &&
     count===sites && counters===(request.countPasses?count*2:0) &&
     (!adaptivePulmuCall(request.directCalls) || !!pulmuCallChoice(module)) &&
-    (request.directCalls==="inline" || !WebAssembly.Module.customSections(module,"pulmu:inline").length);
+    (inlinePulmuCall(request.directCalls) || !WebAssembly.Module.customSections(module,"pulmu:inline").length);
 }
 
 // Disjoint from manual experiments and unprofiled, shared page jobs.

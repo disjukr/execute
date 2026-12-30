@@ -5,7 +5,7 @@ import {createHash} from "node:crypto";
 import {PC,STOP,FAULT,LOCK} from "../runtime/js/flat.mjs";
 import {VERSIONED_LOCKS} from "../runtime/js/compiler.mjs";
 import {createPulmuOptimizer} from "../runtime/js/optimize.mjs";
-import {adaptivePulmuCall,pulmuInlineHeat,pulmuCallChoice,pulmuCallPolicies,pulmuPassRequest,validPulmuCallResult} from "../tier2/specialize/function-options.mjs";
+import {adaptivePulmuCall,inlinePulmuCall,pulmuInlineHeat,pulmuCallChoice,pulmuCallPolicies,pulmuPassRequest,validPulmuCallResult} from "../tier2/specialize/function-options.mjs";
 import {cycleBinder,directMemory,checkedCuts,compareCycles,snapshots} from "./cycle.mjs";
 import {decodeRecording,describePart,fetchWindow} from "./interval.mjs";
 import {bind,sameState} from "./replay.mjs";
@@ -251,9 +251,9 @@ export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,c
     (name==="dispatch" || name==="call" || name==="return");
   check(variants.every(name=>control(name) || pulmuCallPolicies.indexOf(name)>=4) &&
     new Set(variants).size===variants.length,"Unknown or duplicate private ABI");
-  const profile=variants.includes("inline") ?
+  const profile=variants.some(inlinePulmuCall) ?
     pulmuInlineHeat(recordedLeafVotes(part,desc,target),Number(target-origin)) : undefined;
-  const withProfile=directCalls=>directCalls==="inline" && profile && {inlineHeat:profile};
+  const withProfile=directCalls=>inlinePulmuCall(directCalls) && profile && {inlineHeat:profile};
   const groups=[...modes,...variants.filter(name=>!control(name))].map(directCalls=>{
     const request={...job,directCalls,...withProfile(directCalls)};
     return [directCalls,compile(request),request];
@@ -346,6 +346,10 @@ export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,c
         report.realOps=body.metrics.realOps??0;
         report.realBits=body.metrics.realBits??0;
         report.realStores=body.metrics.realStores??0;
+        if(report.choice?.inline) {
+          report.foldedWords=body.metrics.foldedWords;
+          report.inlineWordOps=body.metrics.inlineWordOps;
+        }
       }
     }
     if(prepared) {
