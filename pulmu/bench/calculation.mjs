@@ -16,6 +16,7 @@ const calculations={
   triangle:{wide:false,lengths:[58,79,117,340,341,346,347,352,353],
     reads:{planes:4,plane:28,position:12,motion:12,objects:4,index:4,points:4,vertex:12,bound:4,cutoff:8,scale:4},
     writes:{stack:144,scratch:32}},
+  fpstatus:{wide:false,lengths:[53],reads:{},writes:{stackRange:60}},
   "object-call":{wide:false,lengths:[27,28],reads:{field:4},writes:{word:4,counter:4}},
   "tls-call":{wide:true,lengths:[11],reads:{importSlot:8,teb:8,tls:8},writes:{saved:8,error:4}},
   overlap:{wide:false,lengths:[25,40,55],reads:{boxData:24,queryData:24},writes:{words:8}},
@@ -310,6 +311,33 @@ function indirectLayout({part,windows,head,site,consumer,via,chain,alternate},tl
   return spec;
 }
 
+// One checked path through the PE32 precision-status helper. Match
+// the constant load, double spill and return from the recorded PCs.
+// The two windows have different live inputs at the caller.
+function statusLayout({part,windows,head,via,site,consumer,chain}) {
+  const prefix=via===undefined?0:23,call=via??head;
+  if(chain || consumer!==call+7n)throw Error("Expected a precision status call");
+  function opcode(pc,hex) {
+    const base=pc&-4096n,bytes=fetchWindow(part,base),i=Number(pc-base);
+    return part.map.get(base)?.immutable && bytes?.subarray(i,i+hex.length/2).toString("hex")===hex;
+  }
+  const store=part.pcs[windows[0].entry+prefix+16];
+  if(!opcode(call,"6a20e8") || !opcode(store-2n,"d9ebdd1c249b") ||
+      !opcode(consumer,"5983e6ef") || windows.some(({entry,lengths,before})=>{
+        const i=entry+prefix;
+        return lengths.length!==1 || lengths[0]!==prefix+30 ||
+          part.pcs[entry]!==head || part.pcs[i]!==call || part.pcs[i+2]!==site ||
+          part.pcs[i+15]!==store-2n || part.pcs[i+16]!==store || part.pcs[i+17]!==store+3n ||
+          part.pcs[i+21]!==consumer || !opcode(part.pcs[i+29],"c3") ||
+          (!prefix && before[5]!==before[4]+24n) ||
+          (before[FCW]&0xf3fn)!==0x3fn || (before[FSW]&0xb8c0n)!==0n ||
+          before[FTW]!==0xffffn || before.subarray(DATA_BASES,DATA_BASES+4).some(x=>x!==0n);
+      }))throw Error("Unproved x87 precision status window");
+  return ["(global $outer i32 (i32.const "+Number(!!prefix)+"))",
+    "(global $storePC i64 (i64.const "+store+"))",
+    "(global $ret i32 (i32.const "+consumer+"))"];
+}
+
 function projectionLayout(part,head) {
   const operand=(pc,prefix)=>operandAt(part,pc,prefix);
   const target=offset=>BigInt.asUintN(32,head+offset+5n+operand(head+offset,[0xe8]));
@@ -448,6 +476,8 @@ function compute(context,name,layout,file,exposure) {
   const {module,part,wide,mode,head,site,windows,save}=context;
   const sweep=name==="sweep",bounds=name==="bounds";
   const consumer=context.consumer!==undefined;
+  if (name==="fpstatus" && context.via===undefined)
+    layout={...layout,lengths:[30],writes:{stackRange:48}};
   if (name==="field" && context.leafOnly)layout={...layout,lengths:[20,27]};
   if (name==="object-call" && context.alternate!==undefined)
     layout={...layout,lengths:[25,26,27,28]};
@@ -473,6 +503,7 @@ function compute(context,name,layout,file,exposure) {
     name==="field"?fieldLayout(context,spec):face?projectedFace():
     exposure?publication(source(name),exposure.flags,exposure.late):source(name,consumer,atCall,!!context.chain);
   if (name==="object-call" || name==="tls-call") spec.push(...indirectLayout(context,name==="tls-call"));
+  if (name==="fpstatus") spec.push(...statusLayout(context));
   if (face) spec.push(...projectionLayout(part,head));
   if (name==="overlap") {
     const {consumer}=context;
