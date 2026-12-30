@@ -651,6 +651,18 @@ node dev/bench-pulmu-calls.mjs --runtime DIR --abi live --prepared --leaf-only -
 - `dev/report-pulmu-v8.mjs`의 `directSites`는 TurboFan x64에서 같은 Wasm call 소스와 V8 내부 재배치가 만나는 위치를 찾는다. `registerMoves`와 `savedReloads`에서 준비 구간 GPR 이동 수와 확인된 저장·재읽기 쌍의 오프셋·슬롯·레지스터를 볼 수 있다. 슬롯 수는 동적 비용이 아니다.
 - `node --test dev/report-pulmu-v8.test.mjs`로 이전 소스에서 저장한 값, 중첩 쓰기, 분기, 너비 변경, 반복 읽기, 스택을 읽는 push와 다른 호출 위치를 검사한다.
 
+### 호출 지점별 규약 선택과 복원
+
+- `auto-adaptive`, `auto-adaptive-share`와 `--abi return,live,x87,adaptive --check-cuts`로 검증한다. 런타임이 실제로 다른 본문에 넘어간 호출에서 공개 진입과 CALL 횟수, 후속 진입 및 RET 관측, 남은 실행량과 워커·설치 비용으로 컴파일을 결정한다. 큐에서 이미 처리한 진입은 도착 시 다시 읽는다. 한 진입점이 모듈 전체를 감당할 수 있어야 하고, 같은 호출에 대한 예상 이득은 더하지 않는다.
+- 같은 코드 세대와 대상에 대기 중이거나 활성화된 자동 본문을 하나만 둔다. 다른 발신자는 같은 본문에 이미 포함된 공개 PC를 실제로 거쳤을 때 연결한다. 포함되지 않은 호출 지점은 기존 실행을 유지한다. 기존 분기 표본과 시간 비교로 첫 분기 변화, 반복적인 손실, 가드 실패를 각각 복원한다. 상대적으로 느린 경로의 복원은 Tier 1로 한정한다.
+- `pulmu:calls` 모드 14는 자동 선택 요청을 식별한다. `pulmu:choice` v1은 선택된 규약과 범용·형식별 최대 입력 수, 결과 수, 보존 수를 전달한다. 입력 수와 결과 수는 좁히기 전의 상한이다. 공통 프레임 또는 일부 값 전달을 고르면 `pulmu:abi`가 없다. GPR·플래그·SIMD·x87·보존 규약은 해당 서명과 선택 결과를 함께 검사한다. 실제 후보는 동적 값의 추측 없이 정적 IR로 계산하며 외부 호출 형식은 바뀌지 않는다.
+- `adaptive ABIs`는 두 게스트 폭에서 각 규약을 강제할 수 있는 입력으로 모든 짧은 예산, 원래 플래그, 상위 레인·NaN과 80비트 이미지, 페이지 오류, 잘못된 선택 정보를 검사한다. `adaptive links`, `adaptive prefix`, `adaptive sites`, `one direct-call instance`, `live senders`, `live call groups`는 늦은 응답과 다른 요청의 응답, 느린 버전, 한쪽 분기 변화 뒤 형제 진입점 사용, 중복 억제, 코드 무효화와 실제 워커를 검사한다. `direct ABI demand`에서 비용 중복 차감과 역전된 카운터를 확인한다.
+
+#### 게임에서 승급 조건과 호출 규약 분리
+
+- [실행 순서](../dev/bench-cpu.mjs)의 순서는 A `auto`, B `auto-priced-call`, C `auto-priced-return`, D `auto-adaptive`, E `auto-adaptive-share`, F `auto-priced-return-share`다. B~F는 같은 승급·비용·복원 정책을 쓴다. B→C는 직접 복귀, C→D와 F→E는 규약, C→F와 D→E는 공유 효과다. A는 실행기 기본의 팩 없는 대조군이다.
+- `node dev/compare-trackmania.mjs --internal-abi 파일…`에는 여섯 라운드의 36회 고정 입력을 실제 시작 순서로 지정한다. 순서는 ABFCED, BCADFE, CDBEAF, DECFBA, EFDACB, FAEBDC다. 이전 설정, HUD·정상 종료, 원래 빌드 해시와 각 실험의 해시, 프로필과 입력 조건을 검사한다. `direct-call controls price`는 같은 실행량과 대기에서 B·C·D가 같은 예상 비용으로 요청되고 지나치게 늦으면 셋 모두 기존 진입을 유지하는지 확인한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
