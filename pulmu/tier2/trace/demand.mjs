@@ -115,6 +115,18 @@ export function extendBoundaries(roots, selected, evidence, required) {
   return {roots:[...labels], rows, pairCount:labels.size>roots.length ? roots.length : 0};
 }
 
+// A sample covers the whole cycle. The same interval may appear in
+// both directions, so never add estimates for its endpoints. Budget
+// one tenth of measured time, as in Trial.price, and limit the effect
+// of expensive unrelated work. A debit always applies in full.
+export function transferCredit(structural, interval) {
+  if (!(structural>0 && interval>0 && Number.isFinite(interval))) return structural;
+  // A hard cap would give a prefix and a more complete loop the
+  // same credit, ruling out even a profitable replacement.
+  const limit=3*structural;
+  return limit/(1+limit/(interval*0.1));
+}
+
 // A stable external transfer connects two compiled graphs. Project
 // only a bounded number of repeat crossings, since an inner loop can
 // give either endpoint many more visits than the transfer itself.
@@ -148,7 +160,7 @@ export class TransferDemand {
   // bounded set of observed labels for the decoder to follow. A busy
   // unrelated inner loop must neither vote for the handoff nor hide
   // its branch direction by saturating the compact counters.
-  path(first, second, rows, slots) {
+  path(first, second, rows, slots, interval=0) {
     const crossings = Math.min(first.visits, second.visits);
     if (crossings < 4096) return;
     const hot = rows.filter(row => row !== first && row !== second && row.visits * 4 >= crossings)
@@ -161,7 +173,7 @@ export class TransferDemand {
     const hit = bias(first) * bias(second);
     const checks = Math.min(2, first.word >>> 20 & 15, second.word >>> 20 & 15);
     slots = Math.min(16,slots);
-    const boundary = 23 + slots + 4*checks;
+    const boundary = transferCredit(23 + slots + 4*checks,interval);
     const remaining = Math.min(262144,crossings*3);
     const savedMs = remaining * (hit*boundary - (1-hit)*23) * 1e-6;
     // At most 32 reachable blocks are emitted. Time during which the
@@ -171,7 +183,7 @@ export class TransferDemand {
     const costMs = this.#unit * Math.sqrt(blocks) + penalty;
     this.#penalty *= 0.875;
     this.#delay *= 0.875;
-    if (savedMs>costMs) return {selected, blocks, hit, remaining, slots, checks, penalty, forecast:{costMs,savedMs}};
+    if (savedMs>costMs) return {selected, blocks, hit, remaining, slots, checks, penalty, interval, forecast:{costMs,savedMs}};
   }
 
   // Reprice the actual prologue and epilogue before changing the
@@ -181,7 +193,7 @@ export class TransferDemand {
     if (!after || !Number.isFinite(before) || !(spent>=0)) return false;
     const remaining = Math.max(0,plan.remaining-spent);
     const slots = Math.min(plan.slots,before-after.frameInputs-after.frameOutputs);
-    const credit = plan.hit*(23+slots+4*plan.checks) - (1-plan.hit)*23;
+    const credit = plan.hit*transferCredit(23+slots+4*plan.checks,plan.interval) - (1-plan.hit)*23;
     const savedMs = remaining * credit * 1e-6;
     const costMs = compileMs === undefined ? plan.forecast.costMs : compileMs + this.#link + plan.penalty;
     return savedMs > costMs;

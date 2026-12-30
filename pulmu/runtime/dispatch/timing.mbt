@@ -10,6 +10,7 @@ let assessed : Array[(UInt64, @promotion.Trial)] = []
 priv struct Timing {
   mut enabled : Bool
   mut paths : Bool
+  mut price_paths : Bool
   mut window_start : Double
   mut price : Bool
   mut timer : DispatchTimer?
@@ -21,6 +22,7 @@ priv struct Timing {
 let timing : Timing = {
   enabled: false,
   paths: false,
+  price_paths: false,
   window_start: -1.0,
   price: false,
   timer: None,
@@ -35,9 +37,11 @@ pub fn configure_timing(
   price : Bool,
   sampling : Bool,
   paths : Bool,
+  price_paths : Bool,
 ) -> Unit {
   timing.enabled = enabled
   timing.paths = enabled && paths
+  timing.price_paths = timing.paths && price_paths
   timing.price = price
   if sampling && plan.trace {
     timing.timer = Some({
@@ -93,27 +97,71 @@ fn next_trial(old : Entry?, joined : Bool, tier : Int32) -> @promotion.Trial? {
 /// At most one interval is open inside a runChain call. Its local
 /// start budget and PC cannot leak into a later CPU slice.
 #export_name("beginWindow")
-pub fn begin_window(slot : Int32) -> Bool {
+pub fn begin_window(slot : Int32) -> Int32 {
   guard targets[slot] is Some({ trial: Some(t), .. }) && t.reserve() else {
     // A normal refill recomputes fast dispatch eligibility.
     links[slot * LINE + 5] = 0UL
-    return false
+    return 0
   }
   timing.window_start = clock()
-  true
+  if timing.price_paths && t.baseline == 0.0 {
+    2
+  } else {
+    1
+  }
 }
 
 ///|
 #export_name("finishWindow")
-pub fn finish_window(slot : Int32, count : UInt64, own : UInt64) -> Unit {
-  guard targets[slot] is Some({ trial: Some(t), .. }) else { return }
-  t.window(count, own, clock() - timing.window_start)
+pub fn finish_window(
+  slot : Int32,
+  count : UInt64,
+  own : UInt64,
+  peer : UInt64,
+  visits : Int32,
+) -> Unit {
+  guard targets[slot] is Some({ trial: Some(t), .. } as e) else { return }
+  let crossing = if timing.price_paths &&
+    e.tier == 1 &&
+    e.candidate == peer &&
+    visits >= 8 &&
+    peer != 0xffffffffffffffffUL {
+    Some((peer, visits))
+  } else {
+    None
+  }
+  t.window(count, own, clock() - timing.window_start, crossing~)
   if t.left == 0 {
     if t.baseline > 0.0 && t.rate() > 0.0 {
       assessed.push((links[slot * LINE], t))
     }
     links[slot * LINE + 5] = 0UL
   }
+}
+
+///|
+/// An observation belongs to the live source of this exact transfer.
+/// Never reuse a stale window from an evicted or joined entry.
+#export_name("transferTime")
+pub fn transfer_time(pc : UInt64, peer : UInt64) -> Double {
+  guard timing.price_paths &&
+    pages.get(pc & 0xfffffffffffff000UL) is Some(page) &&
+    page.entries.get(pc)
+    is Some(
+      {
+        tier: 1,
+        trial: Some(t),
+        stable: Some(to),
+        candidate,
+        samples_left: 0,
+        ..
+      },
+    ) &&
+    to == peer &&
+    candidate == peer else {
+    return 0.0
+  }
+  t.interval(peer)
 }
 
 ///|

@@ -24,7 +24,7 @@
   (import "engine" "beginSamples" (func $beginSamples))
   (import "engine" "beginBody" (func $begin (param i32 i64)))
   (import "engine" "beginWindow" (func $beginWindow (param i32) (result i32)))
-  (import "engine" "finishWindow" (func $finishWindow (param i32 i64 i64)))
+  (import "engine" "finishWindow" (func $finishWindow (param i32 i64 i64 i64 i32)))
   (import "engine" "sampleEdge" (func $sample (param i32 i64 i64 i32 i64)))
   (import "engine" "miss" (func $miss (param i64 i64 i64)))
   (import "engine" "mayEnter" (func $mayEnter (param i64) (result i32)))
@@ -158,6 +158,7 @@
     (local $left i64) (local $previous i64) (local $mapping i64) (local $n i64)
     (local $limit i32) (local $tick i32) (local $flags i32) (local $slice i64)
     (local $head i64) (local $first i64) (local $own i64) (local $work i64)
+    (local $timing i32) (local $visits i32) (local $peer i64) (local $dest i64)
     (if (i64.eqz (local.get $budget)) (then (return (i64.const 0))))
     (if (global.get $trace) (then (call $beginSamples)))
     (if (i64.ne (local.get $epoch) (global.get $lastEpoch))
@@ -209,8 +210,9 @@
                     (if (i32.and (i64.eqz (local.get $first))
                           (i64.ge_u (local.get $left) (global.get $minWindow)))
                       (then
-                        (if (call $beginWindow (local.get $slot))
+                        (if (local.tee $timing (call $beginWindow (local.get $slot)))
                           (then
+                            (local.set $visits (i32.const 0))
                             (local.set $head (local.get $pc))
                             (local.set $first (local.get $left))
                             (local.set $own (i64.const 0))))))))
@@ -224,12 +226,25 @@
                     (if (i32.and (i64.ne (local.get $first) (i64.const 0))
                           (i64.eq (local.get $head) (local.get $pc)))
                       (then
+                        ;; One quote belongs to a single observed destination.
+                        ;; Only the short Tier 1 price trial reads the successor.
+                        (if (i32.eq (local.get $timing) (i32.const 2))
+                          (then
+                            (local.set $dest (i64.load $guest offset=128 (local.get $frame)))
+                            (local.set $peer (select (local.get $dest) (i64.const -1)
+                              (i32.and
+                                (i32.or (i32.eqz (local.get $visits))
+                                  (i64.eq (local.get $peer) (local.get $dest)))
+                                (i32.and (i64.ne (local.get $n) (i64.const 0))
+                                  (i64.eq (i64.load $guest offset=992 (local.get $frame)) (i64.const 1))))))
+                            (local.set $visits (i32.add (local.get $visits) (i32.const 1)))))
                         (local.set $own (i64.add (local.get $own) (local.get $n)))
                         (local.set $work (i64.add (local.get $n)
                           (i64.sub (local.get $first) (local.get $left))))
                         (if (i64.ge_u (local.get $work) (global.get $minWindow))
                           (then
-                            (call $finishWindow (local.get $slot) (local.get $work) (local.get $own))
+                            (call $finishWindow (local.get $slot) (local.get $work)
+                              (local.get $own) (local.get $peer) (local.get $visits))
                             (local.set $first (i64.const 0))))))))
                 (if (i32.and (local.get $flags) (i32.const 1))
                   (then

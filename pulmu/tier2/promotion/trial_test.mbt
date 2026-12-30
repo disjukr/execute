@@ -57,6 +57,24 @@ test "only uninterrupted windows with enough work from this PC count" {
 }
 
 ///|
+test "a recurring transfer gets a price only from its own valid windows" {
+  let t = @promotion.Trial::new(0.0, windows=true)
+  // Short and unrelated samples earn no observable credit.
+  t.window(8191UL, 8191UL, 0.04, crossing=Some((0UL, 8)))
+  t.window(8192UL, 1023UL, 0.04, crossing=Some((0UL, 8)))
+  t.window(8192UL, 8192UL, 0.04, crossing=Some((0UL, 7)))
+  t.window(8192UL, 8192UL, 0.02, crossing=Some((7UL, 8)))
+  t.window(8192UL, 4096UL, 0.032, crossing=Some((0UL, 16)))
+  t.window(8192UL, 4096UL, 0.008, crossing=Some((0UL, 8)))
+  assert_eq(t.interval(0UL), 0.0)
+  t.window(8192UL, 4096UL, 0.5, crossing=Some((0UL, 8)))
+  assert_eq(t.interval(7UL), 0.0)
+  assert_eq(t.interval(0UL), 2000.0)
+  assert_eq(t.left, 0)
+  assert_true(t.rate() > 0.0)
+}
+
+///|
 test "a cold optimized body must still be slow on a second interval" {
   let t = @promotion.Trial::new(15.625, windows=true)
   for _ in 0..<9 {

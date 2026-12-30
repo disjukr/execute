@@ -458,7 +458,7 @@ export class PagedCpu {
       heat: charge ? this.#charge.bind(this) : undefined,
       clock: this.#timed ? options.promotionClock ?? (() => performance.now()) : undefined,
       sample: this.#measured ? options.sampleClock : undefined,
-      paths, price: this.#timed && options.promoteAfter === undefined,
+      paths, pricePaths: this.#autoPasses, price: this.#timed && options.promoteAfter === undefined,
     });
     if (space.decodeControl) this.#engine.useDecodeCache(space.decodeControl);
     if (this.#linked && shared === VERSIONED_LOCKS && space.tagOffset && !options.soleThread)
@@ -1567,6 +1567,11 @@ export class PagedCpu {
     const planning = pages.hotPaths && one.observer && two.observer;
     const beginAnalysis = planning && performance.now();
     const pool = planning && (this.#candidates ??= new PathCandidates());
+    // A delayed worker can see another public owner. Read the live
+    // transfer once for this nomination, then recheck both sources at
+    // installation. Opposite directions can span the very same work.
+    const interval = planning && !internal && this.#timed && this.#autoPasses
+      ? Math.max(this.#engine.transferTime(a,b),this.#engine.transferTime(b,a)) : 0;
     if (planning) {
       // A measured transfer can complete a loop even while a shared
       // callee retains its own baseline. Never require a baseline join
@@ -1597,7 +1602,7 @@ export class PagedCpu {
         counts = [first, second];
         const demand = this.#pathDemand ??= new TransferDemand();
         path = demand.path(first, second, [...rows.values()],
-          Math.min(one.observer.outputs, two.observer.inputs));
+          Math.min(one.observer.outputs, two.observer.inputs),interval);
       }
       if (extra.size && (path || (callLoop && required?.size))) {
         let selected = path?.selected ?? [];
@@ -1707,7 +1712,7 @@ export class PagedCpu {
         // One region already owns both endpoints. Give the trial no
         // credit for removing a dispatch and no right to evict peers.
         const quote = internal ? {ends:new Map(), gain:0} :
-          pricePath(shape,lookup,layout,a,b,path?.hit,pending.seed.branches);
+          pricePath(shape,lookup,layout,a,b,path?.hit,pending.seed.branches,interval);
         const setup = launched-beginAnalysis + (compileMs ?? path?.forecast.costMs ?? 0) +
           (path?.penalty ?? 0) + (this.#pathDemand?.linkCost() ?? 0.1);
         displaced = internal ? [] : replacePath(quote,remaining,setup,result.wasmBytes);
@@ -1729,7 +1734,11 @@ export class PagedCpu {
           return;
         }
       }
-      if (this.#measured && layout) layout.traceShape = proposal?.shape ?? pathShape(result.module, roots);
+      if (this.#measured && layout) {
+        layout.traceShape = proposal?.shape ?? pathShape(result.module, roots);
+        if (proposal && this.#autoPasses)
+          layout.quote = {intervalNs:interval,gainNs:proposal.gain,crossings:crosses,spent};
+      }
       if (proposal && result.selection) proposal.selection=result.selection;
       if (!this.#installJoin(a, b, one, two, chunks, [head], result.module, result.wasmBytes, origin, [], true, layout, proposal)) return;
       if (proposal) pool.covered(proposal.ends,proposal.shape.labels);
@@ -2015,6 +2024,7 @@ export class PagedCpu {
         // the clock on this CPU, including the first call that retires.
         sample.pathTiming = {installedMs:this.#options.sampleClock(), closed:traceShape.closed,
           ...(proposal?.selection && {selection:proposal.selection}),
+          ...(layout.quote && {quote:layout.quote}),
           blocks:traceShape.blocks.map(b=>[String(b.pc), b.steps, b.next===undefined ? "" : String(b.next), b.arm])};
       }
     }

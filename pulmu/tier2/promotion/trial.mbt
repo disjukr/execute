@@ -11,6 +11,7 @@ pub struct Trial {
   priv mut first : Double
   priv mut goal : UInt64
   priv rates : Array[Double]
+  priv mut transfers : (UInt64, Array[Double])?
   priv mut skip : Int32
   mut left : Int32
   priv mut retired : UInt64
@@ -33,6 +34,7 @@ pub fn Trial::new(
     first: 0.0,
     goal: 0UL,
     rates: [],
+    transfers: None,
     skip: if !windows {
       2
     } else if baseline > 0.0 {
@@ -86,6 +88,7 @@ pub fn Trial::window(
   count : UInt64,
   own : UInt64,
   elapsed : Double,
+  crossing~ : (UInt64, Int32)? = None,
 ) -> Unit {
   guard t.windows &&
     t.left > 0 &&
@@ -100,6 +103,20 @@ pub fn Trial::window(
     t.skip -= 1
     return
   }
+  // The last iteration ends on the nominated head, before the next
+  // callee. Require multiple occurrences and charge that missing
+  // tail conservatively. Mixed destinations supply no path price.
+  if t.baseline == 0.0 && crossing is Some((peer, visits)) && visits >= 8 {
+    let samples = match t.transfers {
+      Some((pc, values)) if pc == peer => values
+      _ => {
+        let fresh = []
+        t.transfers = Some((peer, fresh))
+        fresh
+      }
+    }
+    samples.push(elapsed * 1000000.0 / visits.to_double())
+  }
   t.rates.push(elapsed * 1000000.0 / count.to_double())
   if t.rates.length() == 5 {
     if t.baseline > 0.0 && t.first == 0.0 {
@@ -111,6 +128,19 @@ pub fn Trial::window(
       t.left = 0
     }
   }
+}
+
+///|
+/// Median nanoseconds per visit, including intervening linked calls.
+/// This prices a whole interval, not the time saved by one dispatch.
+pub fn Trial::interval(t : Trial, peer : UInt64) -> Double {
+  guard t.transfers is Some((pc, samples)) &&
+    pc == peer &&
+    samples.length() >= 3 else {
+    return 0.0
+  }
+  samples.sort()
+  samples[samples.length() / 2]
 }
 
 ///|

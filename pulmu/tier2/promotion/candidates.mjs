@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { transferCredit } from "../trace/demand.mjs";
 // Public ownership and private execution are separate. A private entry
 // keeps the exact baseline binding (including its observer) for as long
 // as this code snapshot lives. Never walk a chain of old versions.
@@ -249,7 +250,7 @@ export class PathCandidates {
 // Compare both versions over the same future crossings. A fused pair
 // of existing labels inside a single Tier 1 body saves no dispatch.
 // Each observed cross-body transition can contribute at most once.
-export function pricePath(shape,lookup,layout,a,b,hit=1,branches) {
+export function pricePath(shape,lookup,layout,a,b,hit=1,branches,interval=0) {
   const ends=new Map(), active=new Set();
   let checks=0, recoveries=0;
   const include=(pc,to)=>{
@@ -279,8 +280,9 @@ export function pricePath(shape,lookup,layout,a,b,hit=1,branches) {
   // keep the full debit for newly live values.
   const slots=Math.min(16,before-layout.frameInputs-layout.frameOutputs);
   const saved=23*(ends.size+Math.min(1,recoveries))+slots+4*Math.min(2,checks,ends.size);
-  const gain=hit*saved-(1-hit)*23;
-  return {shape,ends,gain,active,a,b};
+  // Multiple interior edges share this window. Price the union once.
+  const gain=hit*transferCredit(saved,interval)-(1-hit)*23;
+  return {shape,ends,gain,active,a,b,interval};
 }
 
 // A new head can subsume an already installed prefix at the other
@@ -304,7 +306,7 @@ export function replacePath(quote,remaining,setupMs,bytes) {
     gain-=old.gain;
     displaced.push(old);
   }
-  if (displaced.length) {
+  if (displaced.length || quote.interval>0) {
     const savedMs=remaining*gain*1e-6;
     // A second copy of an equal-size body costs no extra residency.
     const growth=Math.max(0,bytes-displaced.reduce((n,x)=>n+x.bytes,0));
