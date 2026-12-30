@@ -406,6 +406,14 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [연결 정보](runtime/dispatch/links.mbt)의 47번 비트는 자동 정책에서 설치된 T2만 사용한다. 시간 측정을 꺼도 동일하다. [공통 디스패처](runtime/dispatch/dispatch.wat)는 세대 검사 때문에 실제 예산을 64명령으로 제한했고, 완료한 명령이 있고, 예산 부족(24)으로 **같은 공개 PC**에서 재개할 때만 연결을 계속한다. 다음 호출 직전에 기존 세대 확인을 거친다. 실제 잔여 예산이 64 이하일 때, 0명령, 다른 PC, 가드 실패나 예외는 기존 이탈을 유지한다.
 - [실행 검사](../lib/tests/pulmu-moonbit.mjs)의 `private poll restarts`는 i386·AMD64의 0~200명령 예산과 마지막 분기, 잘못된 데이터 주소에서 CPU 프레임과 메모리를 참조 실행기와 대조한다. `a private poll tail`은 변경된 세대에서 추가 반복이 없는지, 2명령밖에 남지 않은 경우 진행 없이 예산 이탈을 보존하는지 확인한다. `private trials report`에서 7명령 및 8명령 루프의 손실 판정과 복원, `a private self loop`에서 11명령 보간의 처리량을 확인한다. 추적 시 `pollRestarts`는 일반 예산 이탈을 세대 확인으로 전환한 횟수다.
 
+<a id="auto-ret"></a>
+
+### 자동 선택에서 RET 직후로 확정 위치 옮기기
+
+- [정적 선별](tier2/specialize/selection.mbt)은 확장 예산의 가중 그래프에서 첫 블록이 직접 호출로 끝나고 피호출자와 복귀 PC가 모두 들어 있을 때만 재합류를 검토한다. 블록 수와 x87·복귀 조건을 유지한다. [호출 순환 분석](compiler/optimize/float_cycle.mbt)의 `commit_at_ret`은 기존 `feasible` 산술 규칙에서 확정 위치만 바꾼다. 수동 `continuation`의 수치 특수화와 구분한다.
+- [생성 결과](compiler/backend/wasm/region.mbt)에서 실제 재합류를 증명해야 `applied: continuation`을 기록한다. `tried`와 달라도 `feasible`이나 일반 경로만 설치할 수 있다. 관측한 복귀 주소를 정적 증명에 사용하지 않는다.
+- [재생 도구](../dev/bench-pulmu-cycle.mjs)에 `--compare-runtime DIR --auto-passes --auto-baseline --caller-entry BLOCK,CALLEE,RETURN`을 주면 두 컴파일러에 동일한 승급과 구성 요청을 보낸다. `--check-cuts --rounds 0 --warmup 0`에서 각 명령 경계와 재개를 검증하고 시간은 별도로 잰다. [독립 검사](../lib/tests/pulmu-replay.mjs)의 `automatic pass selection`은 같은 입력의 CALL 및 복귀 위치와 AMD64 루프를 비교한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
