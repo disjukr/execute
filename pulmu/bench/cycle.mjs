@@ -158,7 +158,7 @@ function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit,fixedLe
     const passPlan=options.autoPasses && request.tier==="tier2" &&
       (request.callLoop || request.hotPath) ?
       {version:1,budget:wide?"path":"extended",reason:"recorded-transfer"} : undefined;
-    const result=optimize({...request,measure:true,passPlan});
+    const result=optimize({...request,measure:true,passPlan,countPasses:options.countPasses});
     if (result.module) bodies.set(result.module,result);
     if (request.tier==="tier2" && result.module) {
       job=request;
@@ -289,6 +289,7 @@ function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret,arrayW
     // A private loop uses a root ordinal, including at nonzero RVA.
     const privateLoop=automatic && {
       passPlan:{version:1,budget:"loop",reason:"recorded-backedge"},loopBody:true,
+      countPasses:passes.countPasses,
       windows:[{delta:0n,length:bytes.length}],edges:[],atomicEpoch:true,
       entries:[BigInt(offset)],advice:Uint32Array.of(transfer.advice[0]&~4095),
       weights:BigUint64Array.of(transfer.weights[0]&~4095n)};
@@ -554,7 +555,7 @@ export function compareCycles(rows,windows,{rounds,repeats,warmup}) {
 }
 
 export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode="exclusive",limit=128,rounds=12,repeats=32,warmup=16,
-  extra,costs,save,inspect,probe,compare,autoPasses=false,autoBaseline=false,arrayWalks=false,byteFills=false,frameCells=false,deferTags=false,loopBodies=false,loopBaseline=false,fixedLengths,pageProfile,leafProfile,leafSite,floatArms=false,fpFunctions=false,inlineBaseline=false,callerEntry,calleeEntry,nestedEntry,checkpoints=false}={}) {
+  extra,costs,save,inspect,probe,compare,autoPasses=false,autoBaseline=false,countPasses=false,arrayWalks=false,byteFills=false,frameCells=false,deferTags=false,loopBodies=false,loopBaseline=false,fixedLengths,pageProfile,leafProfile,leafSite,floatArms=false,fpFunctions=false,inlineBaseline=false,callerEntry,calleeEntry,nestedEntry,checkpoints=false}={}) {
   check(fixedLengths===undefined || (groups && Array.isArray(fixedLengths) && fixedLengths.length>0 &&
     fixedLengths.every(n=>Number.isSafeInteger(n) && n>=1 && n<=512)),"Expected fixed lengths on a call loop");
   check(!(frameCells || deferTags) || (compare && pageLoop===undefined && (!pageCall || leafProfile)),
@@ -582,6 +583,8 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
   check(!String(loopBodies).startsWith("count") || (!rounds && !warmup),"Count loop commits separately from timing");
   check(!loopBaseline || (loopBodies && [true,"shared","window","fields","carry","slp","slp-carry"].includes(loopBaseline)),"Unknown baseline loop body");
   check(!loopBodies || (compare && pageLoop!==undefined && !arrayWalks),"Compare loop bodies on a single page loop");
+  check(!countPasses || (autoPasses && !rounds && !warmup),
+    "Count automatic commits separately from timing");
   check(!autoBaseline || (autoPasses && !inlineBaseline && !loopBaseline),
     "Use the same automatic policy on both sides of a compiler comparison");
   check(!autoPasses || (compare && !pageCall && (pageLoop===undefined || pageProfile) && !fpFunctions && !loopBodies &&
@@ -652,6 +655,7 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
   // With both switches, isolate the tag proof on top of fixed cells.
   const passes=candidate=>({
     autoPasses:(candidate || autoBaseline) && autoPasses,
+    countPasses,
     byteFills:candidate && byteFills,
     loopBodies:candidate ? loopBodies : loopBaseline,
     fpFunctions:candidate ? fpFunctions : inlineBaseline,

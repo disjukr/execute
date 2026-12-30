@@ -784,6 +784,7 @@ pub fn emit(
   array_walks~ : Bool = false,
   byte_fills~ : Bool = false,
   pass_budget~ : Int32 = 0,
+  count_passes~ : Bool = false,
   loop_bodies~ : Int32 = 0,
   float_functions~ : Int32 = 0,
   function_pages~ : Map[UInt64, @ir.Image]? = None,
@@ -835,8 +836,26 @@ pub fn emit(
   // Isolate the return boundary. The arithmetic, range policy and
   // fallback graph are exactly those of the ordinary feasible pass.
   let cycle_limit = if cycle { attempt.min(18) } else { cycle_limit }
-  let float_functions = if cycle { 1 } else { float_functions }
-  let loop_bodies = if attempt == 128 { 1 | 4 | 8 } else { loop_bodies }
+  // Count successful completions only in diagnostic builds. A failed
+  // proof does not create a counter or select a different path.
+  let float_functions = if cycle {
+    if count_passes {
+      2
+    } else {
+      1
+    }
+  } else {
+    float_functions
+  }
+  let loop_bodies = if attempt == 128 {
+    if count_passes {
+      1 | 2 | 4 | 8
+    } else {
+      1 | 4 | 8
+    }
+  } else {
+    loop_bodies
+  }
   let blocks = if traced {
     blocks
   } else if optimize {

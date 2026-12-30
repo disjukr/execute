@@ -1026,7 +1026,8 @@ export class PagedCpu {
     try {
       const exports = new WebAssembly.Instance(module, { env: this.#env }).exports;
       const { f, j, p, v } = exports;
-      if (this.#measured && entry.path && exports.q) entry.completions = completionCounters(module,exports);
+      if (this.#measured && exports.q && (entry.path || (this.#autoPasses && entry.tier===2)))
+        entry.completions = completionCounters(module,exports);
       // Both entries accept zero as an unhinted lookup. Only linked
       // calls can provide a label, after matching the installed PC.
       const run = j ?? f;
@@ -2196,6 +2197,7 @@ export class PagedCpu {
           entryLabel(layout, start, origin, this.#longMode), !!optimized.polls);
         const sample = this.#note(start, 2, loop?"loop":"region", run, result.wasmBytes, layout);
         if (sample && loop && this.#measured) {
+          if (sample.body && optimized.completions) sample.body.completions=optimized.completions;
           sample.pathTiming = {requestedMs,installedMs:this.#options.sampleClock(),closed:true,
             ...(result.selection && {selection:result.selection}),
             ...(delivery && {quote:{expectedLeft:bid.left,expectedExtraNs:bid.extra,...delivery}}),
@@ -2255,7 +2257,10 @@ export class PagedCpu {
       ++stats.passRequested;
       if (message.forecast?.paid) ++stats.passPreferred;
     }
-    if (message.passPlan) message.queueTime=true;
+    if (message.passPlan) {
+      message.queueTime=true;
+      if (this.#measured) message.countPasses=true;
+    }
     let ticket, active = true, delivered = false;
     const owner = chunks.get(origin);
     function release(rejected) {

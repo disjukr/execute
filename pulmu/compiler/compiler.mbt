@@ -553,6 +553,7 @@ pub fn compile(
       prune_stores=private_path && (path_kind & 2048) != 0,
       array_walks=(path_kind & 4096) != 0,
       byte_fills=(experiments & 1) != 0,
+      count_passes=(experiments & 16) != 0,
       pass_budget=if tier == 2 &&
         regional &&
         paged &&
