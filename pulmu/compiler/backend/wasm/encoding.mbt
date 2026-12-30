@@ -677,8 +677,8 @@ fn Code::finish(
   } else {
     2 + self.arm_steps.length() + TRIP_ABORTS
   }
-  let crossings = if call_group is Some({ count: true, members, .. }) {
-    members.length()
+  let crossings = if call_group is Some(group) && group.count {
+    2 * group.count_sites()
   } else {
     0
   }
@@ -826,9 +826,17 @@ fn Code::finish(
     m.op(0)
     m.uint(16)
     m.raw(b"\x0bpulmu:calls")
-    m.op(if group.prefix.is_empty() { 1 } else { 2 })
+    m.op(
+      if !group.aliases.is_empty() {
+        3
+      } else if group.prefix.is_empty() {
+        1
+      } else {
+        2
+      },
+    )
     m.op(group.mode)
-    m.op(group.members.length() / 2)
+    m.op(group.count_sites())
     m.op(crossings)
   }
   if selection is Some((budget, facts, attempt, actual)) {

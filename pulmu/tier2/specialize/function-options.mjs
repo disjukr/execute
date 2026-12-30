@@ -57,7 +57,9 @@ export function pulmuPassRequest({longMode,callLoop,hotPath,loopBody,visits,inde
 export const pulmuCallPolicies=Object.freeze(["dispatch","call","return","values"]);
 
 export function validPulmuCalls(job) {
-  const {windows,entries,callPrefix}=job;
+  const {windows,entries,callPrefix,callRoots}=job;
+  if (callRoots!==undefined && (!callPrefix || !Number.isInteger(callRoots) ||
+      callRoots<2 || callRoots>4 || !(entries?.length>callRoots))) return false;
   if (callPrefix!==undefined && callPrefix!==true) return false;
   if (callPrefix && (!(entries?.length>=3 && entries.length<=34) ||
       typeof entries[1]!=="bigint" || entries[1]>>12n===0n ||
@@ -74,12 +76,18 @@ export function validPulmuCalls(job) {
 // Reply labels are signed displacements relative to the callee page.
 // The policy and tracing bit are part of the executable receipt.
 export function validPulmuCallResult(request,module,starts) {
-  const count=request.callPrefix?1:request.entries.length-1;
-  if (starts?.length!==2*count+1 || starts[0]!==request.entries[0])return false;
+  const count=request.callPrefix?(request.callRoots??1):request.entries.length-1;
+  if (starts?.length!==(request.callPrefix?count+2:2*count+1) ||
+      starts[0]!==request.entries[0]) return false;
+  // The first three positions are target, public PC and continuation.
+  // Aliases are other public entries of the very same sending function.
+  if (request.callPrefix) for (let i=1;i<=count;++i) {
+    if (starts[i===1?1:i+1]!==request.entries[i]) return false;
+  }
   const sections=WebAssembly.Module.customSections(module,"pulmu:calls");
   if (sections.length!==1 || sections[0].byteLength!==4) return false;
   const [version,mode,sites,counters]=new Uint8Array(sections[0]);
-  return version===(request.callPrefix?2:1) && pulmuCallPolicies[mode-1]===request.directCalls &&
+  return version===(request.callRoots?3:request.callPrefix?2:1) && pulmuCallPolicies[mode-1]===request.directCalls &&
     count===sites && counters===(request.countPasses?count*2:0);
 }
 

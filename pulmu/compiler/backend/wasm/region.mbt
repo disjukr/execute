@@ -1250,6 +1250,9 @@ pub fn emit(
     c.get(BASE)
     c.set(ORIGIN)
   }
+  if call_group is Some(group) {
+    group.capture_sender(c)
+  }
   // Bound copies enter with up to two zero-extended immediates.
   // Capture both before SIZE becomes the write cache tag.
   if parameters > 0 {

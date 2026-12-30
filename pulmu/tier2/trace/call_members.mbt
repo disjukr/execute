@@ -50,8 +50,17 @@ pub fn call_members(
 pub fn call_prefix(
   entries : Array[UInt64],
   pages : Map[UInt64, @ir.Image],
+  roots~ : Int32 = 1,
 ) -> (Array[@cfg.Block], Array[@cfg.Block])? {
-  guard entries.length() >= 3 && entries.length() <= 34 else { return None }
+  // With multiple observed dispatch roots the calling block is the
+  // second eligible entry. Other boundaries are only internal labels.
+  guard entries.length() >= 3 &&
+    entries.length() <= 34 &&
+    roots >= 1 &&
+    roots <= 4 &&
+    roots < entries.length() else {
+    return None
+  }
   let target = entries[0]
   let root = entries[1]
   let caller = entries[2]
@@ -73,7 +82,7 @@ pub fn call_prefix(
       continue
     }
     guard left > 0 &&
-      observed_block(pages, labels, entries[i], left.min(64), i == 1)
+      observed_block(pages, labels, entries[i], left.min(64), i <= roots)
       is Some(block) else {
       return None
     }
@@ -82,6 +91,6 @@ pub fn call_prefix(
   }
   // The selected CALL is terminal for this Wasm invocation. Other
   // guest calls in the prefix are ordinary bounded region edges.
-  prefix.push({ ..sites[0], root: false, })
+  prefix.push({ ..sites[0], root: roots > 1, })
   Some((sites, prefix))
 }

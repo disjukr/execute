@@ -10,6 +10,8 @@ pub struct CallGroup {
   priv count : Bool
   priv members : Array[@cfg.Block]
   priv prefix : Array[@cfg.Block]
+  priv aliases : Array[UInt64]
+  priv mut sender : Int32
   priv mut committed : Int32
   priv pieces : Array[Code]
   priv links : Array[(Int32, Int32, Int32)]
@@ -23,17 +25,42 @@ pub fn CallGroup::new(
   members : Array[@cfg.Block],
   count~ : Bool = false,
   prefix~ : Array[@cfg.Block] = [],
+  aliases~ : Array[UInt64] = [],
 ) -> CallGroup {
   {
     mode,
     count,
     members,
     prefix,
+    aliases,
+    sender: -1,
     committed: -1,
     pieces: [],
     links: [],
     current: -1,
     argument: -1,
+  }
+}
+
+///|
+fn CallGroup::count_sites(group : CallGroup) -> Int32 {
+  if group.aliases.is_empty() {
+    group.members.length() / 2
+  } else {
+    group.aliases.length()
+  }
+}
+
+///|
+/// Counted callers retain their entry PC locally. Internal jumps and
+/// nested calls cannot overwrite the identity of this invocation.
+fn CallGroup::capture_sender(group : CallGroup, c : Code) -> Unit {
+  if group.count && group.current == 0 && !group.aliases.is_empty() {
+    group.sender = c.next_local
+    c.next_local += 1
+    c.get(FRAME)
+    c.mem(0x29, 3, @ir.PC * 8)
+    c.with_index(0x21, group.sender)
   }
 }
 
@@ -96,13 +123,24 @@ fn Code::group_edge(
   if group.count {
     // One pair of counters per caller. A validated crossing is a
     // dispatch avoided, even if the next entry exhausts its budget.
-    let index = c.imported_globals() +
-      group.current +
-      (destination >= 0).to_int()
-    c.with_index(0x23, index)
-    c.lit(1UL)
-    c.op(0x7c)
-    c.with_index(0x24, index)
+    fn increment(slot : Int32) -> Unit {
+      let index = c.imported_globals() + slot + (destination >= 0).to_int()
+      c.with_index(0x23, index)
+      c.lit(1UL)
+      c.op(0x7c)
+      c.with_index(0x24, index)
+    }
+    if group.aliases.is_empty() {
+      increment(group.current)
+    } else {
+      for i, pc in group.aliases {
+        c.with_index(0x20, group.sender)
+        c.address(pc)
+        c.raw(b"\x51\x04\x40")
+        increment(2 * i)
+        c.op(0x0b)
+      }
+    }
   }
   c.get(FRAME)
   c.lit(0UL)
@@ -261,18 +299,23 @@ fn CallGroup::entry(
     code.raw(b"\xa7\xad")
   }
   code.set(5)
-  for i, block in group.members {
+  fn route(pc : UInt64, index : Int32) -> Unit {
     code.get(5)
-    let pc = if i == 0 && !group.prefix.is_empty() {
-      group.prefix[0].pc
-    } else {
-      block.pc
-    }
     let delta = pc - base
     code.lit(if wide { delta } else { delta & 0xffffffffUL })
     code.raw(b"\x51\x04\x40")
-    invoke(first + i)
+    invoke(index)
     code.raw(b"\x0f\x0b")
+  }
+  for i, block in group.members {
+    if i == 0 && !group.prefix.is_empty() {
+      route(group.prefix[0].pc, first)
+    } else {
+      route(block.pc, first + i)
+    }
+  }
+  for i = 1; i < group.aliases.length(); i = i + 1 {
+    route(group.aliases[i], first)
   }
   invoke(callee)
   code.op(0x0b)

@@ -363,7 +363,9 @@ pub fn compile(
   // entry. No observed prefix can turn an indirect CALL into one.
   let prefixed = (experiments & 256) != 0
   let transfer = (experiments >> 5) & 7
+  let roots = 1 + ((experiments >> 9) & 3)
   let mut prefix = []
+  let mut aliases = []
   let members = if transfer >= 1 &&
     transfer <= 4 &&
     !requested &&
@@ -378,13 +380,18 @@ pub fn compile(
     product.entries.length() > 1 &&
     region_pages.length() <= 8 {
     if prefixed {
-      match @trace.call_prefix(product.entries, region_pages) {
+      match @trace.call_prefix(product.entries, region_pages, roots~) {
         Some((sites, before)) => {
           prefix = before
+          if roots > 1 {
+            aliases = Array::makei(roots, i => product.entries[1 + i])
+          }
           Some(sites)
         }
         None => None
       }
+    } else if roots > 1 {
+      None
     } else {
       @trace.call_members(product.entries, region_pages)
     }
@@ -566,6 +573,10 @@ pub fn compile(
         },
       )
     }
+    // Keep the original [target, primary, continuation] positions.
+    for i = 1; i < aliases.length(); i = i + 1 {
+      product.starts.push(aliases[i])
+    }
   }
   if measure is Some(mark) {
     mark(2, 0)
@@ -639,6 +650,7 @@ pub fn compile(
           sites,
           count=(experiments & 16) != 0,
           prefix~,
+          aliases~,
         )
       }),
       pass_budget=if members is Some(_) && !session.image.long_mode {

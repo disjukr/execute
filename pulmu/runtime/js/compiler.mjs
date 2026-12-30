@@ -153,7 +153,7 @@ export class Compiler {
 
   // Load the origin last. Its base is the relocation anchor for all
   // emitted code, including calls made through a different page.
-  compileRegion(bytes, windows, edges, entries, maximum, { shared, longMode, atomicEpoch, tier = 2, installed, advice, weights, callLoop, hotPath, pairCount, foldRegion, pruneStores, arrayWalks, extendExit, frameCells, floatArms, loopBodies, fpFunctions, byteFills, passBudget, countPasses, directCalls, callPrefix }) {
+  compileRegion(bytes, windows, edges, entries, maximum, { shared, longMode, atomicEpoch, tier = 2, installed, advice, weights, callLoop, hotPath, pairCount, foldRegion, pruneStores, arrayWalks, extendExit, frameCells, floatArms, loopBodies, fpFunctions, byteFills, passBudget, countPasses, directCalls, callPrefix, callRoots }) {
     const vm = this.#vm;
     let end = bytes.length;
     try {
@@ -167,7 +167,7 @@ export class Compiler {
       const regionProfile = tier === 2 && advice instanceof Uint32Array && weights instanceof BigUint64Array &&
         advice.length === weights.length && advice.length <= 128 ? {advice,weights} : undefined;
       return this.compile(entries, maximum, { tier, shared, paged: true, relocate: true, deopt: true,
-        installed, advice:tier === 1 ? advice : false, regionProfile, callLoop, hotPath, pairCount, foldRegion, pruneStores, arrayWalks, extendExit, frameCells, floatArms, loopBodies, fpFunctions, byteFills, passBudget, countPasses, directCalls, callPrefix });
+        installed, advice:tier === 1 ? advice : false, regionProfile, callLoop, hotPath, pairCount, foldRegion, pruneStores, arrayWalks, extendExit, frameCells, floatArms, loopBodies, fpFunctions, byteFills, passBudget, countPasses, directCalls, callPrefix, callRoots });
     } finally {
       vm.clearRegion();
     }
@@ -176,7 +176,7 @@ export class Compiler {
   compile(entries, maximum, { follow = true, tier = 1, shared = false, paged = false, relocate = false,
     deopt = false, privateMemory = false, installed, hints, weights, advice, regionProfile, across = false, regroup = false,
     bindTemplates = false, planRegion = false, splitRepair = false, callLoop = false, hotPath = false, pairCount = 0,
-    foldRegion = false, pruneStores = false, arrayWalks = false, extendExit = false, frameCells = false, floatArms = false, loopBodies = false, fpFunctions = false, byteFills = false, passBudget = 0, countPasses = false, directCalls = false, callPrefix = false } = {}) {
+    foldRegion = false, pruneStores = false, arrayWalks = false, extendExit = false, frameCells = false, floatArms = false, loopBodies = false, fpFunctions = false, byteFills = false, passBudget = 0, countPasses = false, directCalls = false, callPrefix = false, callRoots = 1 } = {}) {
     const vm = this.#vm;
     if (hints) for (const hint of hints) vm.applyBaselineHint(hint);
     if (weights && vm.applyWeight) for (const weight of weights) vm.applyWeight(weight);
@@ -205,13 +205,15 @@ export class Compiler {
       pairCount < entries.length && pairCount < 128 ? pairCount : 0;
     const transfer = directCalls===false ? 0 : pulmuCallPolicies.indexOf(directCalls)+1;
     if (!transfer && directCalls!==false) throw Error("Unknown direct call policy");
+    if (callRoots!==1 && (!transfer || !callPrefix || !Number.isInteger(callRoots) ||
+        callRoots<2 || callRoots>4 || callRoots>=entries.length)) throw Error("Invalid direct call roots");
     const size = vm.compile(Number(!!follow), maximum, tier, Number(shared), Number(paged), Number(relocate),
       Number(deopt), Number(privateMemory), Number(bindTemplates), Number(planRegion), Number(splitRepair),
       Number(!!callLoop) | (hotPath ? 2 : 0) | (tier === 1 && advice === "returns" ? 4 : 0) | initial << 3 | passes,
       Number(byteFills === true) | (tier === 2 ? passBudget << 1 : 0) |
       (tier === 2 && (passBudget || transfer) && countPasses ? 16 : 0) |
       (tier === 2 ? transfer << 5 : 0) |
-      (tier === 2 && transfer && callPrefix ? 256 : 0));
+      (tier === 2 && transfer && callPrefix ? 256 | ((callRoots - 1) << 9) : 0));
     if (planRegion && size === 0 && vm.blockCount()) return { planned:true };
     // Only a live Tier 1 caller can opt in to a batch of private
     // bindings. A zero-length body refers to an existing instance.
