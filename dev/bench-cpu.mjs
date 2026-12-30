@@ -75,9 +75,11 @@ export function prepareEngine(spec) {
   // Change exactly one process option. The compiler worker, runtime,
   // executable and promotion policy are identical to auto. Include the
   // actual option in the digest so mixed runs are never pooled.
+  let ordinaryProcess;
   if (callModes.has(mode)) {
     const fileName="process-worker.js";
-    const src=(override.get(fileName)??readFileSync(file(fileName))).toString();
+    ordinaryProcess=override.get(fileName)??readFileSync(file(fileName));
+    const src=ordinaryProcess.toString();
     const entry="const jit = {";
     if (src.split(entry).length!==2 || !readFileSync(file("run.js"),"utf8").includes("options.jit?.directCalls"))
       throw Error("Runtime lacks direct-call experiments");
@@ -92,17 +94,23 @@ export function prepareEngine(spec) {
   }
   const replay=mode==="profile-aot" ? compilerCap(replayWorker(readFileSync(file(name))),maxWorkers) : undefined;
   const hash=createHash("sha256");
+  const control=ordinaryProcess && createHash("sha256");
+  function include(name,bytes) {
+    hash.update(name).update(bytes);
+    control?.update(name).update(name==="process-worker.js"?ordinaryProcess:bytes);
+  }
   for (const name of ["process.wasm","server-worker.js","process-worker.js","process-services.js","threads.js",
     "run.js","pulmu-compiler-worker.js","d3d9-broker.js","i386-d3d9.dll","i386-openal32.dll"]) {
-    if (override.has(name) || existsSync(file(name))) hash.update(name).update(override.get(name)??readFileSync(file(name)));
+    if (override.has(name) || existsSync(file(name))) include(name,override.get(name)??readFileSync(file(name)));
   }
   // Vite puts the content hashes of each page's desktop and audio
   // modules into its script and preload URLs.
   for (const page of ["tests/graphics-target.html","tests/windows-apps.html"]) {
     const path=join(root,page);
-    if (existsSync(path)) hash.update(page).update(readFileSync(path));
+    if (existsSync(path)) include(page,readFileSync(path));
   }
   const trainingSha256=hash.copy().digest("hex");
   if (replay) hash.update("replay").update(replay);
-  return {root,override,replay,trainingSha256,config:{label,mode,maxWorkers,sha256:hash.digest("hex")}};
+  return {root,override,replay,trainingSha256,config:{label,mode,maxWorkers,sha256:hash.digest("hex"),
+    ...(control && {autoSha256:control.digest("hex")})}};
 }

@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {checkTrackMania,compareBuilds,compareOpenings,comparePolicies,comparePromotionBuilds,compareSelection,
+import {checkTrackMania,compareBuilds,compareDirectCalls,compareOpenings,comparePolicies,comparePromotionBuilds,compareSelection,
   compareStartup,compareTrackMania,compareTrackManiaViews} from "./compare-trackmania.mjs";
 import {driveSimulation} from "./trackmania-clock.mjs";
 import {fixedInputs} from "./trackmania-solo.mjs";
@@ -164,6 +164,32 @@ function policySquare(modes,builds) {
     return report;
   }));
 }
+
+test("direct call comparisons require one unchanged auto control and balanced fresh runs",()=>{
+  const modes=["auto","auto-call","auto-return","auto-values"];
+  const rows=policySquare(modes,"1234");
+  for(const r of rows) {
+    r.probe.promotions="auto";
+    if(r.engine.mode!=="auto")r.engine.autoSha256=rows[0].engine.sha256;
+  }
+  const {rounds,pairs,predecessorsBalanced}=compareDirectCalls(rows);
+  assert.equal(rounds,4);
+  assert.equal(predecessorsBalanced,true);
+  assert.equal(pairs.length,6);
+  for(const [i,p] of pairs.slice(0,3).entries()) {
+    assert.deepEqual([p.from,p.to,p.wins],[modes[i],modes[i+1],4]);
+    assert.equal(p.byOrder.forward.count,2);
+    assert.equal(p.byOrder.reverse.count,2);
+  }
+  assert.throws(()=>compareDirectCalls(rows.slice(0,12)),/four-round/);
+  assert.throws(()=>compareDirectCalls(rows.toReversed()),/automatic build|Expected/);
+  const last=rows.at(-1);
+  last.history={};
+  assert.throws(()=>compareDirectCalls(rows),/fresh/);
+  delete last.history;
+  last.engine.autoSha256="f".repeat(64);
+  assert.throws(()=>compareDirectCalls(rows),/automatic build/);
+});
 
 test("automatic selection uses a page control on the same build and keeps all installation misses",()=>{
   const modes=["worker","promote","paths","auto"];

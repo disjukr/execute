@@ -76,6 +76,7 @@ test("call comparisons change only the private call setting under automatic prom
     const {override,config}=prepareEngine("b="+mode+"="+dir);
     assert.equal(promotionPolicy(mode),"auto");
     assert.equal(config.mode,mode);
+    assert.equal(config.autoSha256,base.config.sha256);
     assert(!hashes.has(config.sha256));
     hashes.add(config.sha256);
     assert.deepEqual(override.get("server-worker.js"),base.override.get("server-worker.js"));
