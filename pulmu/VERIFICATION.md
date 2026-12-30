@@ -631,6 +631,11 @@ node dev/bench-pulmu-calls.mjs --runtime DIR --abi live --prepared --leaf-only -
 - `auto-stack`과 `auto-stack-share`, 호출 재생의 `--abi hold,stack --check-cuts`를 사용한다. `pulmu:abi` v5에 입력과 결과 슬롯 폭이 기록된다. `metrics.stackHits`의 `arguments`와 `results`는 비추적 계수용 본문이 실제로 읽기를 대체한 횟수다. 시간 측정과 예산 검사는 계수기 없는 본문을 쓴다.
 - `private stack` 검사에서 i386·AMD64의 입력과 결과, 별칭·부분 겹침·페이지 분할·반환지 변경과 공용 진입을 대조한다. 저장과 RET은 게스트 메모리에서 수행한다. 전달 대상은 증명한 단일 슬롯으로 한정하고 공유 접근에서는 읽기를 유지한다.
 
+### 호출 경계를 넘는 페이지 검증
+
+- `auto-pages`와 `auto-pages-share`를 `--abi stack,pages --check-cuts`로 대조한다. `pulmu:abi` v6은 각 진입점의 요청 권한과 RET의 검증 결과 유무를 담는다. `metrics.stackHits.callPages`와 `returnPages`가 비추적 실행에서 주소 검증을 재사용한 횟수다.
+- `private mapping` 검사는 i386·AMD64 첫 접근의 읽기와 쓰기, 권한이 부족한 태그, 임대 비활성, 알 수 없는 쓰기와 오류, 분할 접근과 인접 페이지, RET의 큰 SP 이동, 중단 후 같은 가상 주소의 재매핑을 다룬다. 독립 진입은 비어 있는 증명으로 시작한다. 공유 경로와 검증 범위 밖의 접근에는 일반 메모리 어댑터를 사용한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
