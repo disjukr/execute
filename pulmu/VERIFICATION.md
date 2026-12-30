@@ -604,6 +604,12 @@ node dev/bench-pulmu-calls.mjs --runtime DIR --abi live --prepared --leaf-only -
 node dev/bench-pulmu-calls.mjs --runtime DIR --abi live --prepared --leaf-only --site 0xeeb650,0xee7830,0xeeb7ba --via 0xeeb790 --share-with 0xeeb77a --calculation field --check-cuts HT-016.json
 ```
 
+### 비트 단위 플래그 전달과 정상 복귀 후 확정
+
+- `auto-flags`와 `auto-flags-share`는 `auto-live`와 `auto-live-share`에 플래그 전달을 더하는 실험이다. 공개 ABI는 같다. `pulmu:abi` v2에서 각 서명은 GPR 2바이트와 플래그 1바이트를 입력·결과 순으로 반복한다. 끝 두 바이트는 캡처하는 값의 최대 개수와 복구 식 수다.
+- 피호출자 RET 블록에서 마지막 플래그 정의를 골라 모든 후속 블록이 읽지 않고 덮는 비트만 지연한다. 이후 명령이 해당 비트를 읽거나 조건부로 쓰는 경우, 함께 처리하는 메모리 연산, 위치 의존 복구 식, 중간 이탈에 복구식을 제공할 수 없는 특수 경로에서는 기존 계산을 유지한다. 후속 블록이 첫 덮어쓰기를 실제로 완료하기 전까지 복구 식이 유효하다.
+- `private flag transfers`, `direct calls keep`, `a code write during`에서 각 예산, 두 RET, 독립 진입, 복귀지 변경, 오류·세대 변경을 확인한다. 위 재생 명령에 `--abi live,flags`를 지정하면 GPR 단독과 지연 플래그를 같은 빌드에서 비교한다. V8의 `groupFlags`, `groupSharedFlags` 뒤에 `_caller`, `_callee`, `_consumer`를 붙여 각 본문을 구분한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
