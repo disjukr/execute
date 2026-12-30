@@ -1761,6 +1761,11 @@ pub fn emit(
   let mut single_groups = 0
   let mut single_steps = 0
   let mut single_reads = 0
+  let check_counts = if optimize && measure is Some(_) {
+    Some(FixedArray::make(4, 0))
+  } else {
+    None
+  }
   let mut pointer_loops = 0
   let mut mixed_blocks = 0
   let mut mixed_stack = 0
@@ -2220,6 +2225,7 @@ pub fn emit(
               fragment.start,
               None,
               false,
+              checks=single_checks(plan, optimize, check_counts),
             ),
           )
           terminal = parts[until - 1].step
@@ -2551,6 +2557,7 @@ pub fn emit(
               fragment.start,
               field_copies,
               prune_stores,
+              checks=single_checks(plan, optimize, check_counts),
             )
             c.stack_fields = enclosing_stack
             single_reads += saved_reads
@@ -3277,6 +3284,11 @@ pub fn emit(
     mark(93, single_groups)
     mark(94, single_steps)
     mark(95, single_reads)
+    if check_counts is Some(counts) {
+      for i, n in counts {
+        mark(127 + i, n)
+      }
+    }
     mark(96, affine)
     mark(97, linear_tests)
     mark(6, 0)

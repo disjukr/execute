@@ -16,6 +16,32 @@ fn Binary32::input_limits(r : Binary32) -> (UInt64, UInt64) {
 }
 
 ///|
+/// Allocate the available exponent range once. A literal cannot use
+/// more of it. The two operands can reach their limits together.
+fn Binary32::product_inputs(
+  range : Binary32,
+  output : Binary32,
+  x : Binary32,
+  y : Binary32,
+  fixed_x : Bool,
+  fixed_y : Bool,
+) -> (Binary32, Binary32) {
+  let ux = range.unit - output.unit
+  let tx = output.top - range.top
+  let (u, t) = if fixed_x {
+    (0, 0)
+  } else if fixed_y {
+    (ux, tx)
+  } else {
+    (ux / 2, tx / 2)
+  }
+  (
+    { unit: x.unit - u, top: x.top + t, },
+    { unit: y.unit - (ux - u), top: y.top + (tx - t), },
+  )
+}
+
+///|
 /// Propagate the required quantum and maximum magnitude backwards
 /// from each statically proved operation. Constraints from all uses
 /// intersect, even across two arms or through a forwarded stack word.
@@ -65,20 +91,12 @@ fn LeafBuilder::leaf_bounds(g : LeafBuilder) -> Map[Int32, (UInt64, UInt64)]? {
           return None
         }
         let (left, right) : (Binary32, Binary32) = if mul {
-          // Both inputs may be at their respective limits in the
-          // same operation. Give constants none of the slack.
-          let ux = range.unit - output.unit
-          let tx = output.top - range.top
-          let (u, t) = if g.v.nodes[a - @ir.SLOTS] is Literal(_) {
-            (0, 0)
-          } else if g.v.nodes[b - @ir.SLOTS] is Literal(_) {
-            (ux, tx)
-          } else {
-            (ux / 2, tx / 2)
-          }
-          (
-            { unit: x.unit - u, top: x.top + t, },
-            { unit: y.unit - (ux - u), top: y.top + (tx - t), },
+          range.product_inputs(
+            output,
+            x,
+            y,
+            g.v.nodes[a - @ir.SLOTS] is Literal(_),
+            g.v.nodes[b - @ir.SLOTS] is Literal(_),
           )
         } else {
           let r : Binary32 = { unit: output.unit, top: output.top - 1, }

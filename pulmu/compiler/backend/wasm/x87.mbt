@@ -441,13 +441,24 @@ fn Code::fp_magnitude(c : Code, id : Int32, double~ : Bool = false) -> Unit {
 /// Both signs of zero are valid. For products and quotients, loss to
 /// zero or rounding up to the smallest normal must use extended precision.
 /// A sum of two binary32 inputs is an integer multiple of 2^-149.
-fn Code::fp_normal(c : Code, id : Int32, product : (Int32, Int32?)?) -> Unit {
+fn Code::fp_normal(
+  c : Code,
+  id : Int32,
+  product : (Int32, Int32?)?,
+  limits~ : (UInt64, UInt64)? = None,
+) -> Unit {
   c.fp_magnitude(id)
   c.tee(c.slot(FP_TEMP))
-  let low = if product is Some(_) { 0x800001UL } else { 0x800000UL }
+  let (low, extent) = match limits {
+    Some((min, width)) => (min, width + 1UL)
+    None => {
+      let min = if product is Some(_) { 0x800001UL } else { 0x800000UL }
+      (min, 0x7f800000UL - min)
+    }
+  }
   c.lit(low)
   c.op(0x7d)
-  c.lit(0x7f800000UL - low)
+  c.lit(extent)
   c.op(0x5a)
   if product is Some((left, right)) {
     // Only an out-of-range result can require the input zero tests.
@@ -616,6 +627,36 @@ fn Code::fp_calculation(
 }
 
 ///|
+/// Only optimizing bodies request the cross-instruction proof. Count
+/// generated guards when the compiler observer is active. These are
+/// static sites, independent of which path executes at runtime.
+fn single_checks(
+  plan : @optimize.SingleExpression,
+  optimize : Bool,
+  counts : FixedArray[Int32]?,
+) -> FixedArray[@optimize.SingleCheck]? {
+  guard optimize else { return None }
+  let checks = plan.normal_checks()
+  if counts is Some(stats) {
+    for i, v in plan.values {
+      let check : @optimize.SingleCheck = match checks {
+        Some(rows) => rows[i]
+        None => OriginalCheck
+      }
+      let index = match check {
+        InputRange(_, _) => 0
+        ProvenNormal => 1
+        NonzeroDivisor(_) | NonnegativeRoot(_) => 2
+        OriginalCheck if v is Calculate(_, _, _) => 3
+        _ => continue
+      }
+      stats[index] += 1
+    }
+  }
+  checks
+}
+
+///|
 fn Code::fp_result(
   c : Code,
   i : Int32,
@@ -624,6 +665,7 @@ fn Code::fp_result(
   double : Bool,
   prior : (Int32, Int32)?,
   window : FloatWindow?,
+  checks : FixedArray[@optimize.SingleCheck]?,
 ) -> Unit {
   let slot = c.slot(FP_VALUE + i)
   match v {
@@ -649,6 +691,27 @@ fn Code::fp_result(
     Calculate(op, left, right) => c.fp_calculation(op, left, right)
   }
   c.set(slot)
+  if checks is Some(proved) {
+    match proved[i] {
+      OriginalCheck => ()
+      InputRange(low, width) => {
+        c.fp_normal(i, None, limits=Some((low, width)))
+        return
+      }
+      NonzeroDivisor(arg) => {
+        c.fp_magnitude(arg)
+        c.raw(b"\x50\x0d\x00")
+        return
+      }
+      NonnegativeRoot(arg) => {
+        // f32.lt admits -0. The source is already finite.
+        c.fp_number(arg)
+        c.raw(b"\x43\x00\x00\x00\x00\x5d\x0d\x00")
+        return
+      }
+      ProvenNormal => return
+    }
+  }
   match v {
     Memory(_, _, @fp.F64) if double => c.fp_double_input(i)
     Memory(_, _, @fp.F32 | @fp.F64) => {
@@ -1205,6 +1268,7 @@ fn Code::fp_expression(
   start : Int32,
   copies : RegionValues?,
   prune_stores : Bool,
+  checks~ : FixedArray[@optimize.SingleCheck]? = None,
 ) -> (Int32, Int32) {
   // A preceding fragment's single-page proof describes its own IR
   // pointers. A split repair must validate both pages of each operand.
@@ -1303,7 +1367,7 @@ fn Code::fp_expression(
         shared_reads += span.loads.length() - 1
         loaded = c.fp_read_span(step, id, span, plan.values)
       }
-      c.fp_result(i, v, i <= loaded, double, prior, window)
+      c.fp_result(i, v, i <= loaded, double, prior, window, checks)
       if v is Memory(_, _, _) {
         memory = Some(FP_ADDRESS)
       }
