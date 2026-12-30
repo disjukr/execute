@@ -111,7 +111,7 @@ P1은 `p`의 유효 기간을 보장한다. P2는 `sum`과 인덱스를 프레�
 | P9 | 수익성 있는 계산의 SIMD 변환 | 스칼라 최선 버전 대비 두 게임의 실제 절감 시간 |
 | 후속 | 영속 프로필·AOT와 호스트 병목 | 재실행 순이익, 그래픽·오디오 대기와 전달 비용 감소 |
 
-**실행 순서** — [첫 선택기와 워커 연결](VERIFICATION.md#pass-selection) 이후 P7.2 Tier 1 관측과 수익성 → P7.3 실행 피드백 → P7.4 Tier 3 전달 → P7.5 실제 앱 비교 순으로 진행한다. [반복 바이트 쓰기](PROGRESS.md#byte-fill-295)의 실제 앱 채택 판단은 선택 정책과 분리한다.
+**실행 순서** — [선택기와 워커](VERIFICATION.md#pass-selection), [패스별 비용](VERIFICATION.md#pass-costs), [실행 피드백](VERIFICATION.md#pass-evidence), [Tier 3 이력](PROGRESS.md#pass-history-305)을 연결했다. [복귀 관측이 분산된 호출](VERIFICATION.md#continuation-share)을 포함해 P7.5에서 제품 기본값과 자동 선택의 실게임 순이익을 판정한다. [반복 바이트 쓰기](PROGRESS.md#byte-fill-295)는 별도 후보로 유지한다.
 
 P0는 매 단계의 공통 판정 방법이다. P7 이후 P1~P6의 남은 구조 개선, P8·P9, 영속 프로필·AOT와 호스트 작업으로 이어간다. 새 패스는 적용 조건·예상 비용·복구 규약·실제 실행 결과를 선택기에 제공한다. 이미 검증된 내용은 반복하지 않는다. 같은 기계어가 생성되거나 다른 병목이 더 크면 [실험 기록](PROGRESS.md)에 순서 변경의 근거를 남긴다.
 

@@ -465,6 +465,15 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 
 [선택 이력 조회](tier2/promotion/feedback.mjs)는 현재 실행 판정이 없고 파일 이력이 있는 페이지에서 일치하는 행을 찾지 못하면 상세 추적에만 첫 차이를 센다. 공개 후보 쌍(`passOtherEdge`), 의존 페이지 위치·키 집합(`passOtherPages`), 후보 라벨 순서의 서명(`passOtherLabels`), 분기 편중도(`passOtherBias`) 순이다. 단위는 요청 전 평가 한 번이다. 파일을 읽지 못했거나 빈 페이지는 세지 않는다. [`profile misses` 검사](../lib/tests/pulmu-workers.mjs)로 페이지 순서만 다른 일치, 여러 조건의 동시 변경과 현재 실행의 판정 우선순위를 확인한다.
 
+<a id="continuation-share"></a>
+
+### 여러 호출자로 분산된 반환 표본
+
+- [수익성 판단](tier2/promotion/budget.mjs)의 `direct-continuation`은 i386의 여러 페이지를 잇는 경로에서 선택된 RET 목적지가 없을 때만 추가 분석을 검토한다. 이미 선택한 앞 두 블록의 전이와 CALL 뒤 블록의 방문을 함께 사용한다. 직접 호출의 코드 창, 명령 수에 맞는 거리와 Tier 1의 저장 관측을 확인한다. 추가 절감량은 세 블록의 최소 빈도로 할인한다. 관측하지 못한 RET의 경계 절감은 더하지 않는다.
+- 힌트로 RET 목적지를 만들거나 후보 라벨을 바꾸지 않는다. 실제 명령, 호출과 복귀 위치, 루프의 닫힘, x87 조건은 [워커](tier2/specialize/selection.mbt)가 다시 확인한다. 일반 경로만 생성하면 추가 점수는 0이다.
+- [수익성 검사](../lib/tests/pulmu-workers.mjs)의 `hot direct continuation`에서 PE32 주소 순환, 틀린 호출 대상, 방문이 적은 복귀 지점, AMD64, 이전 손실과 강한 RET 관측 우선순위를 대조한다. [두 페이지 실행](../lib/tests/pulmu-moonbit.mjs)의 `sampled CALL and continuation`은 RET 표본을 끄고 실제 배치와 CPU 결과를 검사한다.
+- [고정 주행 기록](../dev/trackmania-clock.mjs)은 기존 설치 통지에 한해 요청 이유 `reason`, 시도한 구성 `tried`, 결과 `applied`를 구분한다. `direct-continuation` 요청이 실제로 `continuation`을 설치했는지 확인한다. 통지가 없는 경우를 미설치나 실행 시간 0으로 해석하지 않는다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
