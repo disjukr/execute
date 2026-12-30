@@ -768,6 +768,15 @@ node dev/bench-pulmu-calls.mjs --runtime DIR --abi live --prepared --leaf-only -
 - [헬테이커](../dev/helltaker-frames.mjs)는 실제 퍼즐판과 왼쪽·아래 이동을 식별하고 마지막 이동부터 18초를 센다. [A01](../dev/compare-trackmania.mjs)은 `--function-bodies`로 각 설정의 첫 이동과 고정 입력 주행, 조향 이벤트 전달 후 다음 화면, 정상 종료를 대조한다. `--check-reference`로 각 주행의 HUD 161점을 따로 검증한다. 이번 16회에서 기준과 다른 표본은 없었다. 입력 지표는 물리 시뮬레이션에서 조향 효과가 나타날 때까지의 시간을 보장하지 않는다.
 - [두 게임 무추적 비교](PROGRESS.md#inline-game-square)는 게임마다 4설정 × 4회다. 실제 설치·호출 수는 [별도 추적](PROGRESS.md#inline-heat-trial)에서 관찰했다.
 
+<a id="indirect-guard"></a>
+
+### P6.6 · 간접 호출의 단일 목적지 예측
+
+- [후보 선정](tier2/trace/demand.mjs)은 서로 다른 페이지를 오가는 Tier 1 관측과 피호출자의 복귀 PC에서 후보를 고른다. [워커](tier2/specialize/function-options.mjs)와 [공통 컴파일러](tier2/trace/call_members.mbt)는 실제 간접 CALL의 끝과 피호출자·호출자·복귀점의 변위를 독립 확인한다. `pulmu:calls` v5의 28바이트와 설치 시의 페이지 세대를 대조한다. 직접 호출용 인라인과 중첩은 허용하지 않는다. `auto-indirect-share`에서만 간접 호출을 추가한다.
+- [실행](compiler/backend/wasm/direct_calls.mbt)에서는 원래 시점에 목적지를 읽고 복귀 주소를 쓴 뒤 **실제 PC**를 확인한다. 가드 실패 시 CALL을 완료한 상태로 디스패처에 돌아간다. `guarded indirect calls`는 i386과 AMD64의 레지스터·메모리·스택 별칭, 원본 읽기와 PUSH 오류 순서, 자기 자신·자기 복귀점·다른 목적지, 복귀 주소 변경, 세대 변경, 짧은 예산, 워커 응답 바꿔치기와 반복 실패 후 철회를 대조한다.
+- [호출 재생](../dev/bench-pulmu-calls.mjs)의 `--indirect --site 호출자,목적지,복귀점 --abi live,adaptive`에 `--check-cuts`와 `--prepared`를 적용한다. [객체 비교](bench/object-call.wat)와 [TLS 조회](bench/tls-call.wat)는 직접 구현이다. 평탄한 PE32 또는 GS를 쓰는 AMD64의 녹화된 매핑과 주소 범위를 전제로 하며, 다른 페이지·호출 대상·예외·선점에 대비하는 일반 실행기 비용은 포함하지 않는다. 계수기·스택·오류 값·분기 결과와 프레임은 참조 실행기에 맞춘다.
+- 컴파일러 `f3ee1cd7ab9a`, `vguard408`에서 집중 136개, Wasm 184개, GC·네이티브 182/182개, 전체 Node 884개와 도구 64개 통과. 공유·단독 각각 일반 217건, DLL 34건, 관측 97건, 고정 771회와 중간 예산 88,618개가 일치했다. 기존 호출 230개 창의 전체/독립 예산 240,472/180,087개와 중첩 예산 24,834개를 대조했고 해당 모듈 해시 432+24개가 유지됐다. `gv408`은 두 매핑에서 각각 간접 호출 272회, 일곱 구성 각각 7,389개 예산을 추가 검사했다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
