@@ -20,6 +20,37 @@ test("diagnostic names preserve module behavior and follow the exported function
   assert.throws(()=>nameEntry(assemble('(module (func (export "g")))'),"f"),/export f/);
 });
 
+test("private role counts follow the call receipt through helpers and a public wrapper",()=>{
+  const body=assemble(`(module
+    (import "env" "inc" (func $inc (param i32) (result i32)))
+    (func $callee (result i32) i32.const 5 call $inc)
+    (func $helper)
+    (func $caller (result i32) call $callee call $consumer)
+    (func $consumer (param i32) (result i32) local.get 0 call $inc)
+    (func (export "f") (result i32) call $caller))`);
+  const bytes=Buffer.concat([body,Buffer.from([0,16,11]),Buffer.from("pulmu:calls"),Buffer.from([1,4,1,0])]);
+  const env={inc:x=>x+1};
+  for(const [role,i,calls,imports] of [["callee",1,0,1],["caller",3,2,0],["consumer",4,0,1],["wrapper",5,1,0]]) {
+    const {index,ordinal,wasm}=nameEntry(bytes,"pulmuCycle_test",role);
+    assert.equal(index,i);
+    assert.equal(ordinal,i-1);
+    assert.equal(new WebAssembly.Instance(new WebAssembly.Module(wasm),{env}).exports.f(),7);
+    const probe=countedOperations(bytes,ordinal);
+    const instance=new WebAssembly.Instance(probe.module,{env});
+    assert.equal(instance.exports.f(),7);
+    const {entry}=probe.sample(instance);
+    assert.equal(entry.localCalls??0,calls);
+    assert.equal(entry.adapter??0,imports);
+  }
+  assert.throws(()=>nameEntry(body,"x","callee"),/one uninstrumented/);
+  assert.throws(()=>nameEntry(bytes,"x","unknown"),/one uninstrumented/);
+  bytes[bytes.length-1]=2;
+  assert.throws(()=>nameEntry(bytes,"x","caller"),/one uninstrumented/);
+  bytes[bytes.length-1]=0;
+  bytes[bytes.length-2]=2;
+  assert.throws(()=>nameEntry(bytes,"x","consumer"),/one uninstrumented/);
+});
+
 test("a paired baseline can keep its second export and count only the selected branch",()=>{
   const bytes=assemble(`(module
     (func $helper (result i32) i32.const 5)
