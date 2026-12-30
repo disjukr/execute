@@ -357,6 +357,13 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - 첫 진입은 이미 준비된 레지스터를 사용한다. 두 번째부터는 호출자 쪽 경로를 선택한 뒤 해당 경로의 실행량을 더한다. [진단용 계수](compiler/backend/wasm/arm_counts.mbt)는 첫 회·후속 회와 분기별로 실제 완료한 명령 수를 사용한다. 가능한 길이를 20개 이내로 표현할 수 없으면 길이별 계수만 생략한다.
 - [IR 검사](compiler/optimize/float_cycle_wbtest.mbt)는 분기 합류와 길이가 다른 두 호출자 경로를 검사한다. [실행 검사](../lib/tests/pulmu-replay.mjs)의 `a weighted CALL leaves`와 `a weighted two-page caller`는 바로 종료하는 경우, 여러 번 돈 뒤 종료하는 경우, 짧은 예산과 계수의 합을 확인한다. [A01 재생](PROGRESS.md#commit-at-ret-294)은 동일한 CALL 진입점과 메모리 입력으로 `--cycle-baseline ranges`와 `--cycle-baseline retry`를 따로 비교한다.
 
+### DLL 녹화와 REP STOSB의 중단 경계
+
+- [A01 녹화](../dev/graphics-targets.mjs)의 기존 고정 주행에 `--record-pulmu --record-image d3d9.dll --record-page 0xa92e --record-stride 2048`을 더한다. 이미지 이름과 상대 위치로 고른다. 녹화 구간에서만 실행 예산을 나눠 슬라이스 중간의 DLL 진입도 찾는다. 한 구간에 들어가기 전의 작업을 다시 실행하지 않는다. 녹화와 추적은 시간 비교에서 끈다. 개인 녹화는 커밋하지 않는다.
+- [순환 재생](../dev/bench-pulmu-cycle.mjs)에 `--page-loop 0x6790a92e --calculation fill --lengths 1 --limit 4096 --memory shared --byte-fills`와 해당 로컬 녹화를 준다. PC는 실제 녹화에 맞춘다. `--check-cuts --rounds 0 --warmup 0`으로 모든 예산을 따로 검사하고 `exclusive`에서도 반복한다. 기본 컴파일은 개별 바이트로 유지한다. 실험은 비교 쪽의 준비된 T1·일반 T2·경로 고정 T2 모두에 적용한다.
+- [직접 구현](bench/fill.wat)은 평탄한 ES와 순방향 PE32, 충분한 ECX, 쓰기 가능한 매핑을 검사하고 페이지별로 채운다. 한 바이트가 한 역방향 간선인 부분만 비교한다. 마지막 완료, 보호 페이지 예외, 코드 변경과 동시 쓰기의 처리는 일반 실행기에 남는다.
+- [생성기](compiler/backend/wasm/string_fill.mbt)는 첫 바이트에서 기존 주소 변환·권한 검사·잠금과 커서 갱신을 거친다. 나머지는 물리 페이지 끝, 게스트 커서 경계, 남은 횟수와 명령 예산, 공유 쓰기 공개 간격의 최솟값으로 제한한다. 코드 별칭이면 첫 쓰기 직후 중단한다. [검사](../lib/tests/pulmu-replay.mjs)는 생성된 `memory.fill` 직전의 범위·잠금과 최대 크기를 확인하고 참조 CPU와 대조한다. i386·AMD64와 주소 크기 변경, ES 기준값, 방향, 0회, 상위 비트, 순환, 보호 페이지와 재개를 포함한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
