@@ -579,6 +579,18 @@ node dev/bench-pulmu-calls.mjs --runtime DIR --memory shared --site 0xeeb77a,0xe
 - `dev/bench-helltaker.mjs`에서 `--engine 이름=desktop=경로`는 DLL 코드 팩을 포함한다. `auto`, `auto-call`, `auto-return`, `auto-values`는 같은 빌드에서 팩 사용을 끄고 직접 호출 정책만 바꾼다. 배포 빌드 간 비교와 실행 규약 비교를 구분한다. 후자는 기본 해시가 일치하고 정책별 실행 해시가 달라야 한다.
 - A01은 `dev/graphics-targets.mjs`에서 `--tm-engine desktop --tm-roundtrip --tm-fixed-step --tm-no-notices`로 측정한다. `node dev/compare-trackmania.mjs --check-reference 파일…`로 매번 기준 HUD 161개와 정상 종료를 검사한 뒤 같은 입력과 쌍별 순서를 확인한다. 설치 횟수·표본 시간은 별도 추적에서 얻는다.
 
+### 두 개의 실제 CALL과 하나의 피호출자
+
+- `node --test --test-name-pattern 'live senders|two distinct CALL|two recorded dispatch|field control|vector call control' lib/tests/pulmu-moonbit.mjs lib/tests/pulmu-replay.mjs`로 서로 다른 반환 주소·반복 진입·세 페이지 의존성을 확인한다. i386·AMD64 양쪽에서 컴파일 응답을 받기 전과 연결한 뒤에 두 번째 호출자의 코드를 해제한다. 남은 첫 호출자는 안전하게 실행하고 해제한 PC에서 명령 인출 오류가 나야 한다. 실제 연결 상태에서는 각 호출 지점에서 1,024회씩 독립적으로 직접 호출하고 복귀한다.
+- `--share-with 다른호출자,다른복귀점`은 별도 CALL 두 개가 같은 피호출자를 공유한다. `--via`와 단일 주소를 함께 지정하면 같은 CALL로 이어지는 두 공개 진입점을 비교한다. `--check-cuts`는 각 창에서 정확한 이탈·재개를 대조한 뒤 같은 인스턴스에 두 쪽 스냅샷을 번갈아 넣어 확인한다. 서로 겹칠 수 있는 두 입력의 시간은 따로 잰다.
+- `field` 직접 Wasm은 프롤로그 진입 때의 R8 인자와 저장 레지스터·쿠키, 갱신 진입 때의 두 채널 계산을 구분한다. `bounds`는 변환·벡터 검사 뒤 ADD ESP,24와 외부 RET 8까지, `sweep`은 CALL 블록과 두 결과 소비 명령까지 검증한다. 미리 확인한 페이지 범위와 산술 조건에서만 사용하며 게스트 코드의 재번역·무효화, 짧은 실행 예산과 신호 검사는 JIT에 남는다.
+
+```sh
+node dev/bench-pulmu-calls.mjs --runtime DIR --site 0x569a20,0x9b73d0,0x569a92 --share-with 0x9cec52,0x9cec60 --calculation bounds --check-cuts A01-022.json
+node dev/bench-pulmu-calls.mjs --runtime DIR --site 0x9cec52,0x9b73d0,0x9cec60 --share-with 0x569a20,0x569a92 --calculation sweep --check-cuts A01-022.json
+node dev/bench-pulmu-calls.mjs --runtime DIR --site 0xeeb650,0xee7830,0xeeb7ba --via 0xeeb790 --share-with 0xeeb77a --calculation field --check-cuts HT-016.json
+```
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
