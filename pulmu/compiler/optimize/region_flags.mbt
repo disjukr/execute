@@ -272,6 +272,15 @@ fn split_flags(
 }
 
 ///|
+/// Optional analyses on the same closed, multi-block function graph.
+/// An empty projection still leaves the flag result independent.
+pub(all) struct BodyValues {
+  widths : Map[(Int32, Int32), WordPlan]
+  locate : ((@ir.Step, Int32, Int32) -> Int32?)?
+  mut stack : RegionStack?
+}
+
+///|
 /// A complete private body can return from either branch. Account for
 /// those normal observations in addition to explicit flag consumers.
 /// An indirect target may re-enter any label with all six bits live.
@@ -282,14 +291,18 @@ pub fn body_flags(
   blocks : Array[@cfg.Block],
   parts : Array[Array[Fragment]],
   guards : Array[Array[Int32]],
-  widths~ : Map[(Int32, Int32), WordPlan]? = None,
+  values~ : BodyValues? = None,
 ) -> Map[(Int32, Int32), DeferredFlags]? {
   guard blocks.length() == guards.length() &&
     guards.all(row => row.all(id => id >= 0 && id < @ir.SLOTS)) &&
     region_graph(blocks, parts, []) is Some(graph) else {
     return None
   }
-  if widths is Some(out) {
+  if values is Some(body) {
+    let out = body.widths
+    if body.locate is Some(address) {
+      body.stack = graph.stack_words(blocks, parts, address, qwords=true)
+    }
     graph.word_inputs(blocks, (i, k, v) => {
       let s = graph.code[i][k].step
       if s.nodes.any(node => {

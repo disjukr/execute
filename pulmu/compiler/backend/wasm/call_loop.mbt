@@ -61,6 +61,7 @@ fn stack_delta(
 fn stack_layout(
   blocks : Array[@cfg.Block],
   x87_only~ : Bool = false,
+  wide~ : Bool = false,
 ) -> (Map[UInt64, Int32], Int32, Int32)? {
   let offsets : Map[UInt64, Int32] = Map([])
   let by_pc = Map([])
@@ -84,7 +85,7 @@ fn stack_layout(
       for node in step.nodes {
         if node is Check(a, size, false, _) &&
           (!x87_only || (step.x87 is Some(_) && size == 4)) &&
-          private_field(step.nodes, a) is Some((@ir.SP, d)) {
+          stack_displacement(step.nodes, a, wide) is Some(d) {
           low = low.min(bias + d)
           high = high.max(bias + d + size)
           count += 1
@@ -92,7 +93,7 @@ fn stack_layout(
       }
       for (slot, value) in step.writes {
         if slot == @ir.SP {
-          guard stack_delta(step.nodes, value) is Some(delta) else {
+          guard stack_delta(step.nodes, value, wide~) is Some(delta) else {
             return None
           }
           bias += delta
@@ -127,7 +128,7 @@ fn Code::stack_word_offset(
 ) -> Int32? {
   guard c.stack_fields is Some((offsets, low, high)) &&
     offsets.get(step.pc) is Some(bias) &&
-    private_field(step.nodes, id) is Some((@ir.SP, d)) &&
+    stack_displacement(step.nodes, id, false) is Some(d) &&
     bias + d >= low &&
     bias + d + size <= high else {
     return None

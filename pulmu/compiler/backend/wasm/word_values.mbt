@@ -10,6 +10,8 @@ priv struct TypedLocals {
   mut active : WordStep?
   mut word_ops : Int32
   mut folded_words : Int32
+  mut stack_uses : Int32
+  mut saved_loads : Int32
   reals : Bool
   mut graph : LeafTypes?
   mut real_loads : Int32

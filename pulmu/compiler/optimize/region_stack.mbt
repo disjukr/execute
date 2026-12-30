@@ -9,6 +9,7 @@ priv struct WordSource {
   block : Int32
   reg : Int32
   version : Int32
+  width : Int32
 }
 
 ///|
@@ -160,6 +161,7 @@ fn RegionGraph::stack_words(
   blocks : Array[@cfg.Block],
   parts : Array[Array[Fragment]],
   address : (@ir.Step, Int32, Int32) -> Int32?,
+  qwords~ : Bool = false,
 ) -> RegionStack? {
   let save = Array::makei(blocks.length(), _ => [])
   let read : Array[Array[SavedWord?]] = self.code.map(body => {
@@ -193,12 +195,15 @@ fn RegionGraph::stack_words(
         s.x87 is None &&
         s.stores.is_empty() {
         for i, node in s.nodes {
-          guard node is Load(ptr, 0, 4) &&
+          guard node is Load(ptr, 0, width) &&
+            (width == 4 || (width == 8 && qwords)) &&
             ptr == @ir.SLOTS + i - 1 &&
             ptr >= @ir.SLOTS &&
-            s.nodes[i - 1] is Check(a, 4, false, false) &&
-            address(s, a, 4) is Some(offset) &&
-            facts.get(offset) is Some(source) else {
+            s.nodes[i - 1] is Check(a, bytes, false, false) &&
+            bytes == width &&
+            address(s, a, bytes) is Some(offset) &&
+            facts.get(offset) is Some(source) &&
+            source.width == width else {
             continue
           }
           let value = if item.value(source.reg) == source.version {
@@ -235,14 +240,19 @@ fn RegionGraph::stack_words(
           facts.clear()
           continue
         }
-        // Dwords may be unaligned. Invalidate every overlapping byte.
-        for offset in (at - 3)..<(at + store.bytes) {
-          facts.remove(offset)
+        // A 4-byte store can overlap the last byte of an 8-byte save.
+        // Retain independent neighboring saves of either width.
+        let back = if qwords { 7 } else { 3 }
+        for offset in (at - back)..<(at + store.bytes) {
+          if facts.get(offset) is Some(saved) && offset + saved.width > at {
+            facts.remove(offset)
+          }
         }
         // The 32-bit lift masks a GPR before storing it. Peel exactly
         // that mask, since the receiving local will truncate again.
         let value = store.value
-        let reg = if value >= @ir.SLOTS &&
+        let reg = if store.bytes == 4 &&
+          value >= @ir.SLOTS &&
           s.nodes[value - @ir.SLOTS] is Bin(And, x, k) &&
           k >= @ir.SLOTS &&
           s.nodes[k - @ir.SLOTS] is Literal(0xffffffffUL) {
@@ -250,8 +260,15 @@ fn RegionGraph::stack_words(
         } else {
           value
         }
-        if !cycle && store.bytes == 4 && reg < @ir.PC {
-          facts[at] = { block, reg, version: item.value(reg), }
+        if !cycle &&
+          (store.bytes == 4 || (qwords && store.bytes == 8)) &&
+          reg < @ir.PC {
+          facts[at] = {
+            block,
+            reg,
+            version: item.value(reg),
+            width: store.bytes,
+          }
         }
       }
     }

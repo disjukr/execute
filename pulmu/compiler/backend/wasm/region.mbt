@@ -49,6 +49,7 @@ fn Code::step(
   widths~ : @optimize.WordPlan? = None,
   returned~ : Bool = false,
   stack_word~ : @optimize.SavedWord? = None,
+  activation~ : InlineFrame? = None,
   cursor~ : @optimize.RegionRange? = None,
   remember_store~ : Bool = false,
   owned~ : Bool = false,
@@ -299,12 +300,19 @@ fn Code::step(
       i += 1
       continue
     }
-    if self.outline &&
-      cycle is None &&
+    if cycle is None &&
       !step.barrier &&
       scan is None &&
       !grouped_reads &&
       node is Check(a, bytes, aligned, write) &&
+      (
+        self.outline ||
+        (
+          activation is Some(f) &&
+          (bytes == 4 || bytes == 8) &&
+          f.offset(step, a, bytes) is Some(_)
+        )
+      ) &&
       bytes is (1 | 2 | 4 | 8 | 16) {
       let ptr = @ir.SLOTS + i
       let wide = bytes == 16
@@ -333,7 +341,17 @@ fn Code::step(
         } else {
           None
         }
-        if !self.pop_word(step.pc, a, bytes, ptr + 1, depth) {
+        if !self.pop_word(step.pc, a, bytes, ptr + 1, depth) &&
+          !self.inline_move(
+            activation,
+            step,
+            a,
+            bytes,
+            None,
+            ptr + 1,
+            depth,
+            saved=stack_word,
+          ) {
           self.move_call(a, bytes, None, ptr + 1, depth, from_stack~)
         }
         i = next
@@ -491,7 +509,16 @@ fn Code::step(
       self.lit(0UL)
       self.set(ALIAS)
       self.op(0x0b)
-    } else if !self.push_word(step.pc, a, store, depth) {
+    } else if !self.push_word(step.pc, a, store, depth) &&
+      !self.inline_move(
+        activation,
+        step,
+        a,
+        store.bytes,
+        Some(store.value),
+        ALIAS,
+        depth,
+      ) {
       self.move_call(a, store.bytes, Some(store.value), ALIAS, depth)
     }
   } else if self.shared &&
@@ -1217,6 +1244,8 @@ pub fn emit(
       active: None,
       word_ops: 0,
       folded_words: 0,
+      stack_uses: 0,
+      saved_loads: 0,
       reals: group.requested >= 18,
       graph: None,
       real_loads: 0,
@@ -1544,10 +1573,28 @@ pub fn emit(
   }
   // Only this combined sender has a closed set of incoming labels.
   // The independent shared leaf can be re-entered by an arbitrary PC.
-  let narrow = if expanding &&
+  let activation = if expanding &&
+    c.leased &&
+    !mapped &&
+    relocate is Some(_) &&
+    short_access &&
+    versioned &&
+    shared &&
+    call_group is Some(group) &&
+    group.requested >= 21 &&
+    group.expanded is Some(site) {
+    inline_frame(blocks, site.sender, relocate is Some((_, true)))
+  } else {
+    None
+  }
+  let narrow : @optimize.BodyValues? = if expanding &&
     call_group is Some(group) &&
     group.requested >= 20 {
-    Some(Map([]))
+    Some({
+      widths: Map([]),
+      locate: activation.map(f => (s, a, size) => f.offset(s, a, size)),
+      stack: None,
+    })
   } else {
     None
   }
@@ -1561,10 +1608,24 @@ pub fn emit(
       blocks,
       flow.map(p => p.parts),
       flow.map(p => p.guards.map(g => g.slot)),
-      widths=narrow,
+      values=narrow,
     )
   } else {
     None
+  }
+  // Avoid a range probe unless it also removes a load.
+  let activation = if narrow is Some({ stack: Some(_), .. }) {
+    activation
+  } else {
+    None
+  }
+  let stack_plan = match region {
+    Some(plan) => plan.stack
+    None =>
+      match narrow {
+        Some(plan) => plan.stack
+        None => None
+      }
   }
   if private_flags is Some(_) ||
     (
@@ -1802,7 +1863,7 @@ pub fn emit(
       failed_guards += failed.to_int()
     }
     c.op(0x0b)
-    if region is Some({ stack: Some(words), .. }) {
+    if stack_plan is Some(words) {
       for (reg, capture) in words.save[index] {
         c.value(reg)
         c.set(STACK_COPY + capture)
@@ -2195,6 +2256,9 @@ pub fn emit(
       if !primary && !prepaid {
         c.block_budget(block.steps.length(), depth, checked is Some(_))
       }
+      if activation is Some(f) && index == f.sender {
+        c.open_inline_frame(f)
+      }
       let parts = if plans is Some(flow) {
         flow[index].parts
       } else if reuse is Some((memo, facts)) {
@@ -2384,7 +2448,8 @@ pub fn emit(
       // projection as a closed trace. Do not carry that proof past
       // the next label or expose it to rewritten integer fragments.
       let enclosing_stack = c.stack_fields
-      let fp_stack = if !traced &&
+      let fp_stack = if activation is None &&
+        !traced &&
         c.outline &&
         c.low_index() &&
         !c.batch &&
@@ -2588,8 +2653,8 @@ pub fn emit(
         } else {
           None
         }
-        let stack_word = if region is Some({ stack: Some(words), .. }) &&
-          c.outline &&
+        let stack_word = if stack_plan is Some(words) &&
+          (c.outline || activation is Some(_)) &&
           !cycle &&
           motion is None &&
           combined is None &&
@@ -2606,6 +2671,7 @@ pub fn emit(
           count,
           deferred~,
           returned~,
+          activation~,
           widths=if narrow is Some(plans) &&
             !cycle &&
             motion is None &&
@@ -2614,7 +2680,7 @@ pub fn emit(
             record is None &&
             scan is None &&
             span is None {
-            plans.get((index, i))
+            plans.widths.get((index, i))
           } else {
             None
           },
@@ -3073,6 +3139,10 @@ pub fn emit(
         group.pieces[0].typed is Some(clone) {
         mark(123, clone.folded_words)
         mark(124, clone.word_ops)
+        if group.requested >= 21 {
+          mark(125, clone.stack_uses)
+          mark(126, clone.saved_loads)
+        }
       }
     }
     if c.typed is Some(temps) {

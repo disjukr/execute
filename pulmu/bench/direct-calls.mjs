@@ -349,6 +349,8 @@ export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,c
         if(report.choice?.inline) {
           report.foldedWords=body.metrics.foldedWords;
           report.inlineWordOps=body.metrics.inlineWordOps;
+          report.stackUses=body.metrics.stackUses;
+          report.savedLoads=body.metrics.savedLoads;
         }
       }
     }
