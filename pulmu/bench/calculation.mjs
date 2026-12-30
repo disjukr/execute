@@ -15,6 +15,7 @@ const calculations={
   triangle:{wide:false,lengths:[58,79,117,340,341,346,347,352,353],
     reads:{planes:4,plane:28,position:12,motion:12,objects:4,index:4,points:4,vertex:12,bound:4,cutoff:8,scale:4},
     writes:{stack:144,scratch:32}},
+  overlap:{wide:false,lengths:[25,40,55],reads:{boxData:24,queryData:24},writes:{words:8}},
   vector:{wide:false,lengths:vectorSteps,reads:vectorInputs,writes:{args:28}},
   bounds:{wide:false,lengths:vectorSteps.flatMap(n=>[n+54,n+56]),
     reads:{...vectorInputs,lower:12,upper:12,skip:4,child:4,count:4,root:4,nodes:4},writes:{args:28,outer:64}},
@@ -29,7 +30,7 @@ function source(name) {
   if (name==="bounds") return ["extended","vector","bounds"].map(read).join("\n");
   if (name==="vector" || name==="sweep")
     return [read("extended"),read("vector"),name==="sweep"?read(name):'(export "f" (func $vector))'].join("\n");
-  return name==="plane"?read("extended")+"\n"+read(name):read(name);
+  return name==="plane" || name==="overlap"?read("extended")+"\n"+read(name):read(name);
 }
 const normal=x=>Number.isFinite(x) && (x===0 || Math.abs(x)>=2**-126);
 function checked(op) {
@@ -59,7 +60,10 @@ function addressProof(part,pages,layout) {
         throw Error("Unproven range for "+name+" at "+va.toString(16));
       const bias=BigInt(pages[row.index].byteOffset)-base;
       const host=va+bias;
-      if (layout.writes.outer) {
+      if (layout.writes.words) {
+        if (name==="words") spills=host;
+        else if (host<spills+8n && spills<host+BigInt(size)) throw Error("Aliased overlap scratch");
+      } else if (layout.writes.outer) {
         if(name==="outer") spills=host;
         else if(name==="args" || name==="position" || name==="motion") {
           // The inner call owns the low 28 bytes of the outer
@@ -272,6 +276,18 @@ function compute(context,name,layout,file,exposure) {
   const spec=[];
   if (face) spec.push(...projectionLayout(part,head));
   const sweep=name==="sweep",vector=name==="vector";
+  if (name==="overlap") {
+    const {consumer}=context;
+    if (consumer!==head+18n || context.via!==undefined ||
+        windows.some(({entry,lengths,before})=>lengths.length!==1 ||
+          part.pcs[entry]!==head || part.pcs[entry+5]!==site ||
+          part.pcs[entry+lengths[0]-2]!==consumer ||
+          part.pcs[entry+lengths[0]-1]!==consumer+2n ||
+          (before[FCW]&0xf3fn)!==0x3fn || (before[FSW]&0x38a0n)!==32n ||
+          before[FTW]!==0xffffn || before.subarray(DATA_BASES,DATA_BASES+4).some(Boolean)))
+      throw Error("Expected a flat 24-bit x87 box call through the result branch");
+    spec.push("(global $callee i64 (i64.const "+site+"))","(global $consumer i32 (i32.const "+consumer+"))");
+  }
   if (name==="plane" || face || vector || sweep || bounds) {
     for (const {before,entry} of windows) {
       if ((before[FCW]&0xf3fn)!==0x3fn || (before[FSW]&0x38a0n)!==32n ||

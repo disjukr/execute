@@ -5,14 +5,15 @@ import {readFileSync,writeFileSync,mkdirSync} from "node:fs";
 import {join} from "node:path";
 import {sampleV8} from "./sample-pulmu-v8.mjs";
 import {recordingCompiler} from "./replay-pulmu.mjs";
+import {calculation} from "../pulmu/bench/calculation.mjs";
 import {benchCalls} from "../pulmu/bench/direct-calls.mjs";
 
 const {values,positionals}=parseArgs({allowPositionals:true,options:{
-  ...Object.fromEntries(["runtime","site","via","tail","memory","rounds","warmup","repeats","out","save-wasm","profile-v8","v8-ms"].map(k=>[k,{type:"string"}])),
+  ...Object.fromEntries(["runtime","site","via","calculation","tail","memory","rounds","warmup","repeats","out","save-wasm","profile-v8","v8-ms"].map(k=>[k,{type:"string"}])),
   "check-cuts":{type:"boolean"},help:{type:"boolean"},
 }});
 if(values.help) {
-  console.log("node dev/bench-pulmu-calls.mjs --runtime DIR --site CALLER_BLOCK,CALLEE,RETURN [--via INTERIOR_CALLER] [--tail INSTRUCTIONS] [--memory shared|exclusive] [--check-cuts] [--rounds N] [--warmup N] [--repeats N] [--save-wasm NEW_DIR] [--out FILE] RECORDING");
+  console.log("node dev/bench-pulmu-calls.mjs --runtime DIR --site CALLER_BLOCK,CALLEE,RETURN [--via INTERIOR_CALLER] [--calculation overlap] [--tail INSTRUCTIONS] [--memory shared|exclusive] [--check-cuts] [--rounds N] [--warmup N] [--repeats N] [--save-wasm NEW_DIR] [--out FILE] RECORDING");
 } else {
   const pcs=values.site?.split(",");
   if(positionals.length!==1 || pcs?.length!==3 || pcs.some(p=>!p.trim()))
@@ -29,6 +30,10 @@ if(values.help) {
   const bytes=readFileSync(positionals[0]);
   const inputSha256=createHash("sha256").update(bytes).digest("hex");
   const options={rounds,warmup,repeats,tail,mode,cuts};
+  if (values.calculation!==undefined) {
+    if(values.calculation!=="overlap")throw Error("Unknown direct call calculation");
+    options.control=calculation(values.calculation);
+  }
   const dir=values["save-wasm"],names=values["profile-v8"];
   if(names && (rounds || warmup || cuts || repeats!==1 || !dir))
     throw Error("Use the V8 profiling driver separately from timing and cuts");

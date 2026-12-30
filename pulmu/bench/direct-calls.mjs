@@ -248,11 +248,19 @@ export function benchCalls(module,sample,{caller,target,consumer,via,tail=2,mode
   const prefix=[...labels];
   const groups=prepareCalls({module,part,wide,mode,desc,windows},{...options,target,callers:[caller],prefix});
   check(groups.pcs[2]===hex(consumer),"Different decoded return site");
+  const control=options.control?.({module,part,wide,mode,windows,head:caller,site:target,consumer,via});
+  if (control) {
+    check(control.length===1 && control[0].reference,"Expected one verified calculation");
+    groups.rows.push(control[0]);
+    options.save?.(control[0].name,control[0].image);
+  }
+  const direct=control?.[0];
   const timing=compareCycles(groups.rows,windows,{rounds,warmup,repeats});
-  const inspection=options.inspect?.({module,part,wide,mode,windows,head:caller,
+  const inspection=options.inspect?.({module,part,wide,mode,windows,head:caller,control:direct?.name,
     callGroup:{pcs:groups.pcs.map(pc=>BigInt("0x"+pc)),origin:page(target)}});
   return {trips:timing.trips,pcs:groups.pcs,orders:timing.orders,inspection,
     ...(extended && {prefix:prefix.map(hex)}),
     lengths:ranges.map(w=>w.end-w.entry),timings:timing.timings,
-    results:callGaps(timing.timings,groups.results)};
+    ...(direct && {control:{name:direct.name,bytes:direct.bytes,hash:sha(direct.image)}}),
+    results:callGaps(timing.timings,groups.results,direct?.name)};
 }

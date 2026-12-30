@@ -150,6 +150,7 @@ export function sampleV8(context,artifacts,names,ms) {
   const {module,part,wide,mode,windows,head,plan,other,save}=context;
   const {callGroup}=context;
   const selected=names.flatMap(name=>{
+    if (callGroup && name===context.control) return [{name,bytes:artifacts.get(name),control:true}];
     if (callGroup) {
       const match=/^(group(?:Dispatch|Call|Return|Values))(?:_(caller|callee|consumer))?$/.exec(name);
       if (!match) throw Error("Expected a direct group and an optional caller, callee or consumer role");
@@ -172,14 +173,15 @@ export function sampleV8(context,artifacts,names,ms) {
     });
   });
   if (new Set(selected.map(t=>t.name)).size!==selected.length) throw Error("Duplicate V8 target");
-  return selected.map(({name,bytes,id,indexInPair,role})=>{
-    const bind=(data,instance)=>callGroup ? bindCalls(data,instance,callGroup) : id?cycleBinder(data,id)((b,i)=>i===indexInPair?
+  return selected.map(({name,bytes,id,indexInPair,role,control})=>{
+    const active=control?{...context,callGroup:undefined}:context;
+    const bind=(data,instance)=>active.callGroup ? bindCalls(data,instance,callGroup) : id?cycleBinder(data,id)((b,i)=>i===indexInPair?
       instance.exports:new WebAssembly.Instance(b.module,{env:data.env}).exports).f:instance.exports.f;
     if (!bytes) throw Error("Unknown cycle function "+name);
     const label="pulmuCycle_"+name;
     const {index,ordinal,wasm}=nameEntry(bytes,label,role);
-    const operations=countBody(context,bytes,bind,role?ordinal:undefined);
-    const data=directMemory(module,part,wide,mode,undefined,{dispatch:!!callGroup});
+    const operations=countBody(active,bytes,bind,role?ordinal:undefined);
+    const data=directMemory(module,part,wide,mode,undefined,{dispatch:!!active.callGroup});
     const {env}=data;
     const drivers=windows.map(w=>burst(data,w,head&-4096n));
     setFlagsFromString("--print-wasm-code-function-index="+index);
