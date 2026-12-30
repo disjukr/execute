@@ -77,6 +77,14 @@ export function disassembly(text,label,index) {
       if (at) protectedOffsets.add(parseInt(at[1],16));
     }
     const {origin,rows}=instructions(body.split("\n\n")[0],bytes);
+    // A source entry can pinpoint a checked memory access or call.
+    // Do not extrapolate the mapping to adjacent arithmetic or blocks.
+    const sources=new Map();
+    for (const line of body.split("Source positions:")[1]?.split("\n\n")[0].split("\n")??[]) {
+      const at=/^\s*([a-f0-9]+)\s+(\d+)(?:\s+statement)?\s*$/i.exec(line);
+      if (at) sources.set(parseInt(at[1],16),Number(at[2]));
+    }
+    for (const row of rows) row.wasm=sources.get(row.offset);
     tiers.push({label,compiler,bytes,slots,origin,rows,blocks:blocks(rows,bytes,protectedOffsets)});
   }
   check(tiers.length,"No V8 disassembly for "+label);
@@ -96,6 +104,11 @@ export function classify(ops) {
     pageShifts:count(r=>/^shr[ql]$/.test(r.op) && /,(?:10|12)$/.test(r.args)),
     explicitBounds:count(r=>r.bound),protectedAccess:count(r=>r.protected),
     popcounts:count(r=>r.op.includes("popcnt")),conversions:count(r=>r.op.match(/cvt[lq]?si2ss/)),
+    // x86 ordinary loads of atomic values can be plain MOV. Count
+    // only the instructions that explicitly synchronize here.
+    locked:count(r=>r.op==="lock" || /^(?:xchg|cmpxchg)/.test(r.op)),
+    bitMoves:count(r=>/^v?mov[dq]$/.test(r.op) && /xmm/.test(r.args) &&
+      !r.args.includes("[") && !/^xmm\d+,xmm/.test(r.args)),
     scalarMath:count(r=>/^v?(?:add|sub|mul|div)ss$/.test(r.op))};
 }
 
@@ -113,22 +126,40 @@ function atOffset(rows,off) {
 // prove that the caller's next instruction executed. Block coverage is a
 // sampled subset, not an estimate of dynamic instruction counts.
 export async function attachTicks(tiers,lines) {
-  const active=new Set();
+  const active=new Set(),helpers=new Map(),samples=new Map();
+  const labels=new Set(tiers.map(t=>t.label));
   for await (const line of lines) {
     if (line.startsWith("code-creation,")) {
-      const [,,,,address,,label]=line.split(",",7);
+      const [,,,,address,size,label,,state]=line.split(",",9);
+      const origin=Number(address);
+      helpers.delete(origin);
+      const aux=/^(pulmuCycle_\w+)_aux(\d+)$/.exec(label);
+      if (aux && labels.has(aux[1])) {
+        helpers.set(origin,{end:origin+Number(size),label:aux[1],index:Number(aux[2]),state});
+      }
       for (const tier of tiers) if (tier.origin===Number(address)) {
         if (label===tier.label) active.add(tier);
         else active.delete(tier);
       }
+    } else if (line.startsWith("code-delete,")) {
+      const origin=Number(line.split(",")[1]);
+      helpers.delete(origin);
+      for (const t of active) if (t.origin===origin) active.delete(t);
     } else if (line.startsWith("tick,")) {
       const address=Number(line.slice(5,line.indexOf(",",5)));
+      for (const [start,h] of helpers) {
+        if (address<start || address>=h.end) continue;
+        const key=h.label+"#"+h.index+"#"+h.state;
+        if (!samples.has(key)) samples.set(key,{label:h.label,index:h.index,optimized:h.state==="*",samples:0});
+        ++samples.get(key).samples;
+      }
       for (const tier of active) {
         const offset=address-tier.origin;
         if (offset>=0 && offset<tier.bytes) ++atOffset(tier.rows,offset).ticks;
       }
     }
   }
+  return [...samples.values()];
 }
 
 export async function reportV8(dir,proof) {
@@ -141,13 +172,18 @@ export async function reportV8(dir,proof) {
     return {label,index,sha256,done,tiers:disassembly(text,label,index)};
   });
   const lines=createInterface({input:createReadStream(path("profile.log")),crlfDelay:Infinity});
-  await attachTicks(functions.flatMap(fn=>fn.tiers),lines);
+  const helpers=await attachTicks(functions.flatMap(fn=>fn.tiers),lines);
   for (const fn of functions) {
     const optimized=fn.tiers.findLast(t=>t.compiler==="TurboFan");
     check(optimized,"TurboFan was not observed for "+fn.label);
     const hit=optimized.blocks.filter(b=>b.ops.some(r=>r.ticks));
+    fn.helpers=helpers.filter(h=>h.label===fn.label);
     fn.covered=classify(hit.flatMap(b=>b.ops));
     fn.blocks=hit.map(({offset,end,ops})=>({offset,end,...classify(ops)})).sort((a,b)=>b.samples-a.samples);
+    fn.sites=hit.map(({offset,ops})=>({
+      offset,sources:ops.filter(r=>r.wasm!==undefined).map(r=>[r.offset,r.wasm,r.op]),
+      ticks:ops.filter(r=>r.ticks).map(r=>[r.offset,r.ticks,r.op]),
+    }));
     fn.tiers=fn.tiers.map(t=>({compiler:t.compiler,codeBytes:t.bytes,slots:t.slots,...classify(t.rows)}));
   }
   return {engine:proof.engine,arch:proof.arch,sha256:proof.sha256,functions};

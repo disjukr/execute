@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: MIT
+// Count Wasm operations outside the V8 sampling session for each body.
+// Instrumented modules run only on the checked replay snapshots. Helpers
+// defined here and imports executed in the adapter are separate costs.
+import {assemble,directMemory} from "../pulmu/bench/cycle.mjs";
+import {disassemble} from "../pulmu/bench/costs.mjs";
+import {sameState} from "../pulmu/bench/replay.mjs";
+
+function classify(op,line) {
+  if (op==="call" || op==="return_call") {
+    if (/ \$env\.page\b/.test(line)) return "page";
+    if (/ \$env\.probe\b/.test(line)) return "probe";
+    return line.includes(" $env.")?"adapter":"localCalls";
+  }
+  if (op.endsWith("call_indirect") || op.endsWith("call_ref")) return "indirectCalls";
+  if (op.includes(".atomic.")) return "atomic";
+  if (op==="br_if" || op==="if") return "conditional";
+  if (op==="br" || op==="br_table") return "jumps";
+  if (op.startsWith("local.")) return "localOps";
+  if (/\.load/.test(op)) return "loads";
+  if (/\.store/.test(op)) return "stores";
+  if (/\.reinterpret_/.test(op)) return "bitcasts";
+  if (/^(?:i64\.extend_i32_[us]|i32\.wrap_i64)$/.test(op)) return "widthChanges";
+  if (/^f32\.(?:mul|add|sub|div)$/.test(op)) return "scalarMath";
+}
+
+// Use extra mutable globals, not the guest arena or an extra import.
+// Even a branch with its condition and results on the operand stack
+// can be counted before it runs. The probe leaves that stack intact.
+export function countedOperations(bytes) {
+  const fields=new Map(),declared={entry:{},helpers:{}},locals={};
+  let group;
+  const code=disassemble(bytes).map(line=>{
+    if (line.startsWith("(func ")) group=line.startsWith("(func $f ")?"entry":"helpers";
+    if (!group) return line;
+    if (group==="entry" && line.startsWith("(local ")) {
+      for (const [,t] of line.matchAll(/\(local \$\S+ (\w+)\)/g)) locals[t]=(locals[t]??0)+1;
+    }
+    const op=line.split(/[ )]/,1)[0];
+    const key=classify(op,line);
+    if (!key) return line;
+    declared[group][key]=(declared[group][key]??0)+1;
+    const name="measured_"+group+"_"+key;
+    fields.set(name,[group,key]);
+    return "global.get $"+name+"\ni64.const 1\ni64.add\nglobal.set $"+name+"\n"+line;
+  });
+  const globals=[...fields.keys()].map(name=>
+    '(global $'+name+' (export "'+name+'") (mut i64) (i64.const 0))');
+  const body=assemble(code.join("\n").slice(0,-1)+"\n"+globals.join("\n")+")");
+  function sample(instance) {
+    const result={entry:{},helpers:{}};
+    for (const [name,[g,k]] of fields) {
+      const counter=instance.exports[name];
+      result[g][k]=Number(counter.value);
+      counter.value=0n;
+    }
+    return result;
+  }
+  return {module:new WebAssembly.Module(body),declared,locals,sample};
+}
+
+export function countBody({module,part,wide,mode,windows,head},bytes,bind) {
+  const probe=countedOperations(bytes);
+  const cpu=directMemory(module,part,wide,mode);
+  const instance=new WebAssembly.Instance(probe.module,{env:cpu.env});
+  const f=bind(cpu,instance);
+  function replay() {
+    for (const w of windows) {
+      cpu.reset(w);
+      const retired=f(0n,head&-4096n,cpu.epoch,0n,w.budget);
+      sameState({retired,frame:cpu.frame,pages:cpu.pages},w.expected,"operation counters @"+w.entry);
+    }
+    return probe.sample(instance);
+  }
+  const run=()=>({locals:probe.locals,declared:probe.declared,cold:replay(),warm:replay()});
+  return cpu.scope?cpu.scope(run):run();
+}

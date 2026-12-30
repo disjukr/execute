@@ -4,11 +4,20 @@
 // process. It changes no instructions, imports or exports.
 import {setFlagsFromString} from "node:v8";
 import {createHash} from "node:crypto";
-import {assemble,directMemory} from "../pulmu/bench/cycle.mjs";
+import {assemble,directMemory,cycleBinder} from "../pulmu/bench/cycle.mjs";
 import {sameState} from "../pulmu/bench/replay.mjs";
+import {countBody} from "./pulmu-cycle-ops.mjs";
 
 export function nameEntry(bytes,label) {
-  let i=8;
+  let i=8,defined=0;
+  function leb(n) {
+    const encoded=[];
+    while (n>=128) {
+      encoded.push((n&127)|128);
+      n>>>=7;
+    }
+    return [...encoded,n];
+  }
   function word() {
     let n=0;
     for (let shift=0;shift<35 && i<bytes.length;shift+=7) {
@@ -22,15 +31,30 @@ export function nameEntry(bytes,label) {
     const id=bytes[i++];
     const length=word(),end=i+length;
     if (end>bytes.length) throw Error("Truncated Wasm section");
+    if (id===3) defined=word();
     if (id===7) {
-      if (word()!==1 || word()!==1 || bytes[i++]!==102 || bytes[i++]!==0)
-        throw Error("Expected only a function export f");
-      const index=word();
-      if (i!==end || index>=128 || !/^[a-zA-Z0-9_]{1,64}$/.test(label))
+      let index;
+      const count=word();
+      for (let k=0;k<count;++k) {
+        const length=word();
+        const f=length===1 && bytes[i]===102;
+        i+=length;
+        if (i>=end) throw Error("Truncated Wasm export");
+        const kind=bytes[i++],id=word();
+        if (f && kind===0) index=id;
+      }
+      if (index===undefined) throw Error("Expected a function export f");
+      if (i!==end || !/^[a-zA-Z0-9_]{1,64}$/.test(label))
         throw Error("Invalid benchmark function");
-      const names=[1,index,label.length,...Buffer.from(label)];
-      const section=[4,...Buffer.from("name"),1,names.length,...names];
-      return {index,wasm:Buffer.concat([bytes,Buffer.from([0,section.length,...section])])};
+      const first=WebAssembly.Module.imports(new WebAssembly.Module(bytes)).filter(e=>e.kind==="function").length;
+      if (index<first || index>=first+defined) throw Error("Expected a local benchmark function");
+      const names=leb(defined);
+      for (let j=first;j<first+defined;j++) {
+        const name=j===index?label:label+"_aux"+j;
+        names.push(...leb(j),...leb(name.length),...Buffer.from(name));
+      }
+      const section=[4,...Buffer.from("name"),1,...leb(names.length),...names];
+      return {index,wasm:Buffer.concat([bytes,Buffer.from([0,...leb(section.length),...section])])};
     }
     i=end;
   }
@@ -91,10 +115,28 @@ export function sampleV8(context,artifacts,names,ms) {
   if (!process.execArgv.includes("--prof") || process.arch!=="x64" ||
       !Number.isInteger(ms) || ms<50 || ms>60000 || new Set(names).size!==names.length)
     throw Error("Use the x64 V8 profiling driver with distinct functions and a 50..60000 ms duration");
-  const {module,part,wide,mode,windows,head}=context;
-  return names.map(name=>{
-    const bytes=artifacts.get(name);
+  const {module,part,wide,mode,windows,head,plan,other,save}=context;
+  const selected=names.flatMap(name=>{
+    const source=name.startsWith("candidate")?other:plan;
+    const id=source?.variants.find(v=>name===v.name ||
+      name==="candidate"+v.name[0].toUpperCase()+v.name.slice(1));
+    if (!id) return [{name,bytes:artifacts.get(name)}];
+    // Profile each public entry with its actual partners. Keep all
+    // other functions unnamed so their samples cannot be attributed
+    // to the active entry. Tier 2's precise continuation remains Tier 1.
+    const bindings=id.name==="tier1"?id.bindings:id.bindings.slice(0,1);
+    return bindings.map(({wasm:bytes},i)=>{
+      const key=i?name+"_"+(i+1):name;
+      if (!artifacts.has(key)) save({[key]:bytes});
+      return {name:key,bytes,id,indexInPair:i};
+    });
+  });
+  if (new Set(selected.map(t=>t.name)).size!==selected.length) throw Error("Duplicate V8 target");
+  return selected.map(({name,bytes,id,indexInPair})=>{
+    const bind=(data,instance)=>id?cycleBinder(data,id)((b,i)=>i===indexInPair?
+      instance.exports:new WebAssembly.Instance(b.module,{env:data.env}).exports).f:instance.exports.f;
     if (!bytes) throw Error("Unknown cycle function "+name);
+    const operations=countBody(context,bytes,bind);
     const label="pulmuCycle_"+name;
     const {index,wasm}=nameEntry(bytes,label);
     const data=directMemory(module,part,wide,mode);
@@ -102,7 +144,7 @@ export function sampleV8(context,artifacts,names,ms) {
     const drivers=windows.map(w=>burst(data,w,head&-4096n));
     setFlagsFromString("--print-wasm-code-function-index="+index);
     try {
-      const f=new WebAssembly.Instance(new WebAssembly.Module(wasm),{env}).exports.f;
+      const f=bind(data,new WebAssembly.Instance(new WebAssembly.Module(wasm),{env}));
       const invoke=drivers.map(init=>init(f));
       let done=0;
       const run=()=>{
@@ -115,7 +157,7 @@ export function sampleV8(context,artifacts,names,ms) {
       };
       if (data.scope) data.scope(run);
       else run();
-      return {label,index,done,sha256:createHash("sha256").update(bytes).digest("hex")};
+      return {label,index,done,operations,sha256:createHash("sha256").update(bytes).digest("hex")};
     } finally {
       setFlagsFromString("--print-wasm-code-function-index=-1");
     }

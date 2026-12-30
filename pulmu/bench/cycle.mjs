@@ -229,7 +229,7 @@ function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit,fixedLe
           const back=nested && name==="tier1" && pc===nested.head ? nested.back : undefined;
           check(back===undefined || body.starts.includes(Number(back-at)),
             "Missing baseline continuation after nested call");
-          bindings.push({pc,afterReturn,back,lastAtFirst:caller?.atCallee && pc===head,base:at,module:body.module,bytes:body.wasmBytes});
+          bindings.push({pc,afterReturn,back,lastAtFirst:caller?.atCallee && pc===head,base:at,module:body.module,bytes:body.wasmBytes,wasm:body.wasm});
         }
       },VERSIONED_LOCKS,at);
     }
@@ -324,8 +324,8 @@ function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret,arrayW
       }
       return {publish(){},close(){}};
     }});
-    const bindings=[{pc:head,base,module:body,bytes:size}];
-    if (leafPath?.continuations) bindings.push({base,module:baseline.module,bytes:baseline.wasmBytes});
+    const bindings=[{pc:head,base,module:body,bytes:size,wasm}];
+    if (leafPath?.continuations) bindings.push({base,module:baseline.module,bytes:baseline.wasmBytes,wasm:baseline.wasm});
     return {name,wasm,prepare,bindings,leafPath,precisePrefixes,
       info:{...(precisePrefixes ? {precisePath:leafPath} : leafPath && {leafPath}),blocks:metrics.blocks,bytes:size,sha256:digest(wasm),compileMs,emitMs:metrics.emitMs,wasmMs:metrics.browserMs,
         ...(arrayWalks && {arrayLoops:metrics.arrayLoops}),
@@ -435,13 +435,25 @@ export function directMemory(module,part,wide,mode,variant) {
   return {env,frame,pages,reset,scope,maximum,space,epoch:space.epoch()};
 }
 
-function standalone(module,part,wide,mode,{name,bindings,leafPath}) {
-  const data=directMemory(module,part,wide,mode);
-  const {env,epoch,maximum}=data;
+// Profiling and timing must drive exactly the same baseline bindings.
+// A single module cannot execute both halves of a cross-page call.
+export function cycleBinder(data,{bindings,leafPath}) {
+  const {env,maximum}=data;
   const driver=bindings.length>1 && pairDriver(maximum,bindings,leafPath);
+  return instantiate=>{
+    const [{f:first,q:tripCounter},{f:second}={},{f:inner}={}]=bindings.map(instantiate);
+    const f=driver?new WebAssembly.Instance(driver,{env:{memory:env.memory,first,second,inner}}).exports.f:first;
+    return {f,tripCounter};
+  };
+}
+
+function standalone(module,part,wide,mode,variant) {
+  const data=directMemory(module,part,wide,mode);
+  const {env,epoch}=data;
+  const {name,bindings}=variant;
+  const bind=cycleBinder(data,variant);
   const start=now();
-  const [{f:first,q:tripCounter},{f:second}={},{f:inner}={}]=bindings.map(body=>new WebAssembly.Instance(body.module,{env}).exports);
-  const f=driver?new WebAssembly.Instance(driver,{env:{memory:env.memory,first,second,inner}}).exports.f:first;
+  const {f,tripCounter}=bind(body=>new WebAssembly.Instance(body.module,{env}).exports);
   const base=bindings[0].base;
   return {...data,name,tripCounter,installMs:now()-start,run:budget=>f(0n,base,epoch,0n,budget)};
 }
@@ -733,6 +745,6 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
     ...(pageCall && {returnSites:pageCall.slice(1).map(pc=>pc.toString(16))}),counts,ranges,tier1,tier2,fixed,identical,
     instructions:ranges.reduce((n,r)=>n+r.end-r.entry,0),total:part.retired,
     ...timing,gap,audit:checked,...(checkpoints && {cuts}),slots:probe?slots:undefined,
-    inspection:inspect?.(context),
+    inspection:inspect?.({...context,other}),
     native:additional.find(row=>row.native)?.native({rounds,warmup,repeats})};
 }
