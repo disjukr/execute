@@ -533,6 +533,8 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [워커와 실행 검사](../lib/tests/pulmu-moonbit.mjs)의 `a PE32 entry`, `an open x87 entry`에서 두 응답 순서, 낡은 세대, 작업량 소진, 다른 반환 주소, 중간 레이블 유지와 한 번만 설치하는 조건을 확인한다. [재생 검사](../lib/tests/pulmu-replay.mjs)의 `whole function replay`에서 참조 실행기와 두 팔의 중간 상태와 재개 결과를 대조한다.
 - [V8 입력](#entry-v8-333)을 [순환 재생기](../dev/bench-pulmu-cycle.mjs)에 주고 `--check-cuts`, 패스 완료 수집, 시간 비교를 분리한다. `022`와 `032` 모두 36·57·78·99·124·143명령 반환을 포함한다. 열린 경로의 이전 자동 선택기는 36명령 거절을 완료할 수 없어 그 비교에만 57명령부터 쓴다. 짧은 반환을 포함한 두 경로는 새 빌드에서 강제 요청과 자동 요청도 비교한다. [수치와 판정](PROGRESS.md#entry-333)은 생성·설치와 준비된 본문을 분리한다.
 
+<a id="internal-calls"></a>
+
 ### 직접 호출과 내부 인자 전달
 
 - [공유 함수 생성](compiler/backend/wasm/direct_calls.mbt)은 외부의 5개 인자와 Memory64 프레임을 유지한다. [빌드 요청](tier2/trace/call_members.mbt)의 첫 진입점은 피호출자다. 최대 네 호출자 각각의 CALL과 복귀 블록을 원본 바이트에서 다시 디코딩한다. 한 모듈 안에서 피호출자 하나를 공유하고 중첩 CALL·재귀는 거절한다. 기존 공개 진입은 유지하고 아직 유효한 호출자 링크만 교체한다.
@@ -590,6 +592,8 @@ node dev/bench-pulmu-calls.mjs --runtime DIR --site 0x569a20,0x9b73d0,0x569a92 -
 node dev/bench-pulmu-calls.mjs --runtime DIR --site 0x9cec52,0x9b73d0,0x9cec60 --share-with 0x569a20,0x569a92 --calculation sweep --check-cuts A01-022.json
 node dev/bench-pulmu-calls.mjs --runtime DIR --site 0xeeb650,0xee7830,0xeeb7ba --via 0xeeb790 --share-with 0xeeb77a --calculation field --check-cuts HT-016.json
 ```
+
+<a id="private-abi"></a>
 
 ### 전체 GPR의 내부 호출 규약과 독립 실행 시간
 
@@ -668,6 +672,8 @@ node dev/bench-pulmu-calls.mjs --runtime DIR --abi live --prepared --leaf-only -
 - `a changed private RET`은 `flags`와 `adaptive`에서 첫 ADC가 올림을 만들고, 게스트가 스택의 복귀지를 피호출자 주소로 교체한 다음 TEST가 CF를 지우는 경우를 검사한다. RET 직후 새 PC가 같은 모듈 안의 유효한 레이블이더라도 후속 블록을 위해 보류한 정의를 먼저 확정한다.
 - i386과 AMD64의 두 공개 진입에서 마지막 RET보다 4명령 긴 예산까지 검사한다. 실제 PC, SP와 플래그, 전체 프레임 및 메모리를 참조 실행기와 대조하고 복구된 상태로 Tier 0의 다음 ADC를 실행해 결과가 0인지 확인한다.
 
+<a id="nested-private-call"></a>
+
 ### 중첩된 두 호출과 각 복귀 증명
 
 - `callChain: true`는 `[C, B, A, ...]` 순서의 호출 진입점을 받는다. [블록 판정](tier2/trace/call_members.mbt)에서 B가 C를 직접 호출하고 그 후속 블록이 RET으로 끝나며, 나머지 발신자는 B를 직접 호출하는지 확인한다. 중간·바깥 호출 모두 게스트 스택을 사용한다. C는 더 깊은 호출을 포함하지 않는다. 재귀, 확인하지 못한 호출·복귀와 여러 블록에 걸친 중간 복귀는 이 후보에서 제외한다.
@@ -682,6 +688,8 @@ node dev/bench-pulmu-calls.mjs --runtime DIR --abi live --prepared --leaf-only -
 - `groupTier1`, 독립 피호출자만 승급한 `groupCurrent`, 안쪽만 직접 연결한 `groupInnerLive`, 세 함수를 한 모듈에 두고 공개 진입만 쓰는 `groupDispatch`, `groupReturn`, `groupLive`를 구분한다. 준비된 실행에서는 각 경계의 실제 PC와 완료량을 검사한다. 디스패처 포함 실행과 같은 본문을 사용한다.
 - [직접 구현](bench/bounds-chain.wat)은 실제 노드와 두 인자 벡터를 읽어 변환하고 [벡터 검사](bench/vector.wat) 뒤 양쪽 스택 효과와 상태 이미지, 소비 분기의 최종 플래그와 PC까지 대조한다. 검증된 녹화의 범위·매핑·24비트 정밀도를 가정한다. 드문 예외·가드·중간 예산을 처리하는 비용은 직접 구현에 없다.
 - V8 표적 이름은 `_outer`와 `_tail`이 바깥 발신·후속, `_caller`와 `_consumer`가 중간 발신·후속, `_callee`가 공통 리프다. 한 호출 창의 실행 수를 여러 함수의 합으로 중복 집계하지 않는다.
+
+<a id="body-flags"></a>
 
 ### 함수 본문에서 지연한 플래그 복원
 
