@@ -9,11 +9,11 @@ import {calculation} from "../pulmu/bench/calculation.mjs";
 import {benchCalls} from "../pulmu/bench/direct-calls.mjs";
 
 const {values,positionals}=parseArgs({allowPositionals:true,options:{
-  ...Object.fromEntries(["runtime","site","via","other-target","share-with","outer","abi","timed","calculation","tail","memory","rounds","warmup","repeats","out","save-wasm","profile-v8","v8-ms"].map(k=>[k,{type:"string"}])),
+  ...Object.fromEntries(["runtime","compare-runtime","site","via","other-target","share-with","outer","abi","timed","calculation","tail","memory","rounds","warmup","repeats","out","save-wasm","profile-v8","v8-ms"].map(k=>[k,{type:"string"}])),
   indirect:{type:"boolean"},"check-cuts":{type:"boolean"},prepared:{type:"boolean"},"leaf-only":{type:"boolean"},help:{type:"boolean"},
 }});
 if(values.help) {
-  console.log("node dev/bench-pulmu-calls.mjs --runtime DIR --site CALLER_BLOCK,CALLEE,RETURN [--indirect [--other-target CALLEE] | --via INTERIOR_CALLER [--share-with OTHER_ROOT] | --share-with OTHER_CALLER,OTHER_RETURN | --outer CALLER,RETURN] [--abi dispatch,call,return,live,flags,simd,x87,hold,stack,pages,budget,exit,adaptive,lazy,cold,words,reals,inline,bounds,slots,sparse] [--timed groupLive,groupFlags] [--prepared] [--leaf-only] [--calculation overlap|bounds|sweep|field|vector|object-call|tls-call] [--tail INSTRUCTIONS] [--memory shared|exclusive] [--check-cuts] [--rounds N] [--warmup N] [--repeats N] [--save-wasm NEW_DIR] [--out FILE] RECORDING");
+  console.log("node dev/bench-pulmu-calls.mjs --runtime DIR [--compare-runtime DIR] --site CALLER_BLOCK,CALLEE,RETURN [--indirect [--other-target CALLEE] | --via INTERIOR_CALLER [--share-with OTHER_ROOT] | --share-with OTHER_CALLER,OTHER_RETURN | --outer CALLER,RETURN] [--abi dispatch,call,return,live,flags,simd,x87,hold,stack,pages,budget,exit,adaptive,lazy,cold,words,reals,inline,bounds,slots,sparse] [--timed groupLive,groupFlags] [--prepared] [--leaf-only] [--calculation overlap|bounds|sweep|field|vector|object-call|tls-call] [--tail INSTRUCTIONS] [--memory shared|exclusive] [--check-cuts] [--rounds N] [--warmup N] [--repeats N] [--save-wasm NEW_DIR] [--out FILE] RECORDING");
 } else {
   const pcs=values.site?.split(",");
   if(positionals.length!==1 || pcs?.length!==3 || pcs.some(p=>!p.trim()))
@@ -28,6 +28,7 @@ if(values.help) {
     ![rounds,warmup,repeats].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=10000) ||
     !repeats || cuts && (rounds||warmup))throw Error("Invalid timing or cut settings");
   const {module,sha256}=recordingCompiler(values.runtime);
+  const other=values["compare-runtime"] && recordingCompiler(values["compare-runtime"]);
   const bytes=readFileSync(positionals[0]);
   const inputSha256=createHash("sha256").update(bytes).digest("hex");
   const options={rounds,warmup,repeats,tail,mode,cuts,abi:values.abi,timed:values.timed?.split(","),
@@ -37,8 +38,8 @@ if(values.help) {
     options.control=calculation(values.calculation);
   }
   const dir=values["save-wasm"],names=values["profile-v8"];
-  if(names && (rounds || warmup || cuts || repeats!==1 || !dir))
-    throw Error("Use the V8 profiling driver separately from timing and cuts");
+  if(names && (other || rounds || warmup || cuts || repeats!==1 || !dir))
+    throw Error("Use the V8 profiling driver separately from timing, cuts and comparisons");
   if(dir) {
     mkdirSync(dir);
     const artifacts=new Map();
@@ -63,8 +64,8 @@ if(values.help) {
     if(values.calculation!==undefined && values.calculation!=="bounds")
       throw Error("Only bounds has a direct nested call comparison");
   }
-  const result=benchCalls(module,JSON.parse(bytes),{caller,target,consumer,via,shareWith,shareReturn,chain,alternate,...options});
-  const json=JSON.stringify({sha256,inputSha256,engine:process.versions.v8,arch:process.arch,options,...result},null,2)+"\n";
+  const result=benchCalls(module,JSON.parse(bytes),{caller,target,consumer,via,shareWith,shareReturn,chain,alternate,compare:other?.module,...options});
+  const json=JSON.stringify({sha256,candidateSha256:other?.sha256,inputSha256,engine:process.versions.v8,arch:process.arch,options,...result},null,2)+"\n";
   if(values.out)writeFileSync(values.out,json);
   else process.stdout.write(json);
 }

@@ -394,11 +394,15 @@ export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,c
 export function callGaps(timings,results,reference) {
   const times=name=>timings.find(t=>t.mode===name)?.ns;
   return results.map((r,i)=>{
-    const ns=times(r.name),direct=times(reference),prior=times(results[i-1]?.name);
+    const ns=times(r.name),direct=times(reference),prior=times(r.pairedWith??results[i-1]?.name);
+    const oldBody=r.pairedWith && times(r.pairedWith+"Prepared");
     const prepared=times(r.name+"Prepared");
     return {...r,...(ns?.length && {ns:summary(ns),
       ...(prepared && {prepared:{ns:summary(prepared),
         dispatch:summary(ns.map((n,k)=>n-prepared[k])),
+        ...(oldBody && {change:summary(prepared.map((n,k)=>n-oldBody[k])),
+          faster:prepared.filter((n,k)=>n<oldBody[k]).length,
+          dispatchChange:summary(ns.map((n,k)=>n-prepared[k]-prior[k]+oldBody[k]))}),
         ...(direct && {ratio:summary(prepared.map((n,k)=>n/direct[k])),
           gap:summary(prepared.map((n,k)=>n-direct[k]))})}}),
       ...(direct && {ratio:summary(ns.map((n,k)=>n/direct[k])),gap:summary(ns.map((n,k)=>n-direct[k]))}),
@@ -489,7 +493,8 @@ function alternateRoots(cpu,first,second) {
   return {runs,switches};
 }
 
-export function benchCalls(module,sample,{caller,target,consumer,via,shareWith,shareReturn,tail=2,mode="shared",rounds=0,warmup=0,repeats=1,...options}) {
+export function benchCalls(module,sample,{caller,target,consumer,via,shareWith,shareReturn,tail=2,mode="shared",rounds=0,warmup=0,repeats=1,compare,...options}) {
+  check(!compare || !options.inspect,"Inspect one call build at a time");
   const {parts,wide}=decodeRecording(sample);
   check(parts.length===1 && Number.isSafeInteger(tail) && tail>0 && tail<=64,"Invalid call interval");
   const [part]=parts,desc=describePart(part,wide);
@@ -541,15 +546,36 @@ export function benchCalls(module,sample,{caller,target,consumer,via,shareWith,s
     }
     shared.other=[shareWith,shareReturn??consumer];
   } else check(shareReturn===undefined,"Missing other caller");
-  const groups=prepareCalls({module,part,wide,mode,desc,windows},{...options,target,prefix,shared,
+  const context={part,wide,mode,desc,windows};
+  const prepare=(compiler,save)=>prepareCalls({module:compiler,...context},{...options,save,target,prefix,shared,
     ...(chain?{callers:[caller,chain.outer],modes:["dispatch","return","live"]}:{callers:[caller]})});
+  const groups=prepare(module,options.save);
   if(chain)check(groups.pcs[4]===hex(chain.returnPC),"Different outer continuation");
   check(groups.pcs[2]===hex(consumer),"Different decoded return site");
   let alternation;
-  if(otherWindows)for(const row of groups.rows.filter(r=>r.name.startsWith("groupShared"))) {
-    const runs=alternateRoots(row,windows,otherWindows);
-    if(alternation)check(runs.runs===alternation.runs && runs.switches===alternation.switches,"Different root switches");
-    alternation=runs;
+  function verifyRoots(set) {
+    if(!otherWindows)return;
+    for(const row of set.rows.filter(r=>r.name.startsWith("groupShared"))) {
+      const runs=alternateRoots(row,windows,otherWindows);
+      if(alternation)check(runs.runs===alternation.runs && runs.switches===alternation.switches,"Different root switches");
+      alternation=runs;
+    }
+  }
+  verifyRoots(groups);
+  if(compare) {
+    // Both builds use the very same input snapshots and expected
+    // results. Each one compiles, installs and audits its own links.
+    const candidate=name=>"candidate"+name[0].toUpperCase()+name.slice(1);
+    const other=prepare(compare,options.save && ((name,bytes)=>options.save(candidate(name),bytes)));
+    check(other.pcs.join()===groups.pcs.join() && other.sharedPcs?.join()===groups.sharedPcs?.join() &&
+      other.results.length===groups.results.length &&
+      other.results.every((r,i)=>r.name===groups.results[i].name),"Different call groups");
+    verifyRoots(other);
+    for(const row of other.rows) {
+      row.name=candidate(row.name);
+      groups.rows.push(row);
+    }
+    for(const r of other.results)groups.results.push({...r,name:candidate(r.name),pairedWith:r.name});
   }
   const head=options.leafOnly?target:chain?.outer??caller;
   const control=options.control?.({module,part,wide,mode,windows,head,
@@ -566,8 +592,9 @@ export function benchCalls(module,sample,{caller,target,consumer,via,shareWith,s
   if(options.timed!==undefined) {
     const names=new Set(options.timed);
     check(rounds>0 && !options.cuts && !options.inspect && names.size>0 &&
-      names.size===options.timed.length && [...names].every(name=>groups.results.some(r=>r.name===name)),
+      names.size===options.timed.length && [...names].every(name=>groups.results.some(r=>!r.pairedWith && r.name===name)),
       "Invalid timed call groups");
+    for(const r of groups.results)if(r.pairedWith && names.has(r.pairedWith))names.add(r.name);
     measured=groups.rows.filter(row=>row===direct || names.has(row.name) ||
       row.name.endsWith("Prepared") && names.has(row.name.slice(0,-8)));
     check(measured.length===names.size*(options.prepared?2:1)+Number(!!direct),
