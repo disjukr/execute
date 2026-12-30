@@ -703,6 +703,12 @@ node dev/bench-pulmu-calls.mjs --runtime DIR --abi live --prepared --leaf-only -
 - `auto-cold`, `auto-cold-share`, 재생 `--abi lazy,cold --check-cuts`. [복구 함수](compiler/backend/wasm/call_recovery.mbt)가 같은 본문에서 나온 복원식을 모은다. 지연 상태가 원래 프레임 또는 즉시 계산에 해당하거나 호출자가 복원할 번호면 헬퍼로 들어가지 않는다. 본문 내부의 복원식이면 프레임·번호·필요한 피연산자만 보낸다.
 - 내부 서명을 통해 넘어가는 플래그, 코드 주소 의존성이 있는 식은 기존 복구 경로에 남긴다. `flagHelpers`는 모듈에서 분리한 함수 수다. 외부 진입 형식과 CALL·RET의 상태 이전은 같다. `private body flag`는 두 출력에서 같은 중단·재개를 비교하고 실제 분리 여부를 검사한다.
 
+### 정수 표현의 하위 32비트 증명
+
+- `auto-words`, `auto-words-share`, 재생 `--abi cold,words --check-cuts`. [값 분석](compiler/optimize/word_plan.mbt)은 하위 32비트를 같은 폭에서 계산할 수 있는지와 그 값을 0 확장해 전체 결과를 복원할 수 있는지를 구분한다. [생성기](compiler/backend/wasm/word_values.mbt)는 마스크의 단일 사용 입력과 전체 값이 증명된 임시값을 구분한다. 메모리 읽기·재배치·헬퍼는 재계산하지 않는다.
+- 64비트 우측 시프트는 상위 입력을 검사하며, 부호 시프트의 경우 부호가 일치해야 한다. 시프트량의 비트 5를 증명하지 못하면 64비트 연산을 유지한다. 원래의 올림·부호·부분 쓰기와 외부 입력을 보존한다. `wordOps`는 해당 피호출자에서 좁은 표현으로 생성한 노드 수, `wordLocals`는 명령마다 재사용하는 물리 임시값 수다.
+- `dword proofs`와 `private dword chains`는 32·64비트 시프트 마스크, 올림, 부호 확장, 상위 비트와 1바이트 쓰기 뒤 오류를 포함한다. 중간 PC에서 잘라 Tier 0 재개까지 대조한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
