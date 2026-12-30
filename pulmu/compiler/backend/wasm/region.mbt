@@ -1177,14 +1177,11 @@ pub fn emit(
   } else {
     None
   }
-  // Only verified call cycles have a fixed step count on each arm.
-  if call_state == 2 &&
-    local_body is Some((plan, true, _)) &&
-    plan.prefix is Some(prefix) &&
-    prefix.extra < 0 &&
-    plan.counts.length() <= 20 &&
-    plan.counts.all(n => n > 0 && n <= 65535) {
-    c.arm_steps = plan.counts
+  if call_state == 2 && local_body is Some((plan, true, _)) {
+    let lengths = plan.completion_lengths(blocks)
+    if lengths.length() <= 20 && lengths.all(n => n > 0 && n <= 65535) {
+      c.arm_steps = lengths
+    }
   }
   let preface = if leaf is Some(plan) && local_body is None {
     c.sparse = Some(FixedArray::make(@ir.SLOTS, 1))

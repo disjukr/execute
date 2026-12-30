@@ -174,6 +174,7 @@ fn LeafBuilder::cycle_path(
   state : LeafState,
   guards : Array[(Int32, Bool)],
   prune : Bool,
+  finish : UInt64,
 ) -> LeafFlow? {
   let route = paths[0]
   // A path ending in a conditional branch can take its backedge
@@ -182,7 +183,7 @@ fn LeafBuilder::cycle_path(
     if i + 1 < path.length() {
       blocks[path[i + 1]].pc
     } else {
-      blocks[0].pc
+      finish
     }
   }
   for i in pos..<route.length() {
@@ -215,7 +216,15 @@ fn LeafBuilder::cycle_path(
           let active = paths.filter(path => successor(path, i) == target)
           guard !active.is_empty() else { return None }
           if active.length() != paths.length() {
-            return g.cycle_path(blocks, active, i + 1, state, guards, prune)
+            return g.cycle_path(
+              blocks,
+              active,
+              i + 1,
+              state,
+              guards,
+              prune,
+              finish,
+            )
           }
         }
         // A known return value may have folded the caller's branch.
@@ -241,9 +250,9 @@ fn LeafBuilder::cycle_path(
         if !yes.is_empty() && !no.is_empty() {
           let y = []
           let n = []
-          guard g.cycle_path(blocks, yes, i + 1, state.fork(), y, prune)
+          guard g.cycle_path(blocks, yes, i + 1, state.fork(), y, prune, finish)
             is Some(a) &&
-            g.cycle_path(blocks, no, i + 1, state, n, prune) is Some(z) else {
+            g.cycle_path(blocks, no, i + 1, state, n, prune, finish) is Some(z) else {
             return None
           }
           return Some(Fork(flag, Guarded(y, a), Guarded(n, z)))
@@ -275,7 +284,13 @@ pub fn float_cycle(
   edges : Array[@ir.LoopEdge],
   limit~ : Int32 = 1,
 ) -> FloatLeaf? {
-  let policy = if limit == 16 { 13 } else { limit }
+  // Change the commit boundary independently of the arithmetic
+  // policy. Its fallback must be identical to the ranged cycle.
+  let policy = match limit {
+    16 => 13
+    21 => 20
+    _ => limit
+  }
   if limit >= 16 &&
     !blocks.is_empty() &&
     blocks[0].root &&
@@ -297,6 +312,11 @@ pub fn float_cycle(
       },
       caller_latch=limit >= 18,
     )
+    if limit == 21 &&
+      edges.is_empty() &&
+      returning_cycle(blocks, choices, policy) is Some(plan) {
+      return Some(plan)
+    }
     return lift_cycles(blocks, choices, policy)
   }
   guard !edges.is_empty() &&
@@ -346,11 +366,70 @@ pub fn float_cycle(
   let count = match limit {
     4 => 3
     5 => 7
-    6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 => 20
+    6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 =>
+      20
     _ => limit.min(3)
   }
   let paths = cycle_routes(blocks, primary, count)
   lift_cycles(blocks, paths, policy)
+}
+
+///|
+/// Start at the public CALL block, but commit at the callee's RET.
+/// The first invocation already has the next node in registers. On
+/// later trips the ordinary caller prefix computes it before the CALL.
+/// This leaves an exact continuation even when the next branch exits.
+fn returning_cycle(
+  blocks : Array[@cfg.Block],
+  routes : Array[Array[Int32]],
+  policy : Int32,
+) -> FloatLeaf? {
+  guard !routes.is_empty() &&
+    blocks[0].steps.last() is Some(call) &&
+    @cfg.call(call) &&
+    @cfg.fixed_target(call) is Some(target) &&
+    call.next != blocks[0].pc else {
+    return None
+  }
+  let arms : Array[Array[Int32]] = []
+  for path in routes {
+    guard path.length() >= 3 && path[0] == 0 && blocks[path[1]].pc == target else {
+      return None
+    }
+    let mut depth = 1
+    let inside = []
+    for i = 1; i < path.length(); i = i + 1 {
+      guard blocks[path[i]].steps.last() is Some(last) else { return None }
+      inside.push(path[i])
+      if @cfg.call(last) {
+        depth += 1
+      }
+      if @cfg.returns(last) {
+        depth -= 1
+        if depth == 0 {
+          guard i + 1 < path.length() && blocks[path[i + 1]].pc == call.next else {
+            return None
+          }
+          break
+        }
+      }
+    }
+    guard depth == 0 else { return None }
+    if !arms.contains(inside) {
+      arms.push(inside)
+    }
+  }
+  // One bounded attempt. The ordinary cycle remains available if
+  // the continuation is not a single prefix or a mergeable diamond.
+  let (g, state) = begin_leaf(Map([]), true, more_paths=true, long_calls=true)
+  guard g.prefix(state, blocks, target) is Some(prefix) &&
+    prefix.return_pc == call.next &&
+    g.cycle_path(blocks, arms, 0, state, prefix.guards, true, call.next)
+    is Some(flow) &&
+    g.comparisons > 0 else {
+    return None
+  }
+  g.finish_leaf(flow, Some(prefix), lazy_spans=true, reuse=policy - 6)
 }
 
 ///|
@@ -369,7 +448,8 @@ fn lift_cycles(
       track_inputs=limit == 15,
     )
     let guards = []
-    if g.cycle_path(blocks, paths, 0, state, guards, limit >= 18) is Some(flow) &&
+    if g.cycle_path(blocks, paths, 0, state, guards, limit >= 18, entry)
+      is Some(flow) &&
       g.comparisons > 0 &&
       g.finish_leaf(
         flow,

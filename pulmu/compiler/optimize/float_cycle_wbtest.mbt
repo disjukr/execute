@@ -85,12 +85,27 @@ test "full-cycle graph guards the stack return and all observed branches" {
   let after = float_cycle(rotated, [], limit=18).unwrap()
   assert_eq(after.counts, [19, 18])
   assert_eq(after.prefix.unwrap().return_pc, 0x100UL)
+  let direct = float_cycle(rotated, [], limit=21).unwrap()
+  assert_eq(direct.prefix.unwrap().return_pc, 0x105UL)
+  assert_true(direct.prefix.unwrap().extra >= 0)
+  assert_eq(direct.counts, [15, 14])
+  assert_eq(direct.completion_lengths(rotated), [15, 19, 14, 18])
   // The taken edge can reach entry immediately while the other
   // edge continues through another block before joining the loop.
   let fork = rotated.copy()
   fork.push(ssa_block(0x10dUL, b"\x40\xeb\xf0", [0x100UL]))
   let both_edges = float_cycle(fork, [], limit=18).unwrap()
   assert_eq(both_edges.counts, [19, 21, 18, 20])
+  // The same fixed return can also be reached through both sides
+  // of a diamond after the RET. Merge the caller's input values.
+  let merged = float_cycle(fork, [], limit=21).unwrap()
+  assert_eq(merged.prefix.unwrap().return_pc, 0x105UL)
+  assert_eq(merged.counts, direct.counts)
+  let lengths = merged.completion_lengths(fork)
+  assert_eq(lengths.length(), 6)
+  for n in [14, 15, 18, 19, 20, 21] {
+    assert_true(lengths.contains(n))
+  }
   // An apparent loop with an outstanding return address isn't
   // a completed trip. A jump to a different address is not a latch.
   let broken = rotated.copy()

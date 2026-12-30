@@ -215,7 +215,7 @@ fn Code::leaf_choose(
         c.value(id)
         c.set(homes.first + i)
       }
-      if !c.arm_steps.is_empty() {
+      if !c.arm_steps.is_empty() && !(plan.prefix is Some(p) && p.extra >= 0) {
         c.lit(arm.to_uint64())
         c.set(homes.active + 1)
       }
@@ -599,7 +599,8 @@ fn Code::float_leaf(
     c.set(FP_PENDING)
   }
   if count {
-    c.trip_commit(homes.active + 1)
+    let variable = plan.prefix is Some(p) && p.extra >= 0
+    c.trip_commit(homes.active + 1, if variable { homes.count } else { -1 })
   }
   if plan.prefix is Some(p) {
     // This iteration is completely committed. A changed RET, an

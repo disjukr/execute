@@ -63,10 +63,21 @@ fn Code::trip_tick(c : Code, index : Int32) -> Unit {
 ///|
 /// A branch ID is tentative until all writes and registers commit.
 /// The counters are private Wasm globals, updated without a call.
-fn Code::trip_commit(c : Code, selected : Int32) -> Unit {
+fn Code::trip_commit(c : Code, selected : Int32, actual : Int32) -> Unit {
   c.trip_tick(0)
   let n = c.arm_steps.length()
   guard n > 0 else { return }
+  if actual >= 0 {
+    // The incoming prefix can change length on every trip.
+    for i, steps in c.arm_steps {
+      c.get(actual)
+      c.lit(steps.to_uint64())
+      c.raw(b"\x51\x04\x40")
+      c.trip_tick(3 + i)
+      c.op(0x0b)
+    }
+    return
+  }
   c.raw(b"\x02\x40")
   for _ in 0..<n {
     c.raw(b"\x02\x40")

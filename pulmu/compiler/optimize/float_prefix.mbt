@@ -59,6 +59,47 @@ fn caller_routes(
 }
 
 ///|
+/// Fixed cycles have a separate counter per return arm. A CALL entry
+/// has a shorter first trip and can have two incoming paths, so its
+/// diagnostic counters group completed trips by actual step count.
+pub fn FloatLeaf::completion_lengths(
+  plan : FloatLeaf,
+  blocks : Array[@cfg.Block],
+) -> Array[Int32] {
+  guard plan.prefix is Some(prefix) else { return [] }
+  if prefix.extra < 0 {
+    return plan.counts
+  }
+  guard !blocks.is_empty() &&
+    prefix.return_pc != blocks[0].pc &&
+    blocks[0].steps.last() is Some(call) &&
+    @cfg.call(call) &&
+    @cfg.fixed_target(call) is Some(target) &&
+    caller_routes(blocks, target, prefix.return_pc) is Some(paths) else {
+    return []
+  }
+  let deltas = [0]
+  for path in paths {
+    let mut steps = 0
+    for i in 0..<(path.length() - 1) {
+      steps += path[i].steps.length()
+    }
+    if !deltas.contains(steps) {
+      deltas.push(steps)
+    }
+  }
+  let counts = []
+  for n in plan.counts {
+    for extra in deltas {
+      if !counts.contains(n + extra) {
+        counts.push(n + extra)
+      }
+    }
+  }
+  counts
+}
+
+///|
 /// All memory operations here have the same snapshot and exact
 /// forwarding rules as the callee. A conditional jump escaping to
 /// an unselected successor is checked before any actual stack write.
