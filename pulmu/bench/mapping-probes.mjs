@@ -30,6 +30,7 @@ function instrument(wasm) {
   if(periodic>=open && lines.filter((_,i)=>i>commit && cleanup(i)).length!==2)
     throw Error("Unrecognized stack publication boundary");
   const metrics=new Set();
+  const path=lines.find(s=>s.startsWith('(export "6" (global '))?.match(/\(global (\$[^)]+)\)/)?.[1];
   function mark(name,typed=false) {
     metrics.add(name);
     return "i32.const "+[...metrics].indexOf(name)+"\ncall "+(typed?"$observed":"$tick");
@@ -53,6 +54,18 @@ function instrument(wasm) {
     if(line==="i64.gt_u" && lines[i-3]==="i64.const 4095" &&
        lines[i-2]==="i64.and" && lines[i-1].startsWith("i64.const "))
       return mark("bounds")+"\n"+line;
+    // The leaf tests a nonzero magnitude against an inclusive
+    // unsigned interval. Keep these separate from pointer bounds.
+    if(line==="i64.gt_u" && lines[i-2]==="i64.sub" && lines[i+2]==="i64.eqz" &&
+        lines[i+3]==="i32.eqz" && lines[i+4]==="i32.and")
+      return mark("magnitudes")+"\n"+line;
+    if(line==="f64.ne" && lines[i-1]==="f64.reinterpret_i64")
+      return mark("conversions")+"\n"+line;
+    // Reached guard, regardless of which way the decision goes.
+    // On an independent graph only arithmetic results use this exit.
+    if(path && line.startsWith("if") && lines[i+1]==="global.get "+path &&
+        lines[i+4]==="global.set "+path)
+      return mark("pathChecks")+"\n"+line;
     if(line==="call $env.probe") return line+"\n"+mark("tagChecks",true);
     if(line==="i64.load32_u" && lines[i-7]==="global.get $env.lowPages")
       return line+"\n"+mark("indexChecks",true);
@@ -73,7 +86,10 @@ function instrument(wasm) {
   return {module:new WebAssembly.Module(assemble(body.join("\n"))),names};
 }
 
-export function countCycleMappings({module,part,wide,mode,windows,plan},wasm) {
+export function countCycleMappings({module,part,wide,mode,windows,plan,other},wasm) {
+  const independent=other?.tier2.selection?.budget==="function";
+  if(independent && windows.some(w=>w.lengths.length!==1))
+    throw Error("Expected a single function per replay window");
   const cpu=directMemory(module,part,wide,mode);
   const {env,frame,pages,epoch}=cpu;
   const {module:measured,names}=instrument(wasm);
@@ -90,17 +106,30 @@ export function countCycleMappings({module,part,wide,mode,windows,plan},wasm) {
       return x;
     },
   };
-  const {f,q}=new WebAssembly.Instance(measured,{env,check}).exports;
+  const counters=new WebAssembly.Instance(measured,{env,check}).exports;
+  const {f,q}=counters;
   function run() {
     stats={...Object.fromEntries(names.map(k=>[k,0])),indexMisses:0,tagMisses:0};
     const before=q.value;
+    let precise=0;
+    const reasons=independent && counters.r && [4,5,6].map(i=>Number(counters[i].value));
     for(const w of windows) {
       cpu.reset(w);
+      const prior=q.value;
       const retired=f(0n,base,epoch,0n,w.budget);
       sameState({frame,pages,retired},w.expected,"mapping probes");
+      if(independent && q.value===prior)precise+=Number(retired);
     }
     if(q.value-before!==BigInt(stats.commits) || stats.attempts<stats.commits)
       throw Error("Cycle counter mismatch");
+    if(independent) {
+      stats.preciseInstructions=precise;
+      if(reasons) {
+        stats.pathChecks??=0;
+        [stats.conversionExits,stats.magnitudeExits,stats.pathExits]=
+          reasons.map((v,i)=>Number(counters[4+i].value)-v);
+      }
+    }
     return {...stats,bailouts:stats.attempts-stats.commits};
   }
   function both() { return {cold:run(),warm:run()}; }

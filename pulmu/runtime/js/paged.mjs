@@ -1588,12 +1588,18 @@ export class PagedCpu {
     this.#compileRegion(base,chunks,message,result=>{
       // A fused path may have installed first. Never displace it, or
       // a new baseline with a different clock, on this delayed reply.
-      if (region.entries.get(pc)!==source || source.joining) return;
+      if (region.entries.get(pc)!==source || source.joining) {
+        if (this.#passStats) ++this.#passStats.passFunctionSuperseded;
+        return;
+      }
       const begin=performance.now();
       const spent=Number(source.observer.read(index)&0xffffffffn)-live;
       const delivery=demand.delivery(bid,result,spent);
       if (!delivery || delivery.left*delivery.extra*1e-6<=delivery.setupMs+result.wasmBytes*1e-6) {
-        if (this.#passStats) ++this.#passStats.passLate;
+        if (this.#passStats) {
+          ++this.#passStats.passLate;
+          ++this.#passStats.passFunctionLate;
+        }
         return;
       }
       // Describe only the public label. Interior PCs keep their Tier 1
@@ -1610,8 +1616,10 @@ export class PagedCpu {
           expectedLeft:bid.left,visits:live,...delivery};
       }
       if (this.#installJoin(pc,pc,source,source,chunks,roots,result.module,result.wasmBytes,
-          base,[],true,layout,proposal))
+          base,[],true,layout,proposal)) {
         this.#installedPass(region.entries.get(pc),base,site,bid,result,delivery,performance.now()-begin);
+        if (this.#passStats) ++this.#passStats.passFunctionLinked;
+      }
     },rejected=>{
       if (rejected) demand.delivery(bid,rejected);
     });
@@ -2302,6 +2310,8 @@ export class PagedCpu {
     return this.#passStats ??= {
       passRequested:0,passPreferred:0,passResponses:0,passWorkerMs:0,passQueueMs:0,
       passUnsupported:0,passLate:0,passLinked:0,passLinkMs:0,passLinkedWorkerMs:0,
+      passFunctionRequested:0,passFunctionResponses:0,passFunctionPrepared:0,passFunctionLinked:0,
+      passFunctionLate:0,passFunctionSuperseded:0,passFunctionWorkerMs:0,passFunctionQueueMs:0,
       passPaid:0,passLosses:0,passReused:0,passReusedLosses:0,passWatched:0,passReviewed:0,
       passOtherEdge:0,passOtherPages:0,passOtherLabels:0,passOtherBias:0};
   }
@@ -2348,6 +2358,9 @@ export class PagedCpu {
     const stats=message.passPlan && this.#samples && this.#selectionStats();
     if (stats) {
       ++stats.passRequested;
+      // Only the dedicated single-PC request competes with an open
+      // path at the same head. A path can also emit a function body.
+      if (message.passPlan.budget==="function") ++stats.passFunctionRequested;
       if (message.forecast?.paid) ++stats.passPreferred;
     }
     if (message.passPlan) {
@@ -2376,6 +2389,11 @@ export class PagedCpu {
         if (!result?.cache) stats.passWorkerMs+=result?.compileMs ?? result?.elapsed ?? 0;
         stats.passQueueMs+=result?.queueMs ?? 0;
         if (result?.unsupported) ++stats.passUnsupported;
+        if (message.passPlan.budget==="function") {
+          ++stats.passFunctionResponses;
+          if (!result?.cache) stats.passFunctionWorkerMs+=result?.compileMs ?? result?.elapsed ?? 0;
+          stats.passFunctionQueueMs+=result?.queueMs ?? 0;
+        }
       }
       if (message.passPlan && result?.module) {
         const selection=pulmuPassResult(result.module,message.passPlan);
@@ -2389,6 +2407,7 @@ export class PagedCpu {
         release(result);
         return;
       }
+      if (stats && message.passPlan.budget==="function") ++stats.passFunctionPrepared;
       this.#queue(origin, owner, {finish:() => {
         if (!active) return;
         release();

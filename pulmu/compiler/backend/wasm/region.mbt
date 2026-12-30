@@ -1262,6 +1262,10 @@ pub fn emit(
     if lengths.length() <= 20 && lengths.all(n => n > 0 && n <= 65535) {
       c.arm_steps = lengths
     }
+  } else if independent && count_passes && leaf is Some(plan) {
+    // Fixed length per return, including short-circuit exits. Use
+    // the existing diagnostic counters without a caller prefix.
+    c.arm_steps = plan.counts
   }
   let preface = if leaf is Some(plan) && local_body is None {
     c.sparse = Some(FixedArray::make(@ir.SLOTS, 1))
