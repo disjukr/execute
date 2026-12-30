@@ -71,7 +71,7 @@ test("call comparisons change only the private call setting under automatic prom
   writeFileSync(join(files,"run.js"),"options.jit?.directCalls");
   const base=prepareEngine("a=auto="+dir);
   const hashes=new Set([base.config.sha256]);
-  for(const policy of ["call","return","values"]) {
+  for(const policy of ["call","return","values","live"]) {
     const mode="auto-"+policy;
     const {override,config}=prepareEngine("b="+mode+"="+dir);
     assert.equal(promotionPolicy(mode),"auto");
@@ -89,6 +89,10 @@ test("call comparisons change only the private call setting under automatic prom
   writeFileSync(join(files,"run.js"),"options.jit?.directCalls; options.jit?.shareCallers");
   const plain=prepareEngine("d=auto-values="+dir),shared=prepareEngine("e=auto-share="+dir);
   assert.equal(promotionPolicy("auto-share"),"auto");
+  const live=prepareEngine("l=auto-live-share="+dir);
+  assert.equal(live.config.autoSha256,plain.config.autoSha256);
+  assert.notEqual(live.config.sha256,shared.config.sha256);
+  assert.equal(live.override.get("process-worker.js").toString().replace(' directCalls:"live", shareCallers:true,',""),original);
   assert.equal(shared.config.autoSha256,plain.config.autoSha256);
   assert.notEqual(shared.config.sha256,plain.config.sha256);
   assert.equal(shared.override.get("process-worker.js").toString().replace(" shareCallers:true,",""),

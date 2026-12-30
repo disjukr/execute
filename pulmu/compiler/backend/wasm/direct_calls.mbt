@@ -17,6 +17,7 @@ pub struct CallGroup {
   priv links : Array[(Int32, Int32, Int32)]
   priv mut current : Int32
   priv mut argument : Int32
+  priv signatures : Array[CallSignature]
 }
 
 ///|
@@ -39,6 +40,7 @@ pub fn CallGroup::new(
     links: [],
     current: -1,
     argument: -1,
+    signatures: [],
   }
 }
 
@@ -97,7 +99,8 @@ fn Code::group_edge(
   group : CallGroup,
   target : UInt64,
   destination : Int32,
-) -> Unit {
+  results : Int32,
+) -> Int32 {
   c.raw(b"\x02\x40")
   if destination < 0 && !group.prefix.is_empty() {
     if group.committed < 0 {
@@ -149,7 +152,9 @@ fn Code::group_edge(
   c.get(FRAME)
   c.get(ORIGIN)
   c.get(EPOCH)
-  if group.mode == 4 {
+  if group.mode >= 5 {
+    c.transfer_arguments(group, destination, results)
+  } else if group.mode == 4 {
     let value = if destination < 0 { group.argument } else { 0 }
     if value >= 0 {
       c.get(VALUE + value)
@@ -169,8 +174,14 @@ fn Code::group_edge(
     c.set(VALUE)
     c.set(VALUE + @ir.SP)
   }
+  let collected = if group.mode >= 5 && destination < 0 {
+    c.collect_results(group.signature(-1))
+  } else {
+    -1
+  }
   c.op(0x7d)
   c.set(FUEL)
+  collected
 }
 
 ///|
@@ -180,15 +191,15 @@ fn Code::group_call(c : Code, group : CallGroup) -> Unit {
   let caller = group.members[i]
   let site = caller.steps[caller.steps.length() - 1]
   let target = @cfg.fixed_target(site).unwrap()
-  let values = group.mode == 4
+  let values = group.mode >= 4
   if values {
     c.raw(b"\x02\x40")
   }
-  c.group_edge(group, target, -1)
+  let results = c.group_edge(group, target, -1, -1)
   if group.mode >= 3 {
-    c.group_edge(group, site.next, i + 1)
+    let _ = c.group_edge(group, site.next, i + 1, results)
     if values {
-      // The continuation now owns both results.
+      // The continuation now owns its live results.
       c.raw(b"\x0c\x02")
     }
     c.op(0x0b)
@@ -196,16 +207,26 @@ fn Code::group_call(c : Code, group : CallGroup) -> Unit {
   if values {
     // The callee stopped early, changed the return address or lost
     // its generation. Publish the state returned by the callee.
-    c.save(@ir.SP, VALUE + @ir.SP)
-    c.save(0, VALUE)
+    if group.mode >= 5 {
+      c.publish_results(group.signature(-1), results, 0)
+    } else {
+      c.save(@ir.SP, VALUE + @ir.SP)
+      c.save(0, VALUE)
+    }
     c.raw(b"\x0c\x01")
   }
   c.op(0x0b)
   if values {
     // The call edge itself failed. The caller still owns its values.
-    c.save(@ir.SP, VALUE + @ir.SP)
-    if group.argument >= 0 {
-      c.save(group.argument, VALUE + group.argument)
+    if group.mode >= 5 {
+      for slot in group.signature(-1).inputs {
+        c.save(slot, VALUE + slot)
+      }
+    } else {
+      c.save(@ir.SP, VALUE + @ir.SP)
+      if group.argument >= 0 {
+        c.save(group.argument, VALUE + group.argument)
+      }
     }
     c.op(0x0b)
   }
@@ -256,7 +277,13 @@ fn CallGroup::entry(
   let (base, wide) = relocate
   let values = group.mode == 4
   fn invoke(index : Int32) -> Unit {
-    if values && (index == callee || ((index - first) & 1) == 1) {
+    let private_entry = index == callee || ((index - first) & 1) == 1
+    if group.mode >= 5 && private_entry {
+      let part = if index == callee { -1 } else { index - first }
+      code.invoke_private(group.signature(part), index)
+      return
+    }
+    if values && private_entry {
       let reg = if index == callee { group.argument } else { 0 }
       code.get(FRAME)
       code.get(BASE)
@@ -283,7 +310,11 @@ fn CallGroup::entry(
       code.save(@ir.SP, 6)
     }
   }
-  if values {
+  if group.mode >= 5 {
+    code.op(1)
+    code.uint(group.signature(-1).results.length().max(1))
+    code.op(0x7e)
+  } else if values {
     code.raw(b"\x01\x02\x7e")
   } else {
     code.raw(b"\x01\x01\x7e")

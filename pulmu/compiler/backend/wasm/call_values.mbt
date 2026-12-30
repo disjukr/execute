@@ -2,19 +2,21 @@
 
 ///|
 /// The public wrapper and dispatcher retain their five-word ABI.
-/// The private fourth word carries a live GPR and the sixth the SP.
-/// After RET the callee returns (retired, SP, accumulator). Only
-/// that caller may forward the results to its guarded continuation.
+/// The fixed comparison passes a GPR and SP and returns retired,
+/// SP and the accumulator. The live policy computes a signature for
+/// the shared callee and a separate one for each continuation.
 priv enum CallRole {
   Ordinary
   Sender(Int32)
   Recipient(Int32)
   Consumer
+  Sending(Int32)
+  Private(CallSignature)
 }
 
 ///|
 fn Code::private_entry(c : Code) -> Bool {
-  c.role is Recipient(_) || c.role is Consumer
+  c.role is (Recipient(_) | Consumer | Private(_))
 }
 
 ///|
@@ -23,6 +25,9 @@ fn Code::private_entry(c : Code) -> Bool {
 fn Code::forwarded(c : Code, slot : Int32) -> Bool {
   match c.role {
     Ordinary => false
+    Sending(mask) => slot < @ir.PC && (mask & (1 << slot)) != 0
+    Private(sig) =>
+      slot < @ir.PC && ((sig.incoming | sig.outgoing) & (1 << slot)) != 0
     Sender(reg) => slot == @ir.SP || slot == reg
     Recipient(reg) => slot == @ir.SP || slot == reg || slot == 0
     Consumer => slot == @ir.SP || slot == 0
@@ -70,7 +75,13 @@ fn CallGroup::pick_argument(
 
 ///|
 fn CallGroup::role(group : CallGroup) -> CallRole {
-  if group.mode != 4 {
+  if group.mode >= 5 {
+    if group.current >= 0 && (group.current & 1) == 0 {
+      Sending(group.signature(-1).incoming)
+    } else {
+      Private(group.signature(group.current))
+    }
+  } else if group.mode != 4 {
     Ordinary
   } else if group.current < 0 {
     Recipient(group.argument)
@@ -83,6 +94,10 @@ fn CallGroup::role(group : CallGroup) -> CallRole {
 
 ///|
 fn Code::private_inputs(c : Code) -> Unit {
+  if c.role is Private(sig) {
+    c.live_inputs(sig)
+    return
+  }
   guard c.private_entry() else { return }
   // The additional parameter has physical index 5. Read both inputs
   // before SIZE becomes the store tag and before any segment guard.
@@ -108,9 +123,10 @@ fn Code::private_inputs(c : Code) -> Unit {
 ///|
 /// A private exit already has its retired count on the operand stack.
 /// A continuation commits once, including on a pre-instruction failure.
-/// A callee leaves responsibility for its two results with the caller.
+/// A callee leaves responsibility for its results with the caller.
 fn Code::private_results(c : Code) -> Unit {
   match c.role {
+    Private(sig) => c.live_results(sig)
     Recipient(reg) => {
       if reg >= 0 {
         c.save(reg, VALUE + reg)

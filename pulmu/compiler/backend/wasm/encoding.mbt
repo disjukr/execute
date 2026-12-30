@@ -126,11 +126,7 @@ fn Code::new(
     } else {
       []
     },
-    next_local: if role is Recipient(_) || role is Consumer {
-      6
-    } else {
-      5
-    },
+    next_local: role.parameters(),
     vector_ids: FixedArray::make(if compact { VECTOR_TEMPS } else { 0 }, -1),
     vector_count: 0,
     previous_set: -1,
@@ -346,7 +342,7 @@ fn Code::entry_body(
   // Vector temporaries receive ascending local numbers on first use.
   // The separate scratch vector can appear anywhere among them.
   let mut scratch = self.locals[VECTOR]
-  let mut first = if self.private_entry() { 6 } else { 5 }
+  let mut first = self.role.parameters()
   let mut groups = 0
   function.op(0)
   fn vector_at(end : Int32) -> Unit {
@@ -512,7 +508,11 @@ fn Code::finish(
   let low = self.low_index()
   let values = call_group is Some({ mode: 4, .. })
   let private_type = reader_type + (routes > 0).to_int()
-  types.op(private_type + 2 * values.to_int())
+  let signatures = match call_group {
+    Some(group) => group.signatures
+    None => []
+  }
+  types.op(private_type + 2 * values.to_int() + signatures.length())
   types.entry_type()
   let globals_count = self.imported_globals()
   imports.op(imported + 1 + globals_count)
@@ -587,6 +587,9 @@ fn Code::finish(
     // A continuation consumes the two results and finishes in the frame.
     types.raw(b"\x60\x06\x7e\x7e\x7e\x7e\x7e\x7e\x01\x7e")
   }
+  for sig in signatures {
+    types.call_type(sig)
+  }
   m.op(1)
   m.payload(types)
   if self.epoch_global {
@@ -643,7 +646,7 @@ fn Code::finish(
   let total = start + helpers.length() + extra
   m.op(1 + total)
   m.op(total)
-  m.op(if values { private_type } else { 0 })
+  m.op(if values || !signatures.is_empty() { private_type } else { 0 })
   if pair {
     m.op(move_index + 1)
   }
@@ -670,7 +673,11 @@ fn Code::finish(
     m.op(if probe && i == 0 { 0 } else { move_index + 1 })
   }
   for i in 0..<extra {
-    m.op(if values && (i & 1) == 1 { private_type + 1 } else { 0 })
+    if !signatures.is_empty() && (i & 1) == 1 {
+      m.op(private_type + 1 + i / 2)
+    } else {
+      m.op(if values && (i & 1) == 1 { private_type + 1 } else { 0 })
+    }
   }
   let arm_count = if self.arm_steps.is_empty() {
     0
@@ -838,6 +845,9 @@ fn Code::finish(
     m.op(group.mode)
     m.op(group.count_sites())
     m.op(crossings)
+    if !signatures.is_empty() {
+      m.call_contract(group)
+    }
   }
   if selection is Some((budget, facts, attempt, actual)) {
     // Link the decision to the emitted code. No input addresses or

@@ -815,7 +815,9 @@ pub fn emit(
   // A member is bounded to one basic block. Only the outer invocation
   // closes the module and emits its one copy of the callee.
   if call_group is Some(group) && group.current < 0 {
-    if group.mode == 4 {
+    if group.mode >= 5 {
+      group.plan_values(blocks)
+    } else if group.mode == 4 {
       group.pick_argument(blocks)
     }
     for i, block in group.members {
