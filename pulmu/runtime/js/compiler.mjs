@@ -212,7 +212,8 @@ export class Compiler {
       Number(!!callLoop) | (hotPath ? 2 : 0) | (tier === 1 && advice === "returns" ? 4 : 0) | initial << 3 | passes,
       Number(byteFills === true) | (tier === 2 ? passBudget << 1 : 0) |
       (tier === 2 && (passBudget || transfer) && countPasses ? 16 : 0) |
-      (tier === 2 ? transfer << 5 : 0) |
+      // Keep bit 8 and the next two bits for the prefix and root count.
+      (tier === 2 ? ((transfer & 7) << 5) | ((transfer >> 3) << 11) : 0) |
       (tier === 2 && transfer && callPrefix ? 256 | ((callRoots - 1) << 9) : 0));
     if (planRegion && size === 0 && vm.blockCount()) return { planned:true };
     // Only a live Tier 1 caller can opt in to a batch of private

@@ -141,6 +141,7 @@ fn Code::pack_lane(c : Code, lane : CallLane, push : (Int32) -> Unit) -> Unit {
       c.raw(b"\xfd\x1e\x01")
     }
     0x7d => c.raw(b"\xa7\xbe")
+    0x7e => ()
     _ => c.op(0xbf)
   }
 }
@@ -166,6 +167,7 @@ fn Code::unpack_lane(c : Code, lane : CallLane, put : (Int32) -> Unit) -> Unit {
       c.lit(0xffffffff00000000UL)
       c.raw(b"\x83\x84")
     }
+    0x7e => ()
     _ => c.op(0xbd)
   }
   put(lane.slot + lane.words() - 1)

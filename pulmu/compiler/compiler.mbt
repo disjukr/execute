@@ -362,12 +362,14 @@ pub fn compile(
   // immutable callee graph serves every admitted call and public
   // entry. No observed prefix can turn an indirect CALL into one.
   let prefixed = (experiments & 256) != 0
-  let transfer = (experiments >> 5) & 7
+  // Bits 8..10 already encode prefix and alias count. Leave the
+  // original policy encodings intact when extending the experiment.
+  let transfer = ((experiments >> 5) & 7) | ((experiments >> 8) & 0xf8)
   let roots = 1 + ((experiments >> 9) & 3)
   let mut prefix = []
   let mut aliases = []
   let members = if transfer >= 1 &&
-    transfer <= 7 &&
+    transfer <= 8 &&
     !requested &&
     regional &&
     tier == 2 &&

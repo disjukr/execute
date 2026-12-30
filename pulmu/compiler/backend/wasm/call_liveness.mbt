@@ -163,6 +163,9 @@ fn CallGroup::plan_values(group : CallGroup, body : Array[@cfg.Block]) -> Unit {
   if group.mode >= 7 {
     group.plan_vectors(body)
   }
+  if group.mode >= 8 {
+    group.plan_stack(body)
+  }
 }
 
 ///|
