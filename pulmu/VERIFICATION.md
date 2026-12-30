@@ -642,7 +642,7 @@ node dev/bench-pulmu-calls.mjs --runtime DIR --abi live --prepared --leaf-only -
 
 ### 고정 길이 호출 사슬과 정밀 예산
 
-- `auto-budget`, `auto-budget-share`, `--abi pages,budget --check-cuts`. 단일 블록 세 개의 완료량과 이탈을 증명하고 합계가 1,024명령 이내일 때 입구에서 전체 예산을 검사한다. 잔여 예산으로 완료할 수 없는 마지막 블록은 원래 PC에서 다시 시작한다. 가변 반환·반복·선행 블록은 기존의 세부 검사를 유지한다.
+- `auto-budget`, `auto-budget-share`, `--abi pages,budget --check-cuts`. 단일 블록 세 개의 완료량과 이탈을 증명하고 합계가 1,024명령 이내일 때 입구에서 전체 예산을 검사한다. 잔여 예산으로 완료할 수 없는 마지막 블록은 원래 PC에서 다시 시작한다. 가변 반환과 선행 블록의 후속 검증은 [분기별 예산](#call-credit)을 참조한다. 반복 구간은 기존 검사를 유지한다.
 - `private budget`은 짧은 예산에서 실제 피호출자·후속 블록 진입 수, 두 반환 길이, 오류, 자기 자신으로 돌아가는 RET을 확인한다. `direct calls keep`는 호스트 중단 후 레지스터·저장 반환지 변경, 코드 세대 변경과 잘린 예산이 겹칠 때의 중단을 포함한다. `a code write during`으로 실행 중 별칭 쓰기와 무효화를 검사한다.
 
 ### 정상 복귀와 제어 상태 복구
@@ -793,6 +793,18 @@ node dev/bench-pulmu-calls.mjs --runtime DIR --abi live --prepared --leaf-only -
 - [디스패처](runtime/dispatch/account.mbt)의 `watchGuard`는 바인딩별로 CALL까지의 정확한 완료량과 예상 목적지를 보관한다. 서로 다른 대상으로 빗나간 여덟 연속 표본도 복원을 요청할 수 있다. 적중 직후 예산 소진, 더 긴 경로, 큐 처리 전 적중과 재설치를 구분한다. 해당 호출자의 기존 Tier 1만 복구하고 피호출자나 다른 호출자의 바인딩은 유지한다.
 - `601241fb`의 `pkg-votes418`에서 [워커](../lib/tests/pulmu-workers.mjs)와 [디스패처](../lib/tests/pulmu-moonbit.mjs)를 포함해 집중 148개, Wasm 184개, GC·네이티브 182/182개, Node 889개와 도구 65개가 통과했다. 컴파일러 `0198d47e1e69`로 `vvotes418`의 일반·DLL·관측·고정 재생, 공유·단독 각각 88,618개 예산과 호출·중첩의 432+24개 모듈을 대조했다. `gv380`·`pc380`의 간접 호출 112개 모듈과 217,518개 예산도 [앞 단계](#indirect-pair)와 같다.
 - 두 게임의 `auto-adaptive-share`와 `auto-indirect-share`를 같은 빌드에서 비교한다. 새 프로필과 순서 교대를 적용하고 상세 기록은 별도로 수집한다. [실험 판정](PROGRESS.md#indirect-votes).
+
+<a id="call-credit"></a>
+
+### P6.7 · 분기가 있는 호출의 실행 예산
+
+- [예산 계획](compiler/backend/wasm/call_slice.mbt)은 진입점에서 도달 가능한 비순환 피호출자 20블록까지 검사한다. 끝까지 도달할 때 필요한 최소·최대 명령 수를 역으로 계산하고, 짧은 경로에 포함되지 않은 첫 블록에서 추가 예산을 확인한다. 합류에서는 최소 보장을 적용한다. 미포함 목적지는 해당 블록을 시작하기 전의 이탈이다. 순환·중첩·여러 진입 별칭·중단 가능한 명령에는 기존 검사를 남긴다.
+- 단순 호출자에 대해서는 [공개 진입점](compiler/backend/wasm/direct_calls.mbt)이 호출자와 최소 피호출량을 검사한다. 길이가 다르면 복귀 후 소비 블록은 자체 검사한다. [간선](compiler/backend/wasm/dispatch.mbt)은 잔여 명령이 보장된 내부 목적지에서만 예산 소진 검사를 생략한다. [선행 플래그와 레지스터](compiler/optimize/exit_flags.mbt)는 실제 목적지 가드를 통과하기 전까지 복원할 수 있어야 한다. 코드 세대·공유 쓰기·호스트 신호 및 1,024명령 상한을 유지한다.
+- [회귀 검사](../lib/tests/pulmu-moonbit.mjs) `private budget`은 i386·AMD64에서 같은 길이와 가변 길이 경로, 양쪽 반환, 내부를 가리키는 변조된 RET, 순환, 추가 가드 직후의 접근 오류와 실행 중 코드 변경을 검사한다. 각 진입점에서 모든 짧은 예산의 중간 프레임과 재개 결과를 대조한다.
+- `32008f00`의 `pkg-credit411`(`a968fda96295`)로 집중 152개, Wasm 184개, GC·네이티브 각 182개, Node 893개와 도구 65개 통과. `vcredit411`은 공유·단독 각각 일반 217건, DLL 34건, 관측 97건, 고정 771회와 예산 88,618개를 대조했다. 기존 호출·중첩 432+24개 모듈은 동일하다. `gv381`·`pc381`은 간접 112개 모듈에서 예산 217,518개를 대조했고 적응형 14개만 바뀌었다.
+- [호출 재생](../dev/bench-pulmu-calls.mjs)의 `--compare-runtime`은 양쪽 컴파일러에 똑같은 스냅숏을 준다. `--calculation fpstatus --tail 9 --abi adaptive --prepared`와 `--check-cuts`로 [직접 Wasm](bench/fpstatus.wat)의 PE32 호출 두 구간을 따로 검사한다. `b162c9eb`에서 재생 92건, 두 녹화의 51회씩 53·30명령과 각 구성의 4,233개 예산을 대조했다. 직접 구현은 비어 있는 x87 스택, TOP 0, 최근접 반올림, 단정밀도 제어와 마스크된 예외, 평탄한 세그먼트, 한 페이지 안의 검증한 스택만 처리한다. 정상 경로에서 실제 쓰기, 반환지, FSW·FIP·FDP·FOP 및 pop 후 물리 슬롯의 80비트 값을 대조한다. 임의의 매핑·제어 변경·중간 이탈 처리는 JIT에만 들어간다.
+- `47bcbe95`의 `pkg-prefix426`(`ba812adfc9de`)은 선행 블록이나 동적 소비자 RET가 있을 때 실제 피호출자 입구에서만 최소량을 검사한다. [조건부 커밋](compiler/backend/wasm/values.mbt)의 부분 갱신은 남은 예산을 내부에 다시 쓰지 않고 실제 PC를 내보낸다. 빈 스택의 64비트 저장은 수치 가드로 저장 전 이탈, 80비트 저장은 마스크 여부에 따라 불확정값 저장·pop 또는 상태만 갱신한 뒤 FWAIT에서 예외를 전달하는 경우까지 확인했다.
+- `vprefix426`에서 집중 155개, Wasm 184개, GC·네이티브 각 182개, Node 896개와 도구 65개 통과. 위 재생 전체와 강제 예산을 다시 검사했다. `gv382`·`pc382` 포함 568개 기존 모듈의 해시는 직전 빌드와 일치했고 `cut426`은 의도한 적응형 본문만 달라졌다. [V8·실게임 판정](PROGRESS.md#call-credit).
 
 ### 비용 분해와 V8 진단
 
