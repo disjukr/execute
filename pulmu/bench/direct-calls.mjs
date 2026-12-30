@@ -6,7 +6,7 @@ import {PC,STOP,FAULT,LOCK} from "../runtime/js/flat.mjs";
 import {VERSIONED_LOCKS} from "../runtime/js/compiler.mjs";
 import {createPulmuOptimizer} from "../runtime/js/optimize.mjs";
 import {pulmuCallPolicies,pulmuPassRequest,validPulmuCallResult} from "../tier2/specialize/function-options.mjs";
-import {directMemory,checkedCuts,compareCycles,snapshots} from "./cycle.mjs";
+import {cycleBinder,directMemory,checkedCuts,compareCycles,snapshots} from "./cycle.mjs";
 import {decodeRecording,describePart,fetchWindow} from "./interval.mjs";
 import {bind,sameState} from "./replay.mjs";
 import {summary} from "./gap.mjs";
@@ -90,6 +90,48 @@ function link(ctx,baseline,body,origin,trace) {
     run:budget=>engine.runChain(0n,budget,epoch,frame[PC])};
 }
 
+// Use exactly the compiled bodies that owned these public entries
+// in the dispatch audit. The fixed driver replaces lookup only. It
+// checks both target PCs, stop state and forward progress in Wasm.
+// Exclude paths that did not execute this schedule on every window.
+function prepareWindow(ctx,baseline,body,origin,metrics,pcs,name) {
+  const {module,part,wide,mode,windows}=ctx;
+  const [leaf,caller,consumer]=pcs;
+  const entries=metrics.entries;
+  if(!entries.length || entries.length>3 || entries.some(e=>e.calls!==windows.length))return;
+  const owns=pc=>entries.find(e=>e.pc===hex(pc));
+  const root=windows[0].before[PC];
+  if(!owns(root) || (root!==caller && root!==leaf) ||
+      (entries.length>1 && (root!==caller || !owns(consumer))) ||
+      (entries.length===3 && !owns(leaf)))return;
+  const data=directMemory(module,part,wide,mode);
+  const bindings=new Map();
+  function member(pc) {
+    const {tier}=owns(pc);
+    const source=tier===2?{body,base:origin}:baseline.find(b=>b.pcs.includes(pc));
+    check(source?.body,"Missing prepared "+hex(pc));
+    return {pc,module:source.body.module,base:source.base};
+  }
+  const first=member(root),order=[first];
+  if(entries.length>1)order.push(member(consumer));
+  if(entries.length===3) {
+    first.back=consumer;
+    order.push(member(leaf));
+  }
+  if(entries.length>1 && (first.module!==order[1].module || first.base!==order[1].base))return;
+  const bind=cycleBinder(data,{bindings:order,leafPath:true});
+  const start=performance.now();
+  const {f}=bind(({module})=>{
+    if(!bindings.has(module)) {
+      const api=new WebAssembly.Instance(module,{env:data.env}).exports;
+      bindings.set(module,{f:api.j??api.f});
+    }
+    return bindings.get(module);
+  });
+  return {...data,name:name+"Prepared",installMs:performance.now()-start,
+    run:budget=>f(0n,first.base,data.epoch,0n,budget)};
+}
+
 // A cut can end inside a prepaid block, or resume at an unbound
 // interior label. Check the exact committed prefix before continuing
 // through the generated Tier 0. This path is never used for timing.
@@ -127,7 +169,7 @@ function resumable(row,reference,slow) {
   return {cursor,counts:()=>({exits,steps})};
 }
 
-export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,modes=["dispatch","call","return","values"],cuts=false,save}={}) {
+export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,prepared=false,modes=["dispatch","call","return","values"],cuts=false,save}={}) {
   const {module,part,wide,mode,desc,windows}=ctx;
   const origin=page(target);
   const reference=bind(module,part,wide,-1,desc,false,mode);
@@ -168,7 +210,7 @@ export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,m
     groups.push(["shared"+suffix,body]);
   }
   const items=[...controls,...groups];
-  const rows=[],results=[],checks=[];
+  const rows=[],results=[],checks=[],ready=[];
   const slow=cuts && bind(module,part,wide,0,desc,false,mode);
   const retired=windows.reduce((n,w)=>n+Number(w.budget),0);
   for(const [name,body] of items) {
@@ -196,6 +238,10 @@ export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,m
       const [contract]=WebAssembly.Module.customSections(body.module,"pulmu:abi");
       if(contract)report.contract=[...new Uint8Array(contract)];
     }
+    if(prepared) {
+      const row=prepareWindow(ctx,baseline,body,origin,metrics,pcs,key);
+      if(row)ready.push(row);
+    }
     results.push(report);
     if(cuts)checks.push({name:key,cpu:resumable(audit,reference,slow)});
     if(body)save?.(key,body.wasm);
@@ -204,14 +250,19 @@ export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,m
     const count=checkedCuts(bind(module,part,wide,-1,desc,false,mode),checks,windows);
     for(const [i,check] of checks.entries())results[i].cuts={count,...check.cpu.counts()};
   }
-  return {rows,results,pcs:pcs.map(hex),sharedPcs};
+  return {rows:[...rows,...ready],results,pcs:pcs.map(hex),sharedPcs};
 }
 
 export function callGaps(timings,results,reference) {
   const times=name=>timings.find(t=>t.mode===name)?.ns;
   return results.map((r,i)=>{
     const ns=times(r.name),direct=times(reference),prior=times(results[i-1]?.name);
+    const prepared=times(r.name+"Prepared");
     return {...r,...(ns?.length && {ns:summary(ns),
+      ...(prepared && {prepared:{ns:summary(prepared),
+        dispatch:summary(ns.map((n,k)=>n-prepared[k])),
+        ...(direct && {ratio:summary(prepared.map((n,k)=>n/direct[k])),
+          gap:summary(prepared.map((n,k)=>n-direct[k]))})}}),
       ...(direct && {ratio:summary(ns.map((n,k)=>n/direct[k])),gap:summary(ns.map((n,k)=>n-direct[k]))}),
       ...(prior && {change:summary(ns.map((n,k)=>n-prior[k])),faster:ns.filter((n,k)=>n<prior[k]).length})})};
   });
@@ -222,7 +273,7 @@ export function callGaps(timings,results,reference) {
 // call cannot be counted as part of this callee.
 function callIntervals(part,events,caller,via,target,consumer,tail) {
   const ranges=[],extended=via!==undefined;
-  let entry=-1,inside=false,armed=false;
+  let entry=-1,inside=false,armed=false,leaf;
   for(let i=0;i<part.retired;++i) {
     const pc=part.pcs[i],type=events.get(i);
     if(pc===caller) { entry=i;inside=false;armed=!extended; }
@@ -234,12 +285,12 @@ function callIntervals(part,events,caller,via,target,consumer,tail) {
     }
     if(type==="call" || type==="indirectCall") {
       if(inside || type!=="call" || part.pcs[i+1]!==target)entry=-1;
-      else inside=true;
+      else {inside=true;leaf=i+1;}
     } else if(type==="return" && inside) {
       const end=i+1+tail;
       if(part.pcs[i+1]===consumer && end<=part.retired &&
           ![...part.inputs.keys()].some(at=>entry<at && at<=end))
-        ranges.push({entry,end,lengths:[end-entry]});
+        ranges.push({entry,end,lengths:[end-entry],leaf});
       entry=-1;
     }
   }
@@ -284,7 +335,12 @@ export function benchCalls(module,sample,{caller,target,consumer,via,shareWith,s
   if(extended)check(page(via)===page(caller) && via!==caller && page(target)!==page(caller),
     "The interior caller belongs to the original dispatch page");
   const events=new Map(desc.events);
-  const {ranges,prefix}=callIntervals(part,events,caller,via,target,consumer,tail);
+  const intervals=callIntervals(part,events,caller,via,target,consumer,tail);
+  const {prefix}=intervals;
+  const select=ranges=>options.leafOnly?ranges.map(({leaf,end})=>({
+    entry:leaf,end:end-tail,lengths:[end-tail-leaf],
+  })):ranges;
+  const ranges=select(intervals.ranges);
   const reference=bind(module,part,wide,-1,desc,false,mode);
   const windows=snapshots(reference,part,ranges,true);
   // Only the second root's labels participate in timing.
@@ -298,7 +354,7 @@ export function benchCalls(module,sample,{caller,target,consumer,via,shareWith,s
         "Expected two distinct callers and return sites");
     }
     const other=callIntervals(part,events,shareWith,via,target,shareReturn??consumer,tail);
-    if(options.cuts)otherWindows=snapshots(reference,part,other.ranges,true);
+    if(options.cuts)otherWindows=snapshots(reference,part,select(other.ranges),true);
     const [a,b]=caller<shareWith?[caller,shareWith]:[shareWith,caller];
     if (extended) {
       const boundaries=new Set([...prefix,...other.prefix]);
@@ -318,7 +374,9 @@ export function benchCalls(module,sample,{caller,target,consumer,via,shareWith,s
     if(alternation)check(runs.runs===alternation.runs && runs.switches===alternation.switches,"Different root switches");
     alternation=runs;
   }
-  const control=options.control?.({module,part,wide,mode,windows,head:caller,site:target,consumer,via});
+  const head=options.leafOnly?target:caller;
+  const control=options.control?.({module,part,wide,mode,windows,head,
+    ...(options.leafOnly?{site:part.pcs[ranges[0].end-1],leafOnly:true}:{site:target,consumer,via})});
   if (control) {
     check(control.length===1 && control[0].reference,"Expected one verified calculation");
     groups.rows.push(control[0]);
@@ -326,10 +384,11 @@ export function benchCalls(module,sample,{caller,target,consumer,via,shareWith,s
   }
   const direct=control?.[0];
   const timing=compareCycles(groups.rows,windows,{rounds,warmup,repeats});
-  const inspection=options.inspect?.({module,part,wide,mode,windows,head:caller,control:direct?.name,
+  const inspection=options.inspect?.({module,part,wide,mode,windows,head,control:direct?.name,
     callGroup:{pcs:groups.pcs.map(pc=>BigInt("0x"+pc)),sharedPcs:groups.sharedPcs,
       sharedBinding:shared?.binding,origin:page(target)}});
   return {trips:timing.trips,pcs:groups.pcs,orders:timing.orders,inspection,
+    ...(options.leafOnly && {leafOnly:true}),
     ...(extended && {prefix:prefix.map(hex)}),
     ...(shared && {sharedPcs:groups.sharedPcs.map(hex)}),
     ...(alternation && {alternation}),

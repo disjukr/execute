@@ -296,16 +296,33 @@ function boundsLayout({part,windows,nested,head:caller,consumer,site:target,via}
 // initial function entry saves the caller's R8 as RSI. The update
 // loop gets that argument from R13. Leave the existing direct controls
 // byte-identical when only the inner block or update is requested.
-function fieldSource(prologue) {
+function fieldSource(prologue,leaf=false) {
+  const bits=specializeText(source("field-bits"),"field",{
+    stack:leaf?'(i64.store (i64.const 32) (i64.add (local.get $sp) (i64.const 8)))':
+      `  (i64.store (i64.const 32) (i64.sub (local.get $sp) (i64.const 40)))
+  (i64.store (i64.const 40) (local.get $stream))
+  (i64.store (i64.const 48) (local.get $obj))`,
+    next:leaf?"(i64.load (local.get $s))":"(i64.add (i64.load (local.get $s)) (i64.const 4))",
+  });
+  if(leaf)return specializeText(source("field-leaf"),"field",{bits});
   const prefix=source(prologue?"field-entry":"field-update");
-  return specializeText(source("field"),"field",{prefix,saved:prologue?"64":"104"});
+  return specializeText(source("field"),"field",{prefix,saved:prologue?"64":"104",bits});
 }
 
 // A complete narrow bit-field lookup through TEST/J(S). The table
 // addresses come from the relocated RIP operands.
-function fieldLayout({part,windows,head,site,via,consumer},spec) {
+function fieldLayout({part,windows,head,site,via,consumer,leafOnly},spec) {
   const outer=via!==undefined,caller=via??head,prologue=outer && head===caller-0x140n;
   const relative=(pc,op)=>pc+BigInt(op.length+4)+BigInt.asIntN(32,operandAt(part,pc,op));
+  if (leafOnly) {
+    if(site!==head+0x180n || windows.some(({entry,lengths})=>
+        lengths.length!==1 || part.pcs[entry]!==head ||
+        part.pcs[entry+lengths[0]-1]!==site))
+      throw Error("Expected an independent field lookup ending at RET");
+    const masks=relative(head+9n,[0x4c,0x8d,0x05]);
+    spec.push("(global $masks i64 (i64.const "+masks+"))");
+    return fieldSource(false,true);
+  }
   if (consumer!==caller+42n || (outer && !prologue && head!==caller-22n))
     throw Error("Unexpected field caller");
   for (const {entry,lengths,before} of windows) {
@@ -337,6 +354,7 @@ function compute(context,name,layout,file,exposure) {
   const {module,part,wide,mode,head,site,windows,save}=context;
   const sweep=name==="sweep",bounds=name==="bounds";
   const consumer=context.consumer!==undefined;
+  if (name==="field" && context.leafOnly)layout={...layout,lengths:[20,27]};
   const atCallee=sweep && !!context.caller?.atCallee;
   const atCall=sweep && !atCallee && (!!context.caller || (consumer && context.via===undefined));
   const callee=atCallee?head:site;
@@ -350,7 +368,8 @@ function compute(context,name,layout,file,exposure) {
     throw Error("Unexpected architecture or cycle length for "+name);
   const data=directMemory(module,part,wide,mode);
   const {env,pages,maximum,frame}=data;
-  if (name==="field" && context.via===undefined) layout={...layout,writes:{stack:80,sample:4}};
+  if (name==="field" && context.via===undefined)
+    layout={...layout,writes:context.leafOnly?{stack:16}:{stack:80,sample:4}};
   const proof=addressProof(part,pages,layout);
   const face=name==="triangle",vector=name==="vector",shifted=sweep && consumer;
   const spec=[];
