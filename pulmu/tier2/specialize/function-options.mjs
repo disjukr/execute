@@ -54,7 +54,11 @@ export function pulmuPassRequest({longMode,callLoop,hotPath,loopBody,visits,inde
 // Private call groups use an ordered list: the shared callee,
 // then each calling block. The compiler derives the continuations.
 // They never share a cache key with ranked paths or a page job.
-export const pulmuCallPolicies=Object.freeze(["dispatch","call","return","values","live","flags","simd","x87","hold","stack","pages","budget","exit","adaptive"]);
+export const pulmuCallPolicies=Object.freeze(["dispatch","call","return","values","live","flags","simd","x87","hold","stack","pages","budget","exit","adaptive","lazy"]);
+
+export function adaptivePulmuCall(mode) {
+  return mode==="adaptive" || mode==="lazy";
+}
 
 function validCallChain(job) {
   return job.callChain===true && !job.callPrefix && job.callRoots===undefined &&
@@ -125,7 +129,7 @@ export function validPulmuCallResult(request,module,starts) {
   const [version,mode,sites,counters]=new Uint8Array(sections[0]);
   return version===(request.callChain?4:request.callRoots?3:request.callPrefix?2:1) && pulmuCallPolicies[mode-1]===request.directCalls &&
     count===sites && counters===(request.countPasses?count*2:0) &&
-    (request.directCalls!=="adaptive" || !!pulmuCallChoice(module));
+    (!adaptivePulmuCall(request.directCalls) || !!pulmuCallChoice(module));
 }
 
 // Disjoint from manual experiments and unprofiled, shared page jobs.

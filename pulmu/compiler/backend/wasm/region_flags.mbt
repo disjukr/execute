@@ -13,13 +13,29 @@ fn Code::discard_flags(c : Code, id : Int32) -> Unit {
 }
 
 ///|
+/// One tag and one capture bank hold the last committed arithmetic
+/// definition. The first tags may cross a successful RET. Higher
+/// tags are local to this body and resolve before its private results
+/// are read. Identical expressions can have different lifetimes.
+fn Code::return_tags(c : Code) -> Int32 {
+  match c.role {
+    Private({ delayed: Some(flags), .. }) => flags.programs.length()
+    _ => 0
+  }
+}
+
+///|
 /// No architectural assignment or tag change until all faulting work
 /// has completed. Capture the old register values before a parallel
 /// assignment can overwrite them. Identical exit programs share code.
-fn Code::delay_flags(c : Code, plan : @optimize.DeferredFlags) -> Unit {
-  let cases = match c.role {
-    Private({ delayed: Some(flags), .. }) => flags.programs
-    _ => c.recipes.unwrap()
+fn Code::delay_flags(
+  c : Code,
+  plan : @optimize.DeferredFlags,
+  returned~ : Bool = false,
+) -> Unit {
+  let (cases, base) = match c.role {
+    Private({ delayed: Some(flags), .. }) if returned => (flags.programs, 0)
+    _ => (c.recipes.unwrap(), c.return_tags())
   }
   let mut tag = 0
   for i, existing in cases {
@@ -37,7 +53,7 @@ fn Code::delay_flags(c : Code, plan : @optimize.DeferredFlags) -> Unit {
     c.set(FLAG_COPY + i)
   }
   c.assign(plan.live)
-  c.lit(tag.to_uint64())
+  c.lit((base + tag).to_uint64())
   c.set(FLAG_TAG)
 }
 
@@ -53,6 +69,11 @@ fn Code::recover_flags(c : Code) -> Unit {
     c.raw(b"\x02\x40")
   }
   c.get(FLAG_TAG)
+  let base = c.return_tags()
+  if base > 0 {
+    c.lit(base.to_uint64())
+    c.op(0x7d)
+  }
   c.op(0xa7)
   c.with_index(0x0e, count + 1)
   c.uint(count)

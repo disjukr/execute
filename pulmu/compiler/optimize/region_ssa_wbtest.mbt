@@ -376,6 +376,52 @@ test "a partial writer keeps the previous recipe observable" {
 }
 
 ///|
+test "private flags cross a join only on paths ending in a full replacement" {
+  for wide in [false, true] {
+    let arms = [
+      ssa_block(0UL, b"\x75\x0e", [16UL, 2UL], long_mode=wide),
+      ssa_block(2UL, b"\x39\xd8\xeb\x1a", [32UL], long_mode=wide),
+      ssa_block(16UL, b"\x39\xcf\xeb\x0c", [32UL], long_mode=wide),
+    ]
+    fn join(tail : Bytes, guards : Array[Int32]) {
+      let blocks = arms + [ssa_block(32UL, tail, [], long_mode=wide)]
+      body_flags(blocks, blocks.map(b => optimize(b.steps)), [
+        [],
+        [],
+        [],
+        guards,
+      ])
+    }
+    // Both incoming CFs supply ADC and each incoming PF can be
+    // required by a guard. A later RET still exposes ADC's result.
+    let plans = join(b"\x11\xd8\xc3", [@ir.PF]).unwrap()
+    for arm in [1, 2] {
+      let split = plans[(arm, 0)]
+      assert_true(split.live.any(p => p.0 == @ir.CF))
+      assert_true(split.live.any(p => p.0 == @ir.PF))
+      assert_true(split.recover.writes.any(p => p.0 == @ir.AF))
+    }
+    assert_eq(plans.length(), 2)
+    assert_true(join(b"\xc3", []) is None)
+    assert_true(join(b"\xf9\xc3", []) is None)
+    assert_true(join(b"\xff\xc0\xc3", []) is None)
+    assert_true(join(b"\xd3\xe0\xc3", []) is None)
+    assert_true(join(b"\xff\xe0", []) is None)
+  }
+}
+
+///|
+test "an open branch carries all flags to the unknown destination" {
+  let blocks = [
+    ssa_block(0UL, b"\x39\xd8\x75\x0c", [16UL, 4UL]),
+    ssa_block(4UL, b"\x31\xc0\xc3", []),
+  ]
+  assert_true(
+    body_flags(blocks, blocks.map(b => optimize(b.steps)), [[], []]) is None,
+  )
+}
+
+///|
 test "an inlined call and checked return share the stack and ordered memory token" {
   let blocks = [
     ssa_block(0UL, b"\xe8\x0b\x00\x00\x00", [16UL]),

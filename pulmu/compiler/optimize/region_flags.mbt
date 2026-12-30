@@ -91,6 +91,7 @@ fn RegionGraph::normal_uses(
   blocks : Array[@cfg.Block],
   guards : Array[Array[Int32]],
   preserve_raw~ : Bool = false,
+  exits~ : FixedArray[Bool]? = None,
   branches : Array[BranchFlag?],
 ) -> FixedArray[Bool] {
   let used = FixedArray::make(self.count, false)
@@ -109,6 +110,11 @@ fn RegionGraph::normal_uses(
     }
     if branches[block] is Some(branch) {
       need(self.out[block][branch.slot])
+    }
+    if exits is Some(visible) && visible[block] {
+      for slot in @ir.CF..<(@ir.OF + 1) {
+        need(self.out[block][slot])
+      }
     }
     need(self.out[block][@ir.PC])
     for item in body {
@@ -263,6 +269,63 @@ fn split_flags(
     return None
   }
   Some({ early, live, capture, recover: { nodes, writes, }, })
+}
+
+///|
+/// A complete private body can return from either branch. Account for
+/// those normal observations in addition to explicit flag consumers.
+/// An indirect target may re-enter any label with all six bits live.
+/// Budget cuts, mapping faults and guard failures instead recover the
+/// committed definition at the common exit. The separate ABI analysis
+/// owns definitions that may survive a successful RET.
+pub fn body_flags(
+  blocks : Array[@cfg.Block],
+  parts : Array[Array[Fragment]],
+  guards : Array[Array[Int32]],
+) -> Map[(Int32, Int32), DeferredFlags]? {
+  guard blocks.length() == guards.length() &&
+    guards.all(row => row.all(id => id >= 0 && id < @ir.SLOTS)) &&
+    region_graph(blocks, parts, []) is Some(graph) else {
+    return None
+  }
+  let labels = Map([])
+  for block in blocks {
+    labels[block.pc] = true
+  }
+  let exits = FixedArray::makei(blocks.length(), i => {
+    let b = blocks[i]
+    let last = b.steps[b.steps.length() - 1]
+    match @cfg.fixed_target(last) {
+      Some(to) => !labels.contains(to) || !b.successors.contains(to)
+      None =>
+        !@cfg.two_targets(b) || !b.successors.all(to => labels.contains(to))
+    }
+  })
+  let needed = graph.normal_uses(
+    blocks,
+    guards,
+    Array::make(blocks.length(), None),
+    preserve_raw=true,
+    exits=Some(exits),
+  )
+  let plans = Map([])
+  for block, body in graph.code {
+    if blocks[block].successors.contains(blocks[block].pc) {
+      continue
+    }
+    for part, item in body {
+      if !item.raw_inputs &&
+        !item.step.nodes.any(n => n is (CommitIf(_, _) | SkipIfZero(_))) &&
+        delayed_flags(item.step, item.after, needed) is Some(plan) {
+        plans[(block, part)] = plan
+      }
+    }
+  }
+  if plans.is_empty() {
+    None
+  } else {
+    Some(plans)
+  }
 }
 
 ///|

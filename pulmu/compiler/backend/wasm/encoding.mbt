@@ -871,7 +871,7 @@ fn Code::finish(
     m.op(group.requested)
     m.op(group.count_sites())
     m.op(crossings)
-    if group.requested == 14 {
+    if group.adaptive() {
       m.op(0)
       m.uint(15 + group.choice.length())
       m.raw(b"\x0cpulmu:choice")

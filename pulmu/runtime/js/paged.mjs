@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { pulmuCallChoice, pulmuCallPolicies, pulmuFunctionBits, pulmuPassRequest, pulmuPassResult, validPulmuCallResult } from "../../tier2/specialize/function-options.mjs";
+import { adaptivePulmuCall, pulmuCallChoice, pulmuCallPolicies, pulmuFunctionBits, pulmuPassRequest, pulmuPassResult, validPulmuCallResult } from "../../tier2/specialize/function-options.mjs";
 import { Compiler, VERSIONED_LOCKS } from "./compiler.mjs";
 import { baselineProfile, bindEngine, keepPage } from "./engine.mjs";
 import { BaselineDemand } from "../../tier1/baseline/demand.mjs";
@@ -435,7 +435,7 @@ export class PagedCpu {
     this.#options = { ...options, shared, paged: true, relocate: true };
     // Hold admission and restoration fixed when measuring forced
     // call/return conventions against the worker-selected signature.
-    this.#options.priceCalls = options.directCalls === "adaptive" || options.priceCalls === true;
+    this.#options.priceCalls = adaptivePulmuCall(options.directCalls) || options.priceCalls === true;
     // Tier 0 never installs code, including offers from other CPUs.
     if (options.tier === 0) this.#options.pages = undefined;
     this.#maximum = maximum;
@@ -2325,7 +2325,7 @@ export class PagedCpu {
     if (callers && this.#options.priceCalls) {
       entry.family=sibling?.family ?? chunks.get(b&MASK).callTargets.get(b);
       const policy=this.#options.directCalls;
-      entry.choice=sibling?.choice ?? (policy==="adaptive" ? pulmuCallChoice(mod) : {applied:policy});
+      entry.choice=sibling?.choice ?? (adaptivePulmuCall(policy) ? pulmuCallChoice(mod) : {applied:policy});
       if (!entry.choice) return false;
     }
     if (sibling) {

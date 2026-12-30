@@ -97,7 +97,7 @@ fn CallGroup::return_flags(
   // A deferred definition returns a tag and its captured sources.
   // Keep these out of already crowded adaptive result lists.
   if !programs.is_empty() &&
-    (group.requested != 14 || leaf.results.length() + captures + 1 <= 2) {
+    (!group.adaptive() || leaf.results.length() + captures + 1 <= 2) {
     leaf.delayed = Some({ plans, programs, captures, })
   }
 }

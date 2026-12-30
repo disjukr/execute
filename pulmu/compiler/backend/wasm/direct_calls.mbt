@@ -63,6 +63,11 @@ pub fn CallGroup::new(
 }
 
 ///|
+fn CallGroup::adaptive(group : CallGroup) -> Bool {
+  group.requested >= 14
+}
+
+///|
 fn CallGroup::count_sites(group : CallGroup) -> Int32 {
   if group.aliases.is_empty() {
     group.members.length() / 2

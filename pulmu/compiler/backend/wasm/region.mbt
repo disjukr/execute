@@ -46,6 +46,7 @@ fn Code::step(
   cycle~ : @optimize.Cycle? = None,
   flags~ : @optimize.ExitFlags? = None,
   deferred~ : @optimize.DeferredFlags? = None,
+  returned~ : Bool = false,
   stack_word~ : @optimize.SavedWord? = None,
   cursor~ : @optimize.RegionRange? = None,
   remember_store~ : Bool = false,
@@ -566,7 +567,7 @@ fn Code::step(
     self.op(0x0b)
     self.commit_values(plan.live)
   } else if deferred is Some(plan) {
-    self.delay_flags(plan)
+    self.delay_flags(plan, returned~)
   } else {
     self.assign(step.writes)
   }
@@ -639,6 +640,9 @@ fn Code::commit_values(self : Code, writes : Array[(Int32, Int32)]) -> Unit {
   for j = writes.length() - 1; j >= 0; j = j - 1 {
     let slot = writes[j].0
     if self.in_frame(slot) {
+      // Sparse outputs skip Code::set. A full eager assignment
+      // still invalidates any previous recovery definition.
+      self.discard_flags(VALUE + slot)
       self.mem(0x37, 3, slot * 8)
     } else {
       self.set(VALUE + slot)
@@ -817,7 +821,7 @@ pub fn emit(
   // A member is bounded to one basic block. Only the outer invocation
   // closes the module and emits its one copy of the callee.
   if call_group is Some(group) && group.current < 0 {
-    if group.requested == 14 {
+    if group.adaptive() {
       group.choose_abi(blocks)
     } else if group.mode >= 5 {
       group.plan_values(blocks)
@@ -1502,10 +1506,27 @@ pub fn emit(
   } else {
     None
   }
-  if region is Some(plan) &&
+  let private_flags = if short_access &&
+    call_group is Some(group) &&
+    group.requested == 15 &&
+    plans is Some(flow) &&
+    loop_edges is None &&
+    series is None {
+    @optimize.body_flags(
+      blocks,
+      flow.map(p => p.parts),
+      flow.map(p => p.guards.map(g => g.slot)),
+    )
+  } else {
+    None
+  }
+  if private_flags is Some(_) ||
     (
-      plan.flags.any(parts => parts.any(v => v is Some(_))) ||
-      plan.spans.any(v => v is Some({ flags: Some(_), .. }))
+      region is Some(plan) &&
+      (
+        plan.flags.any(parts => parts.any(v => v is Some(_))) ||
+        plan.spans.any(v => v is Some({ flags: Some(_), .. }))
+      )
     ) {
     c.recipes = Some([])
   }
@@ -2489,6 +2510,7 @@ pub fn emit(
         }
         // Only this ordinary arm uses the SSA split. Specialized
         // loops and fallback groups still perform their exact writes.
+        let mut returned = false
         let deferred = if region is Some(plan) &&
           !cycle &&
           scan is None &&
@@ -2501,14 +2523,21 @@ pub fn emit(
             branch = plan.branches[index]
           }
           plan.flags[index][i]
-        } else if c.role is Private({ delayed: Some(delayed), .. }) &&
-          !cycle &&
+        } else if !cycle &&
           scan is None &&
           compare is None &&
           combined is None &&
           record is None &&
           motion is None {
-          delayed.plans.get((index, i))
+          if c.role is Private({ delayed: Some(delayed), .. }) &&
+            delayed.plans.get((index, i)) is Some(plan) {
+            returned = true
+            Some(plan)
+          } else if private_flags is Some(plans) {
+            plans.get((index, i))
+          } else {
+            None
+          }
         } else {
           None
         }
@@ -2529,6 +2558,7 @@ pub fn emit(
           depth,
           count,
           deferred~,
+          returned~,
           cursor=if primary &&
             motion is None &&
             combined is None &&
@@ -2553,6 +2583,7 @@ pub fn emit(
           remember_store=repeated is Some(_),
           flags=if deferred is None &&
             region is None &&
+            private_flags is None &&
             short_access &&
             !cycle &&
             series is None &&
