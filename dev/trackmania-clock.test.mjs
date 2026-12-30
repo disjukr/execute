@@ -38,6 +38,10 @@ test("the fixed drive records only successful call loop installations",()=>{
     {head:"120",bytes:1234,ms:42,closed:false,spine:4,blocks:12});
   runInNewContext(run,{...env,accepted:true,proposal:{shape,selection:{applied:"feasible"}}});
   assert.equal(window.installedLoops[2].applied,"feasible");
+  const selection={reason:"direct-continuation",tried:"continuation",applied:"path"};
+  runInNewContext(run,{...env,accepted:true,proposal:{shape,selection}});
+  assert.deepEqual(JSON.parse(JSON.stringify(window.installedLoops[3])),
+    {head:"120",bytes:1234,ms:42,closed:false,spine:4,blocks:12,...selection});
   const legacy=reportLoopInstall(old,"drive");
   const body=legacy.slice(legacy.indexOf("const notice = new BroadcastChannel"),legacy.indexOf("notice.close();"));
   assert.match(body,/notice\.postMessage\(receipt\)/);
