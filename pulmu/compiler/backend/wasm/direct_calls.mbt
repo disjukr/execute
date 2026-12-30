@@ -17,6 +17,8 @@ pub struct CallGroup {
   priv links : Array[(Int32, Int32, Int32)]
   priv mut current : Int32
   priv mut argument : Int32
+  priv mut slice : Int32
+  priv mut late_epoch : Bool
   priv signatures : Array[CallSignature]
 }
 
@@ -40,6 +42,8 @@ pub fn CallGroup::new(
     links: [],
     current: -1,
     argument: -1,
+    slice: 0,
+    late_epoch: false,
     signatures: [],
   }
 }
@@ -110,19 +114,43 @@ fn Code::group_edge(
       c.raw(b"\x50\x0d\x00")
     }
   }
-  c.get(FUEL)
-  c.raw(b"\x50\x0d\x00")
+  let fused = group.mode >= 12
+  // In a fixed chain, reaching STOP 1 implies a positive remainder.
+  // The edge at exact exhaustion already returned with STOP 0.
+  if group.slice == 0 {
+    c.get(FUEL)
+    c.op(0x50)
+    if !fused {
+      c.raw(b"\x0d\x00")
+    }
+  }
   c.get(FRAME)
   c.mem(0x29, 3, @ir.SLOTS * 8)
   c.lit(1UL)
-  c.raw(b"\x52\x0d\x00")
+  c.op(0x52)
+  if !fused {
+    c.raw(b"\x0d\x00")
+  } else if group.slice == 0 {
+    c.op(0x72)
+  }
   c.get(FRAME)
   c.mem(0x29, 3, @ir.PC * 8)
   c.address(target)
-  c.raw(b"\x52\x0d\x00")
-  c.raw(b"\x23\x00\xfe\x11\x03\x00")
+  c.op(0x52)
+  if fused {
+    c.op(0x72)
+  }
+  c.raw(b"\x0d\x00\x23\x00\xfe\x11\x03\x00")
   c.get(EPOCH)
-  c.raw(b"\x52\x0d\x00")
+  if destination < 0 && group.late_epoch {
+    c.raw(b"\x52\x04\x40")
+    c.get(FRAME)
+    c.lit(9UL)
+    c.mem(0x37, 3, @ir.SLOTS * 8)
+    c.raw(b"\x0c\x01\x0b")
+  } else {
+    c.raw(b"\x52\x0d\x00")
+  }
   if group.count {
     // One pair of counters per caller. A validated crossing is a
     // dispatch avoided, even if the next entry exhausts its budget.
@@ -282,6 +310,14 @@ fn CallGroup::entry(
   let (base, wide) = relocate
   let values = group.mode == 4
   fn invoke(index : Int32) -> Unit {
+    let finish = group.begin_slice(
+      code,
+      if index == callee {
+        -1
+      } else {
+        index - first
+      },
+    )
     let private_entry = index == callee || ((index - first) & 1) == 1
     if group.mode >= 5 && private_entry {
       let part = if index == callee { -1 } else { index - first }
@@ -308,6 +344,9 @@ fn CallGroup::entry(
       }
     }
     code.with_index(0x10, index)
+    if finish {
+      group.finish_slice(code, index - first, base, wide)
+    }
     if values && index == callee {
       code.set(5)
       code.set(6)

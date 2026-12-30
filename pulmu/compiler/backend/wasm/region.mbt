@@ -824,6 +824,9 @@ pub fn emit(
         group.plan_words(blocks, wide)
         if group.mode >= 11 {
           group.plan_pages(blocks, wide)
+          if group.mode >= 12 {
+            group.plan_slice(blocks)
+          }
         }
       }
     } else if group.mode == 4 {
@@ -1217,6 +1220,7 @@ pub fn emit(
   if call_group is Some(group) && group.current < 0 {
     for i, block in group.members {
       group.current = i
+      group.late_epoch = false
       let piece = if i == 0 && !group.prefix.is_empty() {
         group.prefix
       } else {
@@ -1424,7 +1428,16 @@ pub fn emit(
     None
   }
   c.raw(b"\x02\x40\x03\x40")
-  c.yield_if_spent(1)
+  let prepaid = call_group is Some({ slice, .. }) && slice > 0
+  // Every public probe and linked edge checks a nonzero budget.
+  // Only omit the entry test on bodies with no local re-entry.
+  if !prepaid &&
+    !(call_group is Some({ mode, .. }) &&
+    mode >= 12 &&
+    blocks is [single] &&
+    fixed_call_piece(single, false)) {
+    c.yield_if_spent(1)
+  }
   if span is Some((base, extent)) {
     c.record_page(base, extent, looping)
   }
@@ -2103,7 +2116,7 @@ pub fn emit(
       (deopt && (block.steps.length() > 1 || plans is Some(_))) {
       // A short quantum resumes at this block's committed PC. Direct
       // branches and loop backedges must pass through the same guard.
-      if !primary {
+      if !primary && !prepaid {
         c.block_budget(block.steps.length(), depth, checked is Some(_))
       }
       let parts = if plans is Some(flow) {
@@ -2819,6 +2832,13 @@ pub fn emit(
     if looping && span is Some(field) {
       c.record_cycle(blocks, index, depth, field)
     }
+    let defer_epoch = across &&
+      c.epoch_global &&
+      call_group is Some(g) &&
+      g.final_epoch(block, destinations)
+    if defer_epoch && call_group is Some(g) {
+      g.late_epoch = true
+    }
     c.link(
       exit,
       terminal,
@@ -2826,7 +2846,7 @@ pub fn emit(
       pos,
       depth,
       cycle,
-      across,
+      across && !defer_epoch,
       epoch_address,
       if order is Some(_) {
         None
@@ -2837,7 +2857,7 @@ pub fn emit(
       repeating~,
       local_batch=separate && c.batch,
       publish_on_lookup=!separate && inputs is Some(_),
-      closed_region=traced,
+      closed_region=traced || prepaid,
       branch~,
     )
     if cycle {
