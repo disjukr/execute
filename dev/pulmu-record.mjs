@@ -130,14 +130,19 @@ export function recordingPages(values=[]) {
 }
 
 export function instrumentRecording(runtime, assets, game, {
-  loading = 500_000_000, driving = 100_000_000, entries,
+  loading = 500_000_000, driving = 100_000_000, entries, imageName,
 } = {}) {
   const pages = recordingPages(entries);
   const spacing = [loading,driving];
   if (spacing.some(n => !Number.isSafeInteger(n) || n <= 0))
     throw new RangeError("Expected a positive instruction interval");
   const name = randomUUID();
-  const image = game === "tm" ? "tmforever.exe" : "unityplayer.dll";
+  // Match a loaded image, never a host path. Keep its RVA filter
+  // independent of the address chosen by the guest loader.
+  if (imageName !== undefined && (typeof imageName!=="string" ||
+      !/^[a-z0-9_][a-z0-9_.-]{0,120}\.(?:exe|dll)$/i.test(imageName)))
+    throw RangeError("Expected an EXE or DLL name for --record-image");
+  const image = imageName?.toLowerCase() ?? (game === "tm" ? "tmforever.exe" : "unityplayer.dll");
   let target = "run.js";
   let source = (assets.get(target) ?? readFileSync(join(runtime,"assets",target))).toString();
   function edit(marker, text) {

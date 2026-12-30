@@ -22,6 +22,7 @@ import {installGameAudioMeter} from "./game-audio-meter.mjs";
 const {values} = parseArgs({options:{interactive:{type:"boolean"},"tm-solo":{type:"boolean"},
   "tm-fixed-step":{type:"boolean"},"tm-engine":{type:"string"},"reuse-from":{type:"string"},"trace-pulmu":{type:"boolean"},
   "tm-views":{type:"boolean"},"record-pulmu":{type:"boolean"},"record-page":{type:"string",multiple:true},
+  "record-image":{type:"string"},
   "tm-roundtrip":{type:"boolean"},"tm-real-time":{type:"boolean"},"tm-steer":{type:"boolean"},...Object.fromEntries(
   ["runtime","aio","tm","chess","api","timeout","out","compiler-dir","fonts-dir","system-dir","tm-frame-ms","tm-drive-ms","tm-openings","tm-system-config"].map(name=>[name,{type:"string"}]))}});
 const interactive=!!values.interactive;
@@ -61,11 +62,14 @@ if (views && (!fixed || !values.out || !engine || !roundtrip))
   throw Error("--tm-views requires --tm-fixed-step, --tm-engine, --tm-roundtrip and --out");
 let recording;
 if (values["record-page"] && !values["record-pulmu"]) throw Error("--record-page requires --record-pulmu");
+if (values["record-image"]!==undefined && !values["record-pulmu"]) throw Error("--record-image requires --record-pulmu");
 if (values["record-pulmu"]) {
   if (!fixed || !values.out || !engine || !roundtrip || repeat)
     throw Error("--record-pulmu requires a single --tm-engine, --tm-fixed-step, --tm-roundtrip and --out");
   const {instrumentRecording}=await import("./pulmu-record.mjs");
-  recording=instrumentRecording(runtime,engine.override,"tm",{entries:values["record-page"]});
+  recording=instrumentRecording(runtime,engine.override,"tm",{
+    entries:values["record-page"],imageName:values["record-image"],
+  });
 }
 const frameMs=values["tm-frame-ms"]===undefined ? (fixed ? 40 : undefined) : Number(values["tm-frame-ms"]);
 if (frameMs!==undefined && (!solo || !Number.isFinite(frameMs) || frameMs<1 || frameMs>1000))
