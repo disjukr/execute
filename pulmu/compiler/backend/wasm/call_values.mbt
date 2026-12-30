@@ -25,7 +25,7 @@ fn Code::private_entry(c : Code) -> Bool {
 fn Code::forwarded(c : Code, slot : Int32) -> Bool {
   match c.role {
     Ordinary => false
-    Sending(sig) => sig.takes(slot)
+    Sending(sig) => sig.takes(slot) || sig.kept.contains(slot)
     Private(sig) => sig.takes(slot) || sig.gives(slot)
     Sender(reg) => slot == @ir.SP || slot == reg
     Recipient(reg) => slot == @ir.SP || slot == reg || slot == 0

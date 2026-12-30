@@ -105,9 +105,9 @@ fn transfer_stack(dest : Array[CallLane], mask : Int32) -> Unit {
 
 ///|
 fn CallGroup::plan_stack(group : CallGroup, blocks : Array[@cfg.Block]) -> Unit {
-  let (incoming, outgoing, uses) = group.value_flow(blocks, @ir.FCW)
+  let (incoming, outgoing, uses, kept) = group.value_flow(blocks, @ir.FCW)
   let stack = (0xffff << (@ir.ST - @ir.FCW)) | 7
-  guard ((incoming | outgoing) & stack) != 0 else { return }
+  guard ((incoming | outgoing | kept) & stack) != 0 else { return }
   let leaf = group.signature(-1)
   transfer_stack(leaf.args, incoming & (stack_inputs(blocks) | 7))
   let mut results = 0
@@ -116,5 +116,6 @@ fn CallGroup::plan_stack(group : CallGroup, blocks : Array[@cfg.Block]) -> Unit 
     transfer_stack(group.signatures[i + 1].args, slots)
     results = results | slots
   }
-  transfer_stack(leaf.returns, results)
+  leaf.retain(@ir.FCW, results & kept)
+  transfer_stack(leaf.returns, results & outgoing)
 }

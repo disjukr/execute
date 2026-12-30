@@ -25,7 +25,7 @@ test("V8 selection follows the requested call site on either side of a shared le
     (func $leaf) (func $helper) (func $a call $leaf) (func $afterA)
     (func $b call $leaf) (func $afterB) (func (export "f") call $b))`);
   const bytes=Buffer.concat([body,Buffer.from([0,16,11]),Buffer.from("pulmu:calls"),Buffer.from([1,4,2,0])]);
-  for(const policy of [5,6,7,8,255]) {
+  for(const policy of [5,6,7,8,9,255]) {
     const typed=Buffer.from(bytes);
     typed[typed.length-3]=policy;
     if(policy===255)assert.throws(()=>nameEntry(typed,"x","caller",1),/one uninstrumented/);

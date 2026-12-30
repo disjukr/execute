@@ -57,7 +57,11 @@ fn Code::live_inputs(c : Code, sig : CallSignature) -> Unit {
 
 ///|
 fn Code::live_results(c : Code, sig : CallSignature) -> Unit {
-  sig.each_argument(slot => if !sig.gives(slot) { c.save(slot, VALUE + slot) })
+  sig.each_argument(slot => {
+    if !sig.gives(slot) && !sig.kept.contains(slot) {
+      c.save(slot, VALUE + slot)
+    }
+  })
   for slot in sig.results {
     c.get(VALUE + slot)
   }
@@ -123,6 +127,19 @@ fn Code::call_arguments(
 }
 
 ///|
+fn Code::publish_kept(
+  c : Code,
+  sig : CallSignature,
+  except : CallSignature?,
+) -> Unit {
+  for slot in sig.kept {
+    if !(except is Some(other) && other.takes(slot)) {
+      c.save(slot, VALUE + slot)
+    }
+  }
+}
+
+///|
 fn Code::transfer_arguments(
   c : Code,
   group : CallGroup,
@@ -136,8 +153,13 @@ fn Code::transfer_arguments(
     let callee = group.signature(-1)
     // An unconsumed result still belongs to the architectural frame.
     c.publish_results(callee, base, Some(sig))
+    c.publish_kept(callee, Some(sig))
     c.call_arguments(sig, FUEL, slot => {
-      c.with_index(0x20, base + callee.result_offset(slot))
+      if callee.kept.contains(slot) {
+        c.get(VALUE + slot)
+      } else {
+        c.with_index(0x20, base + callee.result_offset(slot))
+      }
     })
   }
 }
@@ -177,9 +199,23 @@ fn Code::call_contract(m : Code, group : CallGroup) -> Unit {
       size += 2 + 2 * (sig.args.length() + sig.returns.length())
     }
   }
+  let kept = group.signature(-1).kept
+  if !kept.is_empty() {
+    size += 1 + kept.length()
+  }
   m.uint(size)
   m.raw(b"\x09pulmu:abi")
-  m.op(if typed { 3 } else if flags { 2 } else { 1 })
+  m.op(
+    if !kept.is_empty() {
+      4
+    } else if typed {
+      3
+    } else if flags {
+      2
+    } else {
+      1
+    },
+  )
   for sig in group.signatures {
     for mask in [sig.incoming, sig.outgoing] {
       m.op(mask & 255)
@@ -196,6 +232,12 @@ fn Code::call_contract(m : Code, group : CallGroup) -> Unit {
           m.op(lane.kind)
         }
       }
+    }
+  }
+  if !kept.is_empty() {
+    m.op(kept.length())
+    for slot in kept {
+      m.op(slot)
     }
   }
   if flags {

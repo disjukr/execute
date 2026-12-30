@@ -75,8 +75,8 @@ fn CallGroup::plan_vectors(
   group : CallGroup,
   blocks : Array[@cfg.Block],
 ) -> Unit {
-  let (incoming, outgoing, uses) = group.value_flow(blocks, @ir.XMM)
-  guard (incoming | outgoing) != 0 else { return }
+  let (incoming, outgoing, uses, kept) = group.value_flow(blocks, @ir.XMM)
+  guard (incoming | outgoing | kept) != 0 else { return }
   let mut full = 0
   fn inspect(block : @cfg.Block) -> Unit {
     for step in block.steps {
@@ -121,6 +121,7 @@ fn CallGroup::plan_vectors(
     }
   }
   let leaf = group.signature(-1)
+  leaf.retain(@ir.XMM, kept)
   lanes(leaf.args, incoming)
   for block in blocks {
     inspect(block)

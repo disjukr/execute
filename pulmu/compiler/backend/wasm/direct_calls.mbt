@@ -212,6 +212,7 @@ fn Code::group_call(c : Code, group : CallGroup) -> Unit {
     // its generation. Publish the state returned by the callee.
     if group.mode >= 5 {
       c.publish_results(group.signature(-1), results, None)
+      c.publish_kept(group.signature(-1), None)
       c.restore_return_flags(group.signature(-1), results)
     } else {
       c.save(@ir.SP, VALUE + @ir.SP)
@@ -223,7 +224,9 @@ fn Code::group_call(c : Code, group : CallGroup) -> Unit {
   if values {
     // The call edge itself failed. The caller still owns its values.
     if group.mode >= 5 {
-      group.signature(-1).each_argument(slot => c.save(slot, VALUE + slot))
+      let leaf = group.signature(-1)
+      leaf.each_argument(slot => c.save(slot, VALUE + slot))
+      c.publish_kept(leaf, Some(leaf))
     } else {
       c.save(@ir.SP, VALUE + @ir.SP)
       if group.argument >= 0 {
