@@ -491,6 +491,12 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - `node dev/compare-trackmania.mjs --openings` 뒤에 실행 순서대로 여덟 개의 `tm.json`을 넘긴다. [비교기](../dev/compare-trackmania.mjs)의 `checkOpenings`가 모든 구간의 조향 틱과 키 전달 시각, HUD 161시점, 첫 구간과 마지막 구간, 재출발 시각과 틱의 증가를 확인한다. 중간 구간 누락·중복, 과거 기록 재사용, 빌드와 순서 차이도 [단위 검사](../dev/compare-trackmania.test.mjs)로 확인한다.
 - 한 번 실행할 때 800프레임과 조향 50건을 모은다. 프레임 간격 p90과 조향 p90은 이 안에서 각각 계산한다. 재출발 시간을 제외한 주행 시간으로 FPS를 구하고 종료까지 걸린 시간도 비교한다. 같은 프로세스 안의 다섯 구간은 독립된 표본으로 세지 않는다. [세부 수치](PROGRESS.md#series-320)와 [별도 카메라·실행량 검사](PROGRESS.md#series-trace-320)를 구분한다.
 
+<a id="pack-guard-325"></a>
+
+### 빌드 검증에서 x87 수치 조건이 깨진 경우
+
+`node --test lib/tests/pulmu-images.mjs`의 [AOT 검사](../lib/tests/pulmu-images.mjs)는 PE32와 AMD64 양쪽에서 한 명령과 23명령 예산을 쓴다. NOP 뒤 SP를 바꾸고 빈 x87 스택에서 매핑이 없거나 쓰기 가능한 곳으로 FSTP한다. [검증기](tier3/pack/verify.mjs)는 [실행기](runtime/js/paged.mjs)와 같은 재개 판정으로 남은 명령만 실행한다. 완료 수, 오류와 PC를 포함한 전체 프레임, 변경된 데이터까지 Tier 0과 비교한다. 한 명령 검사 뒤에 끝낸 ADD의 상수만 바꾼 본문은 23명령 검사에서 SP가 달라 실패해야 한다. [DLL 재현](PROGRESS.md#pack-guard-325)도 확인했다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
