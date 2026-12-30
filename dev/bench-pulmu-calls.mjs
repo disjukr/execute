@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: MIT
 import {parseArgs} from "node:util";
 import {createHash} from "node:crypto";
-import {readFileSync,writeFileSync} from "node:fs";
+import {readFileSync,writeFileSync,mkdirSync} from "node:fs";
+import {join} from "node:path";
+import {sampleV8} from "./sample-pulmu-v8.mjs";
 import {recordingCompiler} from "./replay-pulmu.mjs";
 import {benchCalls} from "../pulmu/bench/direct-calls.mjs";
 
 const {values,positionals}=parseArgs({allowPositionals:true,options:{
-  ...Object.fromEntries(["runtime","site","tail","memory","rounds","warmup","repeats","out"].map(k=>[k,{type:"string"}])),
+  ...Object.fromEntries(["runtime","site","tail","memory","rounds","warmup","repeats","out","save-wasm","profile-v8","v8-ms"].map(k=>[k,{type:"string"}])),
   "check-cuts":{type:"boolean"},help:{type:"boolean"},
 }});
 if(values.help) {
-  console.log("node dev/bench-pulmu-calls.mjs --runtime DIR --site CALLER_BLOCK,CALLEE,RETURN [--tail INSTRUCTIONS] [--memory shared|exclusive] [--check-cuts] [--rounds N] [--warmup N] [--repeats N] [--out FILE] RECORDING");
+  console.log("node dev/bench-pulmu-calls.mjs --runtime DIR --site CALLER_BLOCK,CALLEE,RETURN [--tail INSTRUCTIONS] [--memory shared|exclusive] [--check-cuts] [--rounds N] [--warmup N] [--repeats N] [--save-wasm NEW_DIR] [--out FILE] RECORDING");
 } else {
   const pcs=values.site?.split(",");
   if(positionals.length!==1 || pcs?.length!==3 || pcs.some(p=>!p.trim()))
@@ -26,6 +28,20 @@ if(values.help) {
   const bytes=readFileSync(positionals[0]);
   const inputSha256=createHash("sha256").update(bytes).digest("hex");
   const options={rounds,warmup,repeats,tail,mode,cuts};
+  const dir=values["save-wasm"],names=values["profile-v8"];
+  if(names && (rounds || warmup || cuts || repeats!==1 || !dir))
+    throw Error("Use the V8 profiling driver separately from timing and cuts");
+  if(dir) {
+    mkdirSync(dir);
+    const artifacts=new Map();
+    options.save=(name,bytes)=>{
+      artifacts.set(name,bytes);
+      writeFileSync(join(dir,name+".wasm"),bytes,{flag:"wx"});
+    };
+    if(names)options.inspect=context=>sampleV8({...context,save:group=>{
+      for(const [key,body] of Object.entries(group))options.save(key,body);
+    }},artifacts,names.split(","),Number(values["v8-ms"]));
+  }
   const result=benchCalls(module,JSON.parse(bytes),{caller,target,consumer,...options});
   const json=JSON.stringify({sha256,inputSha256,engine:process.versions.v8,arch:process.arch,options,...result},null,2)+"\n";
   if(values.out)writeFileSync(values.out,json);

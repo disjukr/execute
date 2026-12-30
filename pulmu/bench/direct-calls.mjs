@@ -224,7 +224,9 @@ export function benchCalls(module,sample,{caller,target,consumer,tail=2,mode="sh
   const windows=snapshots(reference,part,ranges,true);
   const groups=prepareCalls({module,part,wide,mode,desc,windows},{...options,target,callers:[caller]});
   const timing=compareCycles(groups.rows,windows,{rounds,warmup,repeats});
-  return {trips:timing.trips,pcs:groups.pcs,orders:timing.orders,
+  const inspection=options.inspect?.({module,part,wide,mode,windows,head:caller,
+    callGroup:{pcs:groups.pcs.map(pc=>BigInt("0x"+pc)),origin:page(target)}});
+  return {trips:timing.trips,pcs:groups.pcs,orders:timing.orders,inspection,
     lengths:ranges.map(w=>w.end-w.entry),timings:timing.timings,
     results:callGaps(timing.timings,groups.results)};
 }

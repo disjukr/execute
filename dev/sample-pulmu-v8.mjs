@@ -5,10 +5,11 @@
 import {setFlagsFromString} from "node:v8";
 import {createHash} from "node:crypto";
 import {assemble,directMemory,cycleBinder} from "../pulmu/bench/cycle.mjs";
+import {PC} from "../pulmu/runtime/js/flat.mjs";
 import {sameState} from "../pulmu/bench/replay.mjs";
 import {countBody} from "./pulmu-cycle-ops.mjs";
 
-export function nameEntry(bytes,label) {
+export function nameEntry(bytes,label,role) {
   let i=8,defined=0;
   function leb(n) {
     const encoded=[];
@@ -46,7 +47,21 @@ export function nameEntry(bytes,label) {
       if (index===undefined) throw Error("Expected a function export f");
       if (i!==end || !/^[a-zA-Z0-9_]{1,64}$/.test(label))
         throw Error("Invalid benchmark function");
-      const first=WebAssembly.Module.imports(new WebAssembly.Module(bytes)).filter(e=>e.kind==="function").length;
+      const module=new WebAssembly.Module(bytes);
+      const first=WebAssembly.Module.imports(module).filter(e=>e.kind==="function").length;
+      if (role) {
+        // The v1 single-site layout has one callee, shared helpers,
+        // a caller, its continuation and the public dispatch wrapper.
+        const receipt=WebAssembly.Module.customSections(module,"pulmu:calls");
+        const [version,mode,sites,counters]=new Uint8Array(receipt[0]);
+        if (receipt.length!==1 || receipt[0].byteLength!==4 || version!==1 || !mode || mode>4 ||
+            sites!==1 || counters!==0 || defined<4 || index!==first+defined-1 ||
+            !["callee","caller","consumer","wrapper"].includes(role))
+          throw Error("Expected one uninstrumented caller binding");
+        if (role==="callee") index=first;
+        if (role==="caller") index-=2;
+        if (role==="consumer") --index;
+      }
       if (index<first || index>=first+defined) throw Error("Expected a local benchmark function");
       const names=leb(defined);
       for (let j=first;j<first+defined;j++) {
@@ -54,7 +69,7 @@ export function nameEntry(bytes,label) {
         names.push(...leb(j),...leb(name.length),...Buffer.from(name));
       }
       const section=[4,...Buffer.from("name"),1,...leb(names.length),...names];
-      return {index,wasm:Buffer.concat([bytes,Buffer.from([0,...leb(section.length),...section])])};
+      return {index,ordinal:index-first,wasm:Buffer.concat([bytes,Buffer.from([0,...leb(section.length),...section])])};
     }
     i=end;
   }
@@ -111,12 +126,37 @@ function burst(data,w,base) {
   };
 }
 
+// Follow the same public dispatcher as the timed call interval. A
+// private function is never invoked by the driver with invented inputs.
+function bindCalls({engine,epoch,maximum,env},instance,{pcs,origin}) {
+  const entry=instance.exports.f;
+  for (const pc of pcs) {
+    engine.linkPage(pc&-4096n,epoch,entry,false,false);
+    engine.markRegion(pc&-4096n,pc,entry,origin,0,false);
+  }
+  const driver=assemble(`(module
+    (import "env" "memory" (memory i64 1 ${maximum} shared))
+    (import "env" "run" (func $run (param i64 i64 i64 i64) (result i64)))
+    (func (export "f") (param i64 i64 i64 i64 i64) (result i64)
+      (call $run (local.get 0) (local.get 4) (local.get 2) (i64.load offset=${8*PC} (local.get 0)))))`);
+  return new WebAssembly.Instance(new WebAssembly.Module(driver),
+    {env:{memory:env.memory,run:engine.runChain}}).exports.f;
+}
+
 export function sampleV8(context,artifacts,names,ms) {
   if (!process.execArgv.includes("--prof") || process.arch!=="x64" ||
       !Number.isInteger(ms) || ms<50 || ms>60000 || new Set(names).size!==names.length)
     throw Error("Use the x64 V8 profiling driver with distinct functions and a 50..60000 ms duration");
   const {module,part,wide,mode,windows,head,plan,other,save}=context;
+  const {callGroup}=context;
   const selected=names.flatMap(name=>{
+    if (callGroup) {
+      const match=/^(group(?:Dispatch|Call|Return|Values))(?:_(caller|callee|consumer))?$/.exec(name);
+      if (!match) throw Error("Expected a direct group and an optional caller, callee or consumer role");
+      const bytes=artifacts.get(match[1]);
+      if (name!==match[1] && bytes) save({[name]:bytes});
+      return [{name,bytes,role:match[2]??"wrapper"}];
+    }
     const source=name.startsWith("candidate")?other:plan;
     const id=source?.variants.find(v=>name===v.name ||
       name==="candidate"+v.name[0].toUpperCase()+v.name.slice(1));
@@ -132,14 +172,14 @@ export function sampleV8(context,artifacts,names,ms) {
     });
   });
   if (new Set(selected.map(t=>t.name)).size!==selected.length) throw Error("Duplicate V8 target");
-  return selected.map(({name,bytes,id,indexInPair})=>{
-    const bind=(data,instance)=>id?cycleBinder(data,id)((b,i)=>i===indexInPair?
+  return selected.map(({name,bytes,id,indexInPair,role})=>{
+    const bind=(data,instance)=>callGroup ? bindCalls(data,instance,callGroup) : id?cycleBinder(data,id)((b,i)=>i===indexInPair?
       instance.exports:new WebAssembly.Instance(b.module,{env:data.env}).exports).f:instance.exports.f;
     if (!bytes) throw Error("Unknown cycle function "+name);
-    const operations=countBody(context,bytes,bind);
     const label="pulmuCycle_"+name;
-    const {index,wasm}=nameEntry(bytes,label);
-    const data=directMemory(module,part,wide,mode);
+    const {index,ordinal,wasm}=nameEntry(bytes,label,role);
+    const operations=countBody(context,bytes,bind,role?ordinal:undefined);
+    const data=directMemory(module,part,wide,mode,undefined,{dispatch:!!callGroup});
     const {env}=data;
     const drivers=windows.map(w=>burst(data,w,head&-4096n));
     setFlagsFromString("--print-wasm-code-function-index="+index);

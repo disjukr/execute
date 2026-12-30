@@ -8,7 +8,8 @@ import {reportV8} from "./report-pulmu-v8.mjs";
 
 const args=process.argv.slice(2);
 const usage="node dev/profile-pulmu-cycle.mjs NEW_DIR --targets tier2,fixed,plane --ms 3000 -- "+
-  "[--runtime DIR --lengths ... and other bench-pulmu-cycle options] RECORDING";
+  "[--runtime DIR --lengths ... and other bench-pulmu-cycle options] RECORDING\n"+
+  "For direct calls use --targets groupReturn_caller,groupValues_callee and --site BLOCK,CALLEE,RETURN after --";
 if (args.includes("--help")) {
   console.log(usage);
 } else {
@@ -23,7 +24,8 @@ if (args.includes("--help")) {
   const fd=openSync(path("v8.txt"),"wx");
   const flags=["--prof","--prof-sampling-interval=1100","--no-logfile-per-isolate","--logfile="+path("profile.log")];
   try {
-    const run=spawnSync(process.execPath,[...flags,join(import.meta.dirname,"bench-pulmu-cycle.mjs"),
+    const bench=rest.some(x=>/^--site(?:=|$)/.test(x))?"bench-pulmu-calls.mjs":"bench-pulmu-cycle.mjs";
+    const run=spawnSync(process.execPath,[...flags,join(import.meta.dirname,bench),
       "--profile-v8",names,"--v8-ms",ms,"--rounds","0","--warmup","0",
       "--save-wasm",path("wasm"),"--out",path("proof.json"),...rest],{stdio:["ignore",fd,"inherit"],windowsHide:true});
     if (run.error) throw run.error;

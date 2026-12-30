@@ -27,11 +27,15 @@ function classify(op,line) {
 // Use extra mutable globals, not the guest arena or an extra import.
 // Even a branch with its condition and results on the operand stack
 // can be counted before it runs. The probe leaves that stack intact.
-export function countedOperations(bytes) {
+export function countedOperations(bytes,ordinal) {
   const fields=new Map(),declared={entry:{},helpers:{}},locals={};
-  let group;
+  let group,index=0;
   const code=disassemble(bytes).map(line=>{
-    if (line.startsWith("(func ")) group=line.startsWith("(func $f ")?"entry":"helpers";
+    if (line.startsWith("(func ")) {
+      const chosen=ordinal===undefined ? line.startsWith("(func $f ") : index===ordinal;
+      group=chosen?"entry":"helpers";
+      ++index;
+    }
     if (!group) return line;
     if (group==="entry" && line.startsWith("(local ")) {
       for (const [,t] of line.matchAll(/\(local \$\S+ (\w+)\)/g)) locals[t]=(locals[t]??0)+1;
@@ -59,9 +63,9 @@ export function countedOperations(bytes) {
   return {module:new WebAssembly.Module(body),declared,locals,sample};
 }
 
-export function countBody({module,part,wide,mode,windows,head},bytes,bind) {
-  const probe=countedOperations(bytes);
-  const cpu=directMemory(module,part,wide,mode);
+export function countBody({module,part,wide,mode,windows,head,callGroup},bytes,bind,ordinal) {
+  const probe=countedOperations(bytes,ordinal);
+  const cpu=directMemory(module,part,wide,mode,undefined,{dispatch:!!callGroup});
   const instance=new WebAssembly.Instance(probe.module,{env:cpu.env});
   const f=bind(cpu,instance);
   function replay() {
