@@ -186,8 +186,9 @@ export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,p
     const entry=compile({...request(part,wide,maximum,[target]),passPlan});
     if(entry.module)controls.push(["current",entry]);
   }
-  const variants=abi===undefined?[]:[abi];
-  check(!variants.length || pulmuCallPolicies.indexOf(abi)>=4,"Unknown private ABI");
+  const variants=abi===undefined?[]:abi.split(",");
+  check(variants.every(name=>pulmuCallPolicies.indexOf(name)>=4) &&
+    new Set(variants).size===variants.length,"Unknown or duplicate private ABI");
   const groups=[...modes,...variants].map(directCalls=>[directCalls,compile({...job,directCalls})]);
   for(const [name,body] of groups)
     check(body.module && body.starts.length===1+2*callers.length,"Unproved group "+name);

@@ -5,6 +5,7 @@
 import {setFlagsFromString} from "node:v8";
 import {createHash} from "node:crypto";
 import {assemble,directMemory,cycleBinder} from "../pulmu/bench/cycle.mjs";
+import {pulmuCallPolicies} from "../pulmu/tier2/specialize/function-options.mjs";
 import {PC} from "../pulmu/runtime/js/flat.mjs";
 import {sameState} from "../pulmu/bench/replay.mjs";
 import {countBody} from "./pulmu-cycle-ops.mjs";
@@ -57,7 +58,7 @@ export function nameEntry(bytes,label,role,binding) {
         const aliases=version===3 && sites>=2 && sites<=4;
         const pairs=version===1?sites:aliases || (version===2 && sites===1)?1:0;
         const slot=binding??(pairs===1?0:undefined);
-        if (receipt.length!==1 || receipt[0].byteLength!==4 || !pairs || pairs>4 || !mode || mode>4 ||
+        if (receipt.length!==1 || receipt[0].byteLength!==4 || !pairs || pairs>4 || !mode || mode>pulmuCallPolicies.length ||
             !Number.isInteger(slot) || slot<0 || slot>=pairs ||
             counters!==0 || defined<2*pairs+2 || index!==first+defined-1 ||
             !["callee","caller","consumer","wrapper"].includes(role))
@@ -156,8 +157,9 @@ export function sampleV8(context,artifacts,names,ms) {
   const selected=names.flatMap(name=>{
     if (callGroup && name===context.control) return [{name,bytes:artifacts.get(name),control:true}];
     if (callGroup) {
-      const match=/^(group(?:Dispatch|Call|Return|Values|Shared|(?:Shared)?Live))(?:_(caller|callee|consumer))?$/.exec(name);
-      if (!match) throw Error("Expected a direct group and an optional caller, callee or consumer role");
+      const match=/^(group[A-Z][A-Za-z0-9]*)(?:_(caller|callee|consumer))?$/.exec(name);
+      if (!match || !artifacts.has(match[1]))
+        throw Error("Expected a direct group and an optional caller, callee or consumer role");
       const bytes=artifacts.get(match[1]);
       if (name!==match[1] && bytes) save({[name]:bytes});
       return [{name,bytes,role:match[2]??"wrapper"}];

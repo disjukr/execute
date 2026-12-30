@@ -13,7 +13,7 @@ const {values,positionals}=parseArgs({allowPositionals:true,options:{
   "check-cuts":{type:"boolean"},prepared:{type:"boolean"},"leaf-only":{type:"boolean"},help:{type:"boolean"},
 }});
 if(values.help) {
-  console.log("node dev/bench-pulmu-calls.mjs --runtime DIR --site CALLER_BLOCK,CALLEE,RETURN [--via INTERIOR_CALLER [--share-with OTHER_ROOT] | --share-with OTHER_CALLER,OTHER_RETURN] [--abi live] [--prepared] [--leaf-only] [--calculation overlap|bounds|sweep|field|vector] [--tail INSTRUCTIONS] [--memory shared|exclusive] [--check-cuts] [--rounds N] [--warmup N] [--repeats N] [--save-wasm NEW_DIR] [--out FILE] RECORDING");
+  console.log("node dev/bench-pulmu-calls.mjs --runtime DIR --site CALLER_BLOCK,CALLEE,RETURN [--via INTERIOR_CALLER [--share-with OTHER_ROOT] | --share-with OTHER_CALLER,OTHER_RETURN] [--abi live,flags] [--prepared] [--leaf-only] [--calculation overlap|bounds|sweep|field|vector] [--tail INSTRUCTIONS] [--memory shared|exclusive] [--check-cuts] [--rounds N] [--warmup N] [--repeats N] [--save-wasm NEW_DIR] [--out FILE] RECORDING");
 } else {
   const pcs=values.site?.split(",");
   if(positionals.length!==1 || pcs?.length!==3 || pcs.some(p=>!p.trim()))
