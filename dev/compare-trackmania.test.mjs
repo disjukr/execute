@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {checkTrackMania,compareBuilds,comparePolicies,comparePromotionBuilds,
+import {checkTrackMania,compareBuilds,comparePolicies,comparePromotionBuilds,compareSelection,
   compareStartup,compareTrackMania,compareTrackManiaViews} from "./compare-trackmania.mjs";
 import {driveSimulation} from "./trackmania-clock.mjs";
 import {fixedInputs} from "./trackmania-solo.mjs";
@@ -90,12 +90,13 @@ test("A01 build comparisons hold the policy fixed across three and four arms",()
 
 function policySquare(modes,builds) {
   const reference=JSON.parse(readFileSync(new URL("./fixtures/trackmania-a01.json",import.meta.url)));
-  return ["012","120","201","210","021","102"].flatMap((order,round)=>[...order].map(d=>{
+  const orders=modes.length===4 ? ["0132","1203","2310","3021"] : ["012","120","201","210","021","102"];
+  return orders.flatMap((order,round)=>[...order].map(d=>{
     const mode=modes[d],report=fixture(mode,210+round*7-Number(d));
     if (builds) report.engine.sha256=builds[d].repeat(64);
     report.sha256=reference.executable;
     report.systemConfigSha256=reference.settings;
-    report.probe.promotions=mode==="worker"?false:mode;
+    report.probe.promotions=mode==="worker"?false:mode==="promote"?true:mode;
     report.installedLoops=[];
     for (const [k,s] of report.drive.simulation.samples.entries()) {
       s.speed=reference.speed[k];
@@ -104,6 +105,24 @@ function policySquare(modes,builds) {
     return report;
   }));
 }
+
+test("automatic selection uses the product default on the same build and keeps all installation misses",()=>{
+  const modes=["worker","promote","paths","auto"];
+  const rows=policySquare(modes);
+  const result=compareSelection(rows);
+  assert.equal(result.predecessorsBalanced,true);
+  assert.equal(result.rounds,4);
+  const [primary]=result.pairs;
+  assert.deepEqual([primary.from,primary.to,primary.wins],["promote","auto",4]);
+  assert.equal(primary.metrics.wallMs.difference.median,-320);
+  assert.equal(primary.byOrder.forward.count,2);
+  assert.equal(primary.byOrder.reverse.count,2);
+  assert.throws(()=>compareSelection(rows.slice(0,12)),/four-round/);
+  assert.throws(()=>compareSelection(rows.toReversed()),/Expected/);
+  assert.throws(()=>compareSelection(policySquare(modes,"1112")),/configuration/);
+  rows[2].probe.promotions=true;
+  assert.throws(()=>compareSelection(rows),/policy/);
+});
 
 test("a promotion change has a same-build worker and a same-policy paths control",()=>{
   const rows=policySquare(["worker","paths","paths"],"121");

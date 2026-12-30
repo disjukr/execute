@@ -206,6 +206,7 @@ export function reportLoopInstall(source,channel) {
         receipt.closed = proposal.shape.closed;
         receipt.spine = proposal.shape.spine;
         receipt.blocks = proposal.shape.blocks.length;
+        if (proposal.selection) receipt.applied = proposal.selection.applied;
       }`:""}
       notice.postMessage(receipt);
       notice.close();`);

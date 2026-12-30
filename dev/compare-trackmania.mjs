@@ -244,6 +244,15 @@ export function comparePolicies(reports) {
   return compareSquare(reports,modes,[[0,1],[0,2],[1,2]],true);
 }
 
+// Four fresh-start policies on one immutable build. Keep the product
+// default versus the automatic policy first, including all misses.
+export function compareSelection(reports) {
+  const modes=["worker","promote","paths","auto"];
+  if (!reports.length || reports.length%(modes.length**2))
+    throw Error("Supply whole four-round selection squares in launch order");
+  return compareSquare(reports,modes,[[1,3],[0,3],[2,3],[0,1],[0,2],[1,2]],true);
+}
+
 // Both controls belong to the same round. The worker-only arm must
 // use the candidate binary. The other control must run the old binary
 // with exactly the same promotion policy as the candidate.
@@ -362,15 +371,17 @@ if (import.meta.main) {
   const views=paths[0]==="--compare-views";
   const startup=paths[0]==="--startup";
   const policies=paths[0]==="--policies";
+  const selection=paths[0]==="--selection";
   const builds=paths[0]==="--builds";
   const promotion=paths[0]==="--promotion-builds";
-  if (check || views || startup || policies || builds || promotion) paths.shift();
+  if (check || views || startup || policies || selection || builds || promotion) paths.shift();
   const count=builds?Number(paths.shift()):0;
   if (!paths.length) throw Error("Supply a fixed A01 report");
   const reports=paths.map(p=>JSON.parse(readFileSync(p,"utf8")));
   const result=views ? compareTrackManiaViews(reports) : check ? reports.map(checkTrackMania) :
     startup ? compareStartup(reports) : policies ? comparePolicies(reports) :
-    promotion ? comparePromotionBuilds(reports) : builds ? compareBuilds(reports,count) :
+    selection ? compareSelection(reports) : promotion ? comparePromotionBuilds(reports) :
+    builds ? compareBuilds(reports,count) :
     compareTrackMania(reports);
   console.log(JSON.stringify(result,null,2));
   if ((check || views) && result.some(r=>r.changed || r.views?.changed ||
