@@ -399,6 +399,13 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [분석 비용](tier2/promotion/budget.mjs)에서 손해를 본 구성의 실행량이 두 배 미만이면 추가 패스를 보류하거나 현행 본문을 유지한다. 짧은 실제 예산이나 일시적 가드 한 번은 손해 판정에서 제외한다. 표본에서 준비·복구 비용을 회수하고 성공 횟수가 더 많으면 [같은 워커 우선순위](runtime/js/scheduler.mjs) 안에서 1ms까지 앞당길 수 있다. 기존 8ms 상한·실행량·예상 절감액은 유지한다.
 - [워커 검사](../lib/tests/pulmu-workers.mjs)의 `private feedback`, `a paid private version`, [실행 검사](../lib/tests/pulmu-moonbit.mjs)의 `private trials report`와 `an open path`가 양방향 재평가와 실제 프레임, 메모리, 복원을 대조한다. 추적의 `passRequested`, `passResponses`, `passLinked`와 대기·워커·연결 시간은 CPU 구독별 누적값이다. 공유 작업의 총 CPU 시간은 스케줄러의 작업별 결과와 구분한다.
 
+<a id="poll-restart"></a>
+
+### 64명령마다 세대를 재확인하는 짧은 순환
+
+- [연결 정보](runtime/dispatch/links.mbt)의 47번 비트는 자동 정책에서 설치된 T2만 사용한다. 시간 측정을 꺼도 동일하다. [공통 디스패처](runtime/dispatch/dispatch.wat)는 세대 검사 때문에 실제 예산을 64명령으로 제한했고, 완료한 명령이 있고, 예산 부족(24)으로 **같은 공개 PC**에서 재개할 때만 연결을 계속한다. 다음 호출 직전에 기존 세대 확인을 거친다. 실제 잔여 예산이 64 이하일 때, 0명령, 다른 PC, 가드 실패나 예외는 기존 이탈을 유지한다.
+- [실행 검사](../lib/tests/pulmu-moonbit.mjs)의 `private poll restarts`는 i386·AMD64의 0~200명령 예산과 마지막 분기, 잘못된 데이터 주소에서 CPU 프레임과 메모리를 참조 실행기와 대조한다. `a private poll tail`은 변경된 세대에서 추가 반복이 없는지, 2명령밖에 남지 않은 경우 진행 없이 예산 이탈을 보존하는지 확인한다. `private trials report`에서 7명령 및 8명령 루프의 손실 판정과 복원, `a private self loop`에서 11명령 보간의 처리량을 확인한다. 추적 시 `pollRestarts`는 일반 예산 이탈을 세대 확인으로 전환한 횟수다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
