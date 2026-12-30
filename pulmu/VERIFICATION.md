@@ -373,6 +373,16 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - Wasm의 `pulmu:passes` 사용자 정의 섹션은 버전·예산·IR 속성·시도·생성한 구성의 5바이트다. [설치](runtime/js/paged.mjs) 직전에 요청과 대조한다. [워커 검사](../lib/tests/pulmu-moonbit.mjs)의 `automatic path requests`는 실제 워커 응답에 다른 예산을 돌려주는 반례를 포함한다. `a private self loop`는 짧은 예산으로 빠진 경우의 실행량과 CPU·메모리를 확인한다.
 - [독립 재생](../dev/bench-pulmu-cycle.mjs)에 `--auto-passes`를 더해 같은 컴파일러의 일반 T2와 비교한다. A01에서는 기존 닫힌 경로·가중 호출 그래프를, 헬테이커에서는 `--loop-profile`로 선택한 실제 역방향 간선을 고정한다. `--check-cuts --rounds 0 --warmup 0`으로 중단·복귀를 별도 검증한다. 이 비교에서 후보와 입력은 고정되어 있으므로 [실제 선택 빈도와 비용](PROGRESS.md#selector-300)은 앱에서 따로 확인한다.
 
+<a id="pass-costs"></a>
+
+### 전이 실측과 추가 패스의 수익성
+
+- [실행 시간](runtime/dispatch/timing.mbt)과 [표본](tier2/promotion/trial.mbt)은 기존 T1 시계 구간을 쓴다. 8,192명령 이상, 시작점의 실행량이 1/8 이상, 정상 종료로 같은 다음 PC가 여덟 번 이상 나온 구간만 전이 가격에 쓴다. 3개 이상 구간의 중앙값을 원래 T1과 목적지가 그대로일 때만 쓴다. 중간 호출도 포함하는 왕복 시간이라 양쪽 끝의 값을 더하지 않는다. 짧은 구간·다른 대상·표본 부족은 구조 추정치로 처리한다.
+- [승급 판단](tier2/promotion/budget.mjs)은 기존 연결을 유지하는 선택, 일반 경로, 추가 증명이 필요한 구성의 순이익을 비교한다. 관측한 분기 방향, 유효 읽기·쓰기 검사 수, 완료한 블록 길이, 반환 목적지와 반복 횟수를 사용한다. 한 T1 본문 내부의 호출은 디스패치 절감액이 0이다. 완성된 구성이 없으면 추가 절감도 0이다.
+- 요청 시 워커 점유, 예상 설치 지연, 다른 구독과의 경합을 추정하고 도착 시 실제 카운터 차이로 남은 양을 다시 계산한다. 대기열 시간은 게스트 경과에서 다시 빼지 않는다. [기존 본문과 실제 겹치는 전이](tier2/promotion/candidates.mjs)에 대해 추가 이득과 코드 증가량을 검사한다. 시간 추정은 구성과 크기별로 제한한다. `promoteAfter`로 단일 루프의 승급을 강제로 지정한 검사는 비용 선별을 분리한다.
+- [정책·브로커 검사](../lib/tests/pulmu-workers.mjs)의 `automatic promotion prices`와 [실행 검사](../lib/tests/pulmu-moonbit.mjs)의 `private path admission`, `a private worker cannot`, `a growing handoff`, `newly observed successors`에서 시계 호출 수, 늦은 응답, 순서 역전, 더 큰 후보가 유리하거나 불리한 경우, 코드 변경과 무효화를 확인한다.
+- [고정 주행 비교](../dev/compare-trackmania.mjs)는 `--selection` 뒤에 네 정책의 보고서를 실행 순서대로 받는다. A `worker`, B `promote`, C `paths`, D `auto` 순서로 정의해 ABDC·BCAD·CDBA·DACB를 한 묶음으로 실행한다. 같은 빌드와 앱 데이터, 고정 입력과 161개 HUD 표본, 추적 해제와 정상 종료를 요구한다. B와 D를 먼저 비교하고 설치 누락도 표본에 포함한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
