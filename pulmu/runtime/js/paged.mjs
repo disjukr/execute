@@ -5,7 +5,7 @@ import { baselineProfile, bindEngine, keepPage } from "./engine.mjs";
 import { BaselineDemand } from "../../tier1/baseline/demand.mjs";
 import { PassDemand } from "../../tier2/promotion/budget.mjs";
 import { passSite, priorPass, passReceipt, recordPass } from "../../tier2/promotion/feedback.mjs";
-import { directReturnSite, expandTransfers, extendBoundaries, internalCall, orderTransfers, TransferDemand } from "../../tier2/trace/demand.mjs";
+import { observedCaller, expandTransfers, extendBoundaries, internalCall, orderTransfers, TransferDemand } from "../../tier2/trace/demand.mjs";
 import { PathCandidates, pathShape, pathSource, pricePath, replacePath } from "../../tier2/promotion/candidates.mjs";
 import { FRAME_BYTES, PC, CODE_SELECTORS, DATA_BASES, STOP, FAULT, LOCK, LOCK_MASK } from "./flat.mjs";
 
@@ -1566,31 +1566,24 @@ export class PagedCpu {
     return {advice, weights};
   }
 
-  // Match the displacement in the caller's existing fetch window
-  // before sending a multi-page job. This is only a negative filter.
-  // The compiler must still decode the actual instruction stream and
-  // prove the direct call and both return sites.
-  // Ask the compiler about an observed dispatch, never a static CALL
-  // inside an already connected Tier 1 body. Only the originating basic
-  // block is eligible. A hot predecessor with extra internal branches
-  // cannot silently become a larger (or differently billed) function.
+  // Only real crossings can sponsor a group. An internal CALL needs
+  // the observed dispatch root as its public entry. The worker checks
+  // its original code and every selected boundary independently.
   #caller(a,b,one,two,batch) {
     if (!one?.observer || one.tier!==1 || !two || one.run===two.run ||
         one.joining || one.rejectedPeer!==undefined || one.callJobs?.has(a) ||
         !one.blocks || two.joining || (two.tier!==1 &&
           two.proposal?.selection?.applied!=="function")) return;
     const page=this.#regions.get(a&MASK);
-    const offset=Number(a&4095n);
-    let offer;
+    const rows=[];
     forEachTransfer(one.observer,one.edges?2:1,(word,size,visits,branch,index,_,ret)=>{
-      if (ret || visits<4096 || branch || size>64) return;
       const k=word&4095;
-      if (one.edges ? one.blocks[k]!==a : k!==offset) return;
-      const site=directReturnSite(page.code,a,size,b,this.#longMode);
-      if (site===undefined || site===b || (site&MASK)!==(a&MASK)) return;
-      offer={pc:a,source:one,site,size,visits,index};
+      const pc=one.edges ? one.blocks[k] : (a&MASK)+BigInt(k);
+      if (pc!==undefined) rows.push({pc,size,visits,branch,ret});
     });
+    const offer=observedCaller(page.code,a,b,rows,this.#longMode);
     if (!offer) return;
+    offer.source=one;
     let calls=batch.get(b);
     if (!calls) batch.set(b,calls=new Map());
     calls.set(a,offer);
@@ -1606,18 +1599,22 @@ export class PagedCpu {
     const body=current(target);
     if (!body || body.joining || (body.tier!==1 &&
         body.proposal?.selection?.applied!=="function")) return;
-    const sites=[...calls.values()].filter(({pc,source})=>
+    const ranked=[...calls.values()].filter(({pc,source})=>
       source===current(pc) && !source.joining && source.run!==body.run)
-      .sort((a,b)=>b.visits-a.visits).slice(0,4);
-    if (!sites.length) return;
+      .sort((a,b)=>b.visits-a.visits);
+    if (!ranked.length) return;
+    // One expanded sender or up to four ordinary callers. Never turn
+    // an interior label of a sender into another public binding.
+    const sites=ranked[0].prefix ? ranked.slice(0,1) : ranked.filter(r=>!r.prefix).slice(0,4);
     const chunks=new Map([[origin,owner]]);
     for(const {pc,source} of sites) {
       (source.callJobs??=new Set()).add(pc);
       chunks.set(pc&MASK,this.#regions.get(pc&MASK));
     }
-    const roots=[target,...sites.map(v=>v.pc)];
+    const roots=[target,...sites.map(v=>v.pc),...(sites[0].prefix??[])];
     const request=this.#regionJob(origin,chunks,roots,[],"tier2");
     request.directCalls=this.#options.directCalls;
+    if(sites[0].prefix)request.callPrefix=true;
     request.countPasses=this.#measured;
     request.queueTime=true;
     const stats=this.#samples && this.#selectionStats();
@@ -2262,8 +2259,9 @@ export class PagedCpu {
       const sample = this.#note(pc, tier, path ? "path" : "joined", run, size, layout);
       if (sample?.body && entry.completions) sample.body.completions = entry.completions;
       if (sample && callers) {
-        const {visits,site,size}=callers.get(pc);
-        sample.callGroup={policy:this.#options.directCalls,target:String(b),site:String(site),size,visits};
+        const {visits,site,size,prefix}=callers.get(pc);
+        sample.callGroup={policy:this.#options.directCalls,target:String(b),site:String(site),size,visits,
+          ...(prefix && {via:String(prefix[0]),prefix:prefix.length})};
         sample.crossings=entry.crossings?.get(pc);
       }
       if (sample && layout?.traceShape) {

@@ -21,6 +21,42 @@ export function directReturnSite(code,pc,size,target,wide) {
   return site;
 }
 
+// A dispatcher crossing can start at a RET, traverse several blocks
+// of this same baseline, and only then CALL the sampled peer. Keep the
+// public entry and the actual site separate. A count ranks boundaries,
+// never proves a target or the outcome of a branch.
+export function observedCaller(code,root,target,rows,wide) {
+  const page=root&-4096n;
+  const owners=rows.filter(r=>(r.pc&-4096n)===page)
+    .sort((a,b)=>Number(a.pc-b.pc));
+  const first=owners.find(r=>r.pc===root);
+  if (!first || first.visits<4096) return;
+  let best;
+  for (const [i,item] of owners.entries()) {
+    const {pc,visits,size,branch,ret}=item;
+    if (ret || branch || visits<4096 || !size || size>64) continue;
+    const next=owners[i+1]?.pc;
+    const end=next===undefined ? code.length : Number(next-page);
+    const site=directReturnSite(code.subarray(0,end),pc,size,target,wide);
+    if (site===undefined || site===target || (site&-4096n)!==page) continue;
+    if (pc===root) return {...item,site};
+    if (root===site || (target&-4096n)===page) continue;
+    if (!best || visits>best.visits) best={...item,site};
+  }
+  if (!best || !first.size || first.size>64) return;
+  const prefix=[best.pc];
+  // Leave room for the continuation. Saturating the prefix budget
+  // merely sends an unselected branch back to the common dispatcher.
+  let left=128-first.size-best.size;
+  for(const {pc,size,visits} of owners.sort((a,b)=>b.visits-a.visits)) {
+    if (prefix.length>=32) break;
+    if (pc===root || pc===best.pc || pc===best.site || !size || size>left || visits<4096) continue;
+    prefix.push(pc);
+    left-=size;
+  }
+  return {...best,pc:root,visits:Math.min(first.visits,best.visits),prefix};
+}
+
 // A direct call can disappear from the dispatcher's crossing samples
 // when a baseline already includes its continuation. Look for a real
 // return vote inside that region. Its target names the continuation,
