@@ -524,6 +524,15 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - 객체 순회는 같은 032에서 `--caller-entry 0x9cec52,0x9b73d0,0x9cec60 --lengths 52,53,73,74,94,95,115,116,140,141,159,160 --calculation sweep --auto-passes`를 준다. 삼각형은 020에서 `--call-loop 10273072,10284075 --loop-profile LOOP --lengths 58,117,340,341,346,347,352,353 --calculation triangle --auto-passes`를 준다. LOOP은 37블록 순환을 제공한 전이 기록이다. 대상은 각각 `tier1,candidateTier2,sweep`, `tier1,candidateTier2,triangle`이다.
 - [연산 계수](../dev/pulmu-cycle-ops.mjs)는 별도 본문을 만들어 진입 함수와 로컬 헬퍼의 선언과 초기·예열 실행을 나눠 `proof.json`에 보관한다. [표본 수집](../dev/sample-pulmu-v8.mjs)은 실제 두 T1 모듈을 같은 실행에 넣는다. [보고서](../dev/report-pulmu-v8.mjs)는 V8의 단계별 코드 크기, 표본이 있는 블록의 스택 접근과 호출, 소스 위치, 같은 모듈의 나머지 함수 표본을 분리한다. `report.json`의 표본 블록별 기계어 합계를 실행 횟수로 쓰지 않는다. 기본 블록 내 소스 위치가 없는 산술은 명령 순서와 실제 피연산자를 함께 확인한다.
 
+<a id="entry-333"></a>
+
+### PE32 독립 x87 진입의 분석·설치·복구
+
+- [자동 요청](tier2/promotion/budget.mjs)은 관측한 PE32 T1 블록에서 분기, 메모리 검사, 쓰기, 두 반환 지점의 실제 실행과 남은 계산을 본다. 고정한 반환 주소나 호출 깊이는 요구하지 않는다. 같은 페이지의 다른 함수가 후보 선정에 영향을 줄 수 있으므로 [워커](tier2/specialize/function-options.mjs)는 관측을 증명에 쓰지 않는다. 단일 코드 창과 공개 PC 하나, 세대 검사와 버전이 있는 공유 모드를 확인한다.
+- [실제 컴파일](compiler/compiler.mbt)에서 [함수 CFG](tier2/trace/)를 복원한 뒤 [공통 계산 그래프](compiler/optimize/float_leaf.mbt)와 [Wasm 생성기](compiler/backend/wasm/float_leaf.mbt)를 사용한다. 열린 경로에서도 요청이 가능하다. 확인한 코드 창과 분기를 벗어나면 함수 증명은 실패한다. 독립 요청은 증명한 함수만, 열린 요청은 실패 시 원래 경로를 허용한다. 함수가 끝날 때는 현재 스택에 있는 반환 주소를 사용한다.
+- [워커와 실행 검사](../lib/tests/pulmu-moonbit.mjs)의 `a PE32 entry`, `an open x87 entry`에서 두 응답 순서, 낡은 세대, 작업량 소진, 다른 반환 주소, 중간 레이블 유지와 한 번만 설치하는 조건을 확인한다. [재생 검사](../lib/tests/pulmu-replay.mjs)의 `whole function replay`에서 참조 실행기와 두 팔의 중간 상태와 재개 결과를 대조한다.
+- [V8 입력](#entry-v8-333)을 [순환 재생기](../dev/bench-pulmu-cycle.mjs)에 주고 `--check-cuts`, 패스 완료 수집, 시간 비교를 분리한다. `022`와 `032` 모두 36·57·78·99·124·143명령 반환을 포함한다. 열린 경로의 이전 자동 선택기는 36명령 거절을 완료할 수 없어 그 비교에만 57명령부터 쓴다. 짧은 반환을 포함한 두 경로는 새 빌드에서 강제 요청과 자동 요청도 비교한다. [수치와 판정](PROGRESS.md#entry-333)은 생성·설치와 준비된 본문을 분리한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
