@@ -16,6 +16,12 @@ function cachedLookup(memory, part, tags, locks, lookup, variant) {
   return page;
 }
 
+// The trace records access kinds separately from the mapping's
+// cached read/write bits. An in-place ADD can record only WRITE.
+export function replayRights({rights,cache}) {
+  return rights | (cache & 3);
+}
+
 // Leave the first 64 KiB for the CPU frame, translation tags and 256
 // versioned stripes. Reserve the optional 4 MiB index only for PE32.
 // Rebuild every host address. Guest aliases share one backing page.
@@ -33,8 +39,9 @@ export function memoryFor(module, part, longMode, mode, trace, variant) {
   const physical = i => start + i * 4096;
   const pages = part.pages.map((_,i) => Buffer.from(memory.buffer,physical(i),4096));
   const low = direct && new Uint32Array(memory.buffer,65536,1<<20);
-  for (const [va,{index,rights,cache}] of part.map) {
-    space.map(va,BigInt(physical(index)),rights | (cache & 3));
+  for (const [va,row] of part.map) {
+    const {index,cache}=row;
+    space.map(va,BigInt(physical(index)),replayRights(row));
     if (low && cache === 7) low[Number(va >> 12n)] = physical(index) >>> 12;
   }
   const config = {space,maximum,lock:4096n,lockMask:255n*64n,versionedLocks:true,longMode};

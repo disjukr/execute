@@ -5,6 +5,7 @@ import {execFileSync} from "node:child_process";
 import {readFileSync} from "node:fs";
 import {DATA_BASES, FCW, FSW, FTW, MXCSR, PC, XMM, readFlags} from "../runtime/js/flat.mjs";
 import {sameState} from "./replay.mjs";
+import {replayRights} from "./replay-memory.mjs";
 import {fetchWindow} from "./interval.mjs";
 import {assemble, directMemory, summary} from "./cycle.mjs";
 
@@ -15,6 +16,8 @@ const calculations={
   triangle:{wide:false,lengths:[58,79,117,340,341,346,347,352,353],
     reads:{planes:4,plane:28,position:12,motion:12,objects:4,index:4,points:4,vertex:12,bound:4,cutoff:8,scale:4},
     writes:{stack:144,scratch:32}},
+  "object-call":{wide:false,lengths:[27,28],reads:{field:4},writes:{word:4,counter:4}},
+  "tls-call":{wide:true,lengths:[11],reads:{importSlot:8,teb:8,tls:8},writes:{saved:8,error:4}},
   overlap:{wide:false,lengths:[25,40,55],reads:{boxData:24,queryData:24},writes:{words:8}},
   vector:{wide:false,lengths:vectorSteps,reads:vectorInputs,writes:{args:28}},
   bounds:{wide:false,lengths:vectorSteps.flatMap(n=>[n+54,n+56]),
@@ -80,7 +83,7 @@ function addressProof(part,pages,layout) {
     imports[name]=va=>{
       const base=va&-4096n;
       const row=part.map.get(base);
-      if (!row || (row.rights&rights)!==rights || va+BigInt(size)>base+4096n)
+      if (!row || (replayRights(row)&rights)!==rights || va+BigInt(size)>base+4096n)
         throw Error("Unproven range for "+name+" at "+va.toString(16));
       const bias=BigInt(pages[row.index].byteOffset)-base;
       const host=va+bias;
@@ -226,6 +229,57 @@ function operandAt(part,pc,prefix) {
   if(!bytes || !part.map.get(base)?.immutable || !prefix.every((byte,i)=>bytes[at+i]===byte))
     throw Error("Unexpected recorded projection instruction at "+pc.toString(16));
   return BigInt(bytes.readUInt32LE(at+prefix.length));
+}
+
+// Diagnostic templates cover one complete CALL, RET and result
+// branch. Match the instructions, then read relocation operands
+// from this immutable image, never from another run's addresses.
+function indirectLayout({part,windows,head,site,consumer,via,chain},tls) {
+  const expect=(pc,pattern)=>{
+    const base=pc&-4096n,bytes=fetchWindow(part,base),i=Number(pc-base);
+    if (!part.map.get(base)?.immutable || !bytes ||
+        bytes.subarray(i,i+pattern.length/2).toString("hex")!==pattern)
+      throw Error("Unexpected indirect call sequence at "+pc.toString(16));
+  };
+  const spec=[];
+  const binding=(name,n,type="i64")=>spec.push("(global $"+name+" "+type+" ("+type+".const "+n+"))");
+  const word=(name,n)=>binding(name,n,"i32");
+  const first=consumer===head+36n;
+  const length=tls?11:first?28:27;
+  if (via!==undefined || chain || consumer!==head+(tls?8n:first?36n:34n) ||
+      windows.some(({lengths,entry,before})=>lengths.length!==1 || lengths[0]!==length ||
+        part.pcs[entry]!==head || part.pcs[entry+(tls?2:length-16)]!==site ||
+        part.pcs[entry+length-2]!==consumer ||
+        (!tls && before.subarray(DATA_BASES,DATA_BASES+4).some(Boolean))))
+    throw Error("Expected a single indirect call through the result branch");
+  if (tls) {
+    const delta=operandAt(part,head,[0x8b,0xc8,0xff,0x15]);
+    expect(site,"65488b042530000000c740680000000083f93f770b89c9488b84c880140000c3");
+    expect(consumer,"4885c07418");
+    binding("slot",BigInt.asUintN(64,consumer+BigInt.asIntN(32,delta)));
+    binding("callee",site);
+    binding("ret",consumer);
+    binding("nonzero",consumer+5n);
+    binding("zero",consumer+29n);
+  } else {
+    expect(head,first?"8b30":"8b08");
+    binding("low",operandAt(part,head+2n,[0x83,0x05]));
+    expect(head+8n,first?"018b068b4010":"018b118b5210");
+    binding("high",operandAt(part,head+14n,[0x83,0x15]));
+    expect(head+20n,first?"008d4c2420518d54242c52558bceffd0":"008d44241c508d44242c5056ffd2");
+    expect(site,"8b51048b44240483ec083b500475658b51243b5024755d");
+    expect(site+0x74n,"8b5424148b442410c70201000000c7000000000083c408c20c00");
+    expect(consumer,first?"837c242000752f":"837c241c000f84ac000000");
+    word("callee",site);
+    word("ret",consumer);
+    word("out",first?32:28);
+    word("saveESI",Number(first));
+    binding("zero",consumer+(first?7n:183n));
+    binding("nonzero",consumer+(first?54n:11n));
+    binding("cost",length);
+    spec.push(source("sub32"));
+  }
+  return spec;
 }
 
 function projectionLayout(part,head) {
@@ -387,6 +441,7 @@ function compute(context,name,layout,file,exposure) {
   const spec=[];
   const body=name==="field"?fieldLayout(context,spec):face?projectedFace():
     exposure?publication(source(name),exposure.flags,exposure.late):source(name,consumer,atCall,!!context.chain);
+  if (name==="object-call" || name==="tls-call") spec.push(...indirectLayout(context,name==="tls-call"));
   if (face) spec.push(...projectionLayout(part,head));
   if (name==="overlap") {
     const {consumer}=context;

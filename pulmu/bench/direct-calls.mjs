@@ -226,13 +226,17 @@ function recordedLeafVotes(part,desc,target) {
   return votes;
 }
 
-export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,chain,prepared=false,modes=["dispatch","call","return","values"],cuts=false,save}={}) {
+export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,chain,indirect=false,prepared=false,modes=["dispatch","call","return","values"],cuts=false,save}={}) {
   const {module,part,wide,mode,desc,windows}=ctx;
   const origin=page(target);
   const reference=bind(module,part,wide,-1,desc,false,mode);
   const {maximum}=reference;
   const compile=createPulmuOptimizer(module);
   const job=request(part,wide,maximum,[target,...callers,...prefix]);
+  if(indirect) {
+    check(!chain && !shared && !prefix.length && callers.length===1,"Expected one indirect call");
+    job.indirectCall=true;
+  }
   if(chain)job.callChain=true;
   if (prefix.length) {
     check(callers.length===1,"A prefix has exactly one dispatch root");
@@ -259,7 +263,9 @@ export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,c
     return [directCalls,compile(request),request];
   });
   for(const [name,body] of groups)
-    check(body.module && body.starts.length===1+2*callers.length,"Unproved group "+name);
+    check(body.module && body.starts.length===1+2*callers.length &&
+      (!indirect || validPulmuCallResult({...job,directCalls:name},body.module,body.starts)),
+      "Unproved group "+name);
   const entries=groups[0][1].starts;
   check(groups.every(([,body])=>body.starts.every((pc,i)=>pc===entries[i])),"Different call sites");
   const pcs=entries.map(delta=>BigInt.asUintN(wide?64:32,origin+delta));
@@ -393,7 +399,7 @@ export function callGaps(timings,results,reference) {
 // A recorded CALL and its matching RET must both be present. The
 // consumer length is supplied separately so an adjacent unrelated
 // call cannot be counted as part of this callee.
-function callIntervals(part,events,caller,via,target,consumer,tail) {
+function callIntervals(part,events,caller,via,target,consumer,tail,kind="call") {
   const ranges=[],extended=via!==undefined;
   let entry=-1,inside=false,armed=false,leaf;
   for(let i=0;i<part.retired;++i) {
@@ -406,7 +412,7 @@ function callIntervals(part,events,caller,via,target,consumer,tail) {
       armed=true;
     }
     if(type==="call" || type==="indirectCall") {
-      if(inside || type!=="call" || part.pcs[i+1]!==target)entry=-1;
+      if(inside || type!==kind || part.pcs[i+1]!==target)entry=-1;
       else {inside=true;leaf=i+1;}
     } else if(type==="return" && inside) {
       const end=i+1+tail;
@@ -480,13 +486,15 @@ export function benchCalls(module,sample,{caller,target,consumer,via,shareWith,s
   if(extended)check(page(via)===page(caller) && via!==caller && page(target)!==page(caller),
     "The interior caller belongs to the original dispatch page");
   const events=new Map(desc.events);
-  const {chain}=options;
+  const {chain,indirect}=options;
+  if(indirect)check(!extended && !chain && shareWith===undefined && shareReturn===undefined,
+    "A predicted call needs a single sending block");
   if(chain)check(!extended && shareWith===undefined && shareReturn===undefined &&
     !options.leafOnly && options.abi===undefined && chain.middle===caller &&
     new Set([caller,target,consumer,chain.outer,chain.returnPC]).size===5,
     "A chain requires five distinct entries and a fixed two-level comparison");
   const intervals=chain?chainIntervals(part,events,chain.outer,caller,target,consumer,chain.returnPC,tail)
-    :callIntervals(part,events,caller,via,target,consumer,tail);
+    :callIntervals(part,events,caller,via,target,consumer,tail,indirect?"indirectCall":"call");
   const {prefix}=intervals;
   const select=ranges=>options.leafOnly?ranges.map(({leaf,end})=>({
     entry:leaf,end:end-tail,lengths:[end-tail-leaf],
@@ -556,6 +564,7 @@ export function benchCalls(module,sample,{caller,target,consumer,via,shareWith,s
       sharedBinding:shared?.binding,origin:page(target)}});
   return {trips:timing.trips,pcs:groups.pcs,orders:timing.orders,inspection,
     ...(options.leafOnly && {leafOnly:true}),
+    ...(indirect && {indirect:true}),
     ...(chain && {chain:{outer:hex(chain.outer),returnPC:hex(chain.returnPC)}}),
     ...(extended && {prefix:prefix.map(hex)}),
     ...(shared && {sharedPcs:groups.sharedPcs.map(hex)}),
