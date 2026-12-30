@@ -514,6 +514,16 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - 읽고 있는 매핑의 수명이 끝나거나 처음 진입할 때 이전 범위는 무효다. 유효 범위를 통과해도 값과 동기화 세대는 새로 읽고, 버전이 일치해야만 반영한다. [실행 검사](../lib/tests/pulmu-replay.mjs)의 `count-intervals`에서 캐시가 비었을 때와 상주 페이지, 쓰기 바로 앞·뒤, 한 바이트 겹침, CALL에 의한 입력 변경, 4GiB를 지나 0번 페이지로 이동하는 경우를 검사한다. 공유 경합과 재매핑은 같은 검사의 `verifyReadStripes`와 `verifySecondRead`에서 확인한다.
 - [순환 재생](../dev/bench-pulmu-cycle.mjs)에서 `--cycle-baseline feasible --cycle-pass intervals`로 비교한다. `--check-cuts`와 `--count-functions --count-mappings`는 각각 별도 실행한다. [실측](PROGRESS.md#mapping-interval-331) 후 자동 선택에서는 제외했다.
 
+<a id="entry-v8-333"></a>
+
+### 독립 함수와 호출자의 V8 기계어 비교
+
+[실행기](../dev/profile-pulmu-cycle.mjs)에 출력 폴더와 대상, `--` 뒤에 [재생기](../dev/bench-pulmu-cycle.mjs) 옵션을 준다. 예를 들어 `node dev/profile-pulmu-cycle.mjs OUT --targets tier1,tier2,candidateTier2,vector --ms 13200 -- --runtime DIR --limit 128 --memory shared --page-call 0x9b73d0,0x9b74ac,0x9b757e --lengths 36,57,78,99,124,143 --calculation vector --auto-passes SEGMENTS/032.json`은 [독립 진입](PROGRESS.md#entry-v8-333) 비교다.
+
+- 벡터의 첫 거절 분기는 `--lengths 36`으로 한정한다. 기존 생성기를 강제하려면 `--auto-passes`를 `--float-functions`로 바꾼다. 열린 전이에 강제한 함수와 자동 요청을 대조할 때는 자동 옵션에 `--leaf-site 0x569a92 --loop-profile PROFILE --function-baseline`을 더한다. PROFILE은 이 호출자가 있는 PE32 실행의 `pulmu.json`이다.
+- 객체 순회는 같은 032에서 `--caller-entry 0x9cec52,0x9b73d0,0x9cec60 --lengths 52,53,73,74,94,95,115,116,140,141,159,160 --calculation sweep --auto-passes`를 준다. 삼각형은 020에서 `--call-loop 10273072,10284075 --loop-profile LOOP --lengths 58,117,340,341,346,347,352,353 --calculation triangle --auto-passes`를 준다. LOOP은 37블록 순환을 제공한 전이 기록이다. 대상은 각각 `tier1,candidateTier2,sweep`, `tier1,candidateTier2,triangle`이다.
+- [연산 계수](../dev/pulmu-cycle-ops.mjs)는 별도 본문을 만들어 진입 함수와 로컬 헬퍼의 선언과 초기·예열 실행을 나눠 `proof.json`에 보관한다. [표본 수집](../dev/sample-pulmu-v8.mjs)은 실제 두 T1 모듈을 같은 실행에 넣는다. [보고서](../dev/report-pulmu-v8.mjs)는 V8의 단계별 코드 크기, 표본이 있는 블록의 스택 접근과 호출, 소스 위치, 같은 모듈의 나머지 함수 표본을 분리한다. `report.json`의 표본 블록별 기계어 합계를 실행 횟수로 쓰지 않는다. 기본 블록 내 소스 위치가 없는 산술은 명령 순서와 실제 피연산자를 함께 확인한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
