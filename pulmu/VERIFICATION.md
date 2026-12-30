@@ -391,6 +391,14 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [경로 설치](runtime/js/paged.mjs)에서 열린 경로의 첫 블록 직후 기존 T1의 다른 공개 진입점으로 나가면 [간선 표본](runtime/dispatch/account.mbt)을 사용한다. 같은 이탈 길이와 목적지가 8회 연속이고 기존 코드와 소유자가 그대로이며 T2에 없는 경로일 때만 원래 진입을 복원한다. 닫힌 순환과 첫 블록보다 길게 실행한 경로는 대상에서 제외한다.
 - [실행 검사](../lib/tests/pulmu-moonbit.mjs)의 `an open path`는 i386과 AMD64에서 같은 초기 상태와 분기 변경으로 기존 정책과 자동 복원을 비교한다. `first-block exit votes`는 확인 길이·목적지·바인딩·추적 유무를 바꾼다. 짧은 순환은 `short recurring head`와 [표본 단위 검사](tier2/promotion/trial_test.mbt)에서 주소·표본 길이·대상 변경을 대조한다.
 
+<a id="pass-evidence"></a>
+
+### 실행 표본과 다음 선택
+
+- [경로별 근거](tier2/promotion/feedback.mjs)는 제안 시점의 시작 오프셋·상대 목적지·입력 페이지 키·공개 후보 순서·분기 방향을 대조한다. 페이지당 최대 16건이다. 이력은 스케줄링에만 쓰며 코드 설치의 근거로 쓸 수 없다. 실제 복구가 앞의 실행 표본보다 우선한다.
+- [분석 비용](tier2/promotion/budget.mjs)에서 손해를 본 구성의 실행량이 두 배 미만이면 추가 패스를 보류하거나 현행 본문을 유지한다. 짧은 실제 예산이나 일시적 가드 한 번은 손해 판정에서 제외한다. 표본에서 준비·복구 비용을 회수하고 성공 횟수가 더 많으면 [같은 워커 우선순위](runtime/js/scheduler.mjs) 안에서 1ms까지 앞당길 수 있다. 기존 8ms 상한·실행량·예상 절감액은 유지한다.
+- [워커 검사](../lib/tests/pulmu-workers.mjs)의 `private feedback`, `a paid private version`, [실행 검사](../lib/tests/pulmu-moonbit.mjs)의 `private trials report`와 `an open path`가 양방향 재평가와 실제 프레임, 메모리, 복원을 대조한다. 추적의 `passRequested`, `passResponses`, `passLinked`와 대기·워커·연결 시간은 CPU 구독별 누적값이다. 공유 작업의 총 CPU 시간은 스케줄러의 작업별 결과와 구분한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
