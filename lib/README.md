@@ -58,10 +58,13 @@ background workers compile frequently visited blocks. A process can also
 use precompiled DLL pages when their complete instruction bytes match.
 All four tiers share the same guest registers and Memory64 mappings.
 
-Set `tier2={false}` on `ExecuteDesktop` to disable automatic promotion
-from baseline code to the optimizing JIT. The experimental `tier2="loop"`
-setting limits promotion to sampled PE32 call loops. Both settings keep
-baseline compilation and bundled DLL packs active. Pass `onPulmu` separately
+By default, Tier 2 selects a specialization for each hot path
+(`tier2="auto"`). It keeps the baseline when the predicted benefit
+does not cover the cost. Pass `tier2={true}` to use page promotion,
+`tier2="paths"` to use observed paths without automatic pass selection,
+or `tier2="loop"` for sampled PE32 call loops only. Pass
+`tier2={false}` to disable promotion. All settings keep baseline
+compilation and bundled DLL packs active. Pass `onPulmu` separately
 to collect compiler jobs, pack reads and per-thread instruction counters.
 
 The optional `execute-pulmu-pages` IndexedDB database stores profiles

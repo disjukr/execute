@@ -74,7 +74,7 @@ export interface ExecuteDesktopProps {
   muted?: boolean;
   /** Pace D3D9 beyond a frame budget in ms. PE32 auto-detects sustained slow rendering. False keeps wall time. */
   d3d9FrameBudgetMs?: number | false;
-  /** Enable page promotion (default), disable it or try measured paths on both ISAs or PE32 call loops. */
+  /** Select passes per path (default), force page promotion (true), test paths or PE32 loops, or disable promotion (false). */
   tier2?: boolean | "loop" | "paths" | "auto";
   /** Opt in to compiler timings and per-thread instruction counters. */
   onPulmu?: (event: import("./launch").PulmuEvent) => void;

@@ -245,9 +245,10 @@ node lib/tests/check.mjs build/windows-tests
 
 The Windows launchers use [Pulmu](../pulmu/README.md) for both PE32
 and AMD64 programs. By default the generated interpreter starts
-execution, the worker pool compiles baseline code, and the runtime can
-promote hot paths. Verified DLL pages can run as soon as they arrive.
-Use `--no-tier2` to disable promotion while keeping baseline compilation
+execution, the worker pool compiles baseline code, and Tier 2 selects
+optimizations per path. Verified DLL pages can run as soon as they arrive.
+Use `--tier2` for explicit page promotion or `--no-tier2` to disable
+promotion while keeping baseline compilation
 and bundled DLLs active. The [Helltaker launcher](#helltaker-on-direct3d-11)
 also supports isolated tests without packs.
 
