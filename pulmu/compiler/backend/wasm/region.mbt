@@ -820,32 +820,6 @@ pub fn emit(
     } else if group.mode == 4 {
       group.pick_argument(blocks)
     }
-    for i, block in group.members {
-      group.current = i
-      let piece = if i == 0 && !group.prefix.is_empty() {
-        group.prefix
-      } else {
-        [block]
-      }
-      let _ = emit(
-        piece,
-        maximum,
-        optimize=true,
-        epoch_global~,
-        outline=true,
-        deopt=true,
-        image~,
-        shared~,
-        versioned~,
-        paged~,
-        relocate~,
-        call_group~,
-      )
-      if group.pieces.length() != i + 1 {
-        return b""
-      }
-    }
-    group.current = -1
   }
   let preferred = if outline &&
     deopt &&
@@ -1195,6 +1169,64 @@ pub fn emit(
     stripes~,
     probe=outline && stripes is (Pair | Window),
   )
+  // Use the PE32 stack group only when its fast arm can probe the
+  // private low index. Keep ordinary scalar moves in smaller modules.
+  let group_reads = short_access &&
+    (versioned || !shared) &&
+    (!pe32 || !shared || (c.leased && !batch && series is None))
+  let group_stores = group_reads && !mapped && series is None
+  fn plan_parts() {
+    @specialize.specialize(
+      blocks,
+      reuse~,
+      grouped=short_access,
+      group_reads~,
+      group_stores~,
+    )
+  }
+  // A private signature must cover every result before either
+  // endpoint is emitted, including a zero-work guard exit.
+  let early = if call_group is Some(group) &&
+    group.current < 0 &&
+    group.mode >= 6 &&
+    optimize &&
+    paged &&
+    deopt &&
+    loop_edges is None {
+    let parts = plan_parts()
+    group.return_flags(blocks, parts.map(p => p.parts))
+    Some(parts)
+  } else {
+    None
+  }
+  if call_group is Some(group) && group.current < 0 {
+    for i, block in group.members {
+      group.current = i
+      let piece = if i == 0 && !group.prefix.is_empty() {
+        group.prefix
+      } else {
+        [block]
+      }
+      let _ = emit(
+        piece,
+        maximum,
+        optimize=true,
+        epoch_global~,
+        outline=true,
+        deopt=true,
+        image~,
+        shared~,
+        versioned~,
+        paged~,
+        relocate~,
+        call_group~,
+      )
+      if group.pieces.length() != i + 1 {
+        return b""
+      }
+    }
+    group.current = -1
+  }
   c.private_inputs()
   c.get(BUDGET)
   c.set(FUEL)
@@ -1381,25 +1413,13 @@ pub fn emit(
   if span is Some((base, extent)) {
     c.record_page(base, extent, looping)
   }
-  // Use the PE32 stack group only when its fast arm can probe the
-  // private low index. Keep ordinary scalar moves in smaller modules.
-  let group_reads = short_access &&
-    (versioned || !shared) &&
-    (!pe32 || !shared || (c.leased && !batch && series is None))
-  let group_stores = group_reads && !mapped && series is None
   if measure is Some(mark) {
     mark(3, 0)
   }
-  let plans = if optimize && paged && deopt {
-    Some(
-      @specialize.specialize(
-        blocks,
-        reuse~,
-        grouped=short_access,
-        group_reads~,
-        group_stores~,
-      ),
-    )
+  let plans = if early is Some(_) {
+    early
+  } else if optimize && paged && deopt {
+    Some(plan_parts())
   } else {
     None
   }
@@ -2445,6 +2465,14 @@ pub fn emit(
             branch = plan.branches[index]
           }
           plan.flags[index][i]
+        } else if c.role is Private({ delayed: Some(delayed), .. }) &&
+          !cycle &&
+          scan is None &&
+          compare is None &&
+          combined is None &&
+          record is None &&
+          motion is None {
+          delayed.plans.get((index, i))
         } else {
           None
         }
@@ -2487,7 +2515,8 @@ pub fn emit(
           grouped_reads=fragment.grouped_reads,
           grouped_stores=fragment.grouped_stores,
           remember_store=repeated is Some(_),
-          flags=if region is None &&
+          flags=if deferred is None &&
+            region is None &&
             short_access &&
             !cycle &&
             series is None &&

@@ -176,6 +176,22 @@ fn delayed_flags(
   used : FixedArray[Bool],
   covered~ : Bool = false,
 ) -> DeferredFlags? {
+  split_flags(s, slot => !used[after.slots[slot]], covered~)
+}
+
+///|
+/// Reuse the normal SSA recovery graph across a private function
+/// boundary. The mask excludes every incoming bit the consumer uses.
+pub fn defer_return_flags(s : @ir.Step, mask : Int32) -> DeferredFlags? {
+  split_flags(s, slot => (mask & (1 << slot)) != 0, covered=false)
+}
+
+///|
+fn split_flags(
+  s : @ir.Step,
+  defer_bit : (Int32) -> Bool,
+  covered~ : Bool,
+) -> DeferredFlags? {
   guard !s.barrier &&
     s.event is None &&
     (covered || s.stores.is_empty()) &&
@@ -185,7 +201,7 @@ fn delayed_flags(
   let live = []
   let late = []
   for pair in s.writes {
-    if arithmetic_flag(pair.0) && !used[after.slots[pair.0]] {
+    if arithmetic_flag(pair.0) && defer_bit(pair.0) {
       late.push(pair)
     } else {
       live.push(pair)

@@ -5,17 +5,20 @@
 /// explicitly merges the previous value for high/low byte and word
 /// writes. A 32-bit write in long mode needs no such merge. Keep all
 /// source reads before the simultaneous writes of one instruction.
-fn call_use_def(block : @cfg.Block) -> (Int32, Int32) {
+fn call_use_def(block : @cfg.Block, flags~ : Bool) -> (Int32, Int32) {
+  fn eligible(id : Int32) -> Bool {
+    (id >= 0 && id < @ir.PC) || (flags && id >= @ir.CF && id <= @ir.OF)
+  }
   let mut read = 0
   let mut changed = 0
   for step in block.steps {
     step.each_input(id => {
-      if id >= 0 && id < @ir.PC {
+      if eligible(id) {
         read = read | ((1 << id) & changed.lnot())
       }
     })
     for (slot, value) in step.writes {
-      if slot < @ir.PC && value != slot {
+      if eligible(slot) && value != slot {
         changed = changed | (1 << slot)
       }
     }
@@ -29,10 +32,13 @@ fn call_use_def(block : @cfg.Block) -> (Int32, Int32) {
 /// incoming value. In particular a loop's second trip must never kill
 /// a use on its first trip. Faults and budget exits are handled by the
 /// private epilogue, independently of this normal-edge analysis.
-fn call_liveness(blocks : Array[@cfg.Block]) -> (Int32, Array[Int32]) {
+fn call_liveness(
+  blocks : Array[@cfg.Block],
+  flags~ : Bool = false,
+) -> (Int32, Array[Int32]) {
   let n = blocks.length()
   let labels = Map([])
-  let facts = blocks.map(call_use_def)
+  let facts = blocks.map(b => call_use_def(b, flags~))
   let live = FixedArray::make(n, 0)
   let dirty = FixedArray::make(n, 0)
   let exits = []
@@ -77,25 +83,35 @@ priv struct CallSignature {
   results : Array[Int32]
   incoming : Int32
   outgoing : Int32
+  mut delayed : ReturnedFlags?
+  mut overwrite : Int32
 }
 
 ///|
 fn CallSignature::new(incoming : Int32, outgoing : Int32) -> CallSignature {
   fn slots(mask : Int32) -> Array[Int32] {
     let ids = []
-    for i in 0..<@ir.PC {
+    for i in 0..<(@ir.OF + 1) {
       if (mask & (1 << i)) != 0 {
         ids.push(i)
       }
     }
     ids
   }
-  { inputs: slots(incoming), results: slots(outgoing), incoming, outgoing, }
+  {
+    inputs: slots(incoming),
+    results: slots(outgoing),
+    incoming,
+    outgoing,
+    delayed: None,
+    overwrite: 0,
+  }
 }
 
 ///|
 fn CallGroup::plan_values(group : CallGroup, body : Array[@cfg.Block]) -> Unit {
-  let (read, exits) = call_liveness(body)
+  let flags = group.mode >= 6
+  let (read, exits) = call_liveness(body, flags~)
   let mut changed = 0
   for mask in exits {
     changed = changed | mask
@@ -104,10 +120,10 @@ fn CallGroup::plan_values(group : CallGroup, body : Array[@cfg.Block]) -> Unit {
   let mut needed = 0
   let uses = []
   for b in group.prefix {
-    produced = produced | call_use_def(b).1
+    produced = produced | call_use_def(b, flags~).1
   }
   for i, b in group.members {
-    let (consumed, defined) = call_use_def(b)
+    let (consumed, defined) = call_use_def(b, flags~)
     if (i & 1) == 0 {
       produced = produced | defined
     } else {

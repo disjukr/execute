@@ -174,6 +174,9 @@ fn Code::group_edge(
     c.set(VALUE)
     c.set(VALUE + @ir.SP)
   }
+  if group.mode >= 6 && destination >= 0 {
+    c.check_overwrite(group, destination, results)
+  }
   let collected = if group.mode >= 5 && destination < 0 {
     c.collect_results(group.signature(-1))
   } else {
@@ -209,6 +212,7 @@ fn Code::group_call(c : Code, group : CallGroup) -> Unit {
     // its generation. Publish the state returned by the callee.
     if group.mode >= 5 {
       c.publish_results(group.signature(-1), results, 0)
+      c.restore_return_flags(group.signature(-1), results)
     } else {
       c.save(@ir.SP, VALUE + @ir.SP)
       c.save(0, VALUE)
@@ -311,9 +315,7 @@ fn CallGroup::entry(
     }
   }
   if group.mode >= 5 {
-    code.op(1)
-    code.uint(group.signature(-1).results.length().max(1))
-    code.op(0x7e)
+    code.next_local = 5 + group.signature(-1).return_words().max(1)
   } else if values {
     code.raw(b"\x01\x02\x7e")
   } else {
@@ -350,5 +352,14 @@ fn CallGroup::entry(
   }
   invoke(callee)
   code.op(0x0b)
-  code
+  if group.mode >= 5 {
+    let wrapper = Code::new()
+    wrapper.op(1)
+    wrapper.uint(code.next_local - 5)
+    wrapper.op(0x7e)
+    wrapper.bytes.append(code.bytes)
+    wrapper
+  } else {
+    code
+  }
 }

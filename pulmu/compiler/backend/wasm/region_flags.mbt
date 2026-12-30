@@ -17,7 +17,10 @@ fn Code::discard_flags(c : Code, id : Int32) -> Unit {
 /// has completed. Capture the old register values before a parallel
 /// assignment can overwrite them. Identical exit programs share code.
 fn Code::delay_flags(c : Code, plan : @optimize.DeferredFlags) -> Unit {
-  let cases = c.recipes.unwrap()
+  let cases = match c.role {
+    Private({ delayed: Some(flags), .. }) => flags.programs
+    _ => c.recipes.unwrap()
+  }
   let mut tag = 0
   for i, existing in cases {
     if existing == plan.recover {

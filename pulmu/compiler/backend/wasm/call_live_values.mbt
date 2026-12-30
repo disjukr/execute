@@ -19,9 +19,9 @@ fn Code::call_type(c : Code, sig : CallSignature) -> Unit {
   for _ in 0..<Private(sig).parameters() {
     c.op(0x7e)
   }
-  c.uint(1 + sig.results.length())
+  c.uint(1 + sig.return_words())
   c.op(0x7e)
-  for _ in sig.results {
+  for _ in 0..<sig.return_words() {
     c.op(0x7e)
   }
 }
@@ -55,6 +55,12 @@ fn Code::live_results(c : Code, sig : CallSignature) -> Unit {
   for slot in sig.results {
     c.get(VALUE + slot)
   }
+  if sig.delayed is Some(flags) {
+    c.get(FLAG_TAG)
+    for i in 0..<flags.captures {
+      c.get(FLAG_COPY + i)
+    }
+  }
 }
 
 ///|
@@ -63,8 +69,8 @@ fn Code::live_results(c : Code, sig : CallSignature) -> Unit {
 /// Never let that allocation policy cause a premature frame store.
 fn Code::collect_results(c : Code, sig : CallSignature) -> Int32 {
   let base = c.next_local
-  c.next_local += sig.results.length()
-  for i = sig.results.length() - 1; i >= 0; i = i - 1 {
+  c.next_local += sig.return_words()
+  for i = sig.return_words() - 1; i >= 0; i = i - 1 {
     c.with_index(0x21, base + i)
   }
   base
@@ -138,10 +144,11 @@ fn Code::invoke_private(c : Code, sig : CallSignature, index : Int32) -> Unit {
     c.mem(0x29, 3, slot * 8)
   })
   c.with_index(0x10, index)
-  for i = sig.results.length() - 1; i >= 0; i = i - 1 {
+  for i = sig.return_words() - 1; i >= 0; i = i - 1 {
     c.with_index(0x21, 5 + i)
   }
   c.publish_results(sig, 5, 0)
+  c.restore_return_flags(sig, 5)
 }
 
 ///|
@@ -149,12 +156,31 @@ fn Code::invoke_private(c : Code, sig : CallSignature, index : Int32) -> Unit {
 /// No guest code, absolute addresses or execution counts are stored.
 fn Code::call_contract(m : Code, group : CallGroup) -> Unit {
   m.op(0)
-  m.uint(11 + 4 * group.signatures.length())
-  m.raw(b"\x09pulmu:abi\x01")
+  let flags = group.mode >= 6
+  let size = if flags {
+    13 + 6 * group.signatures.length()
+  } else {
+    11 + 4 * group.signatures.length()
+  }
+  m.uint(size)
+  m.raw(b"\x09pulmu:abi")
+  m.op(if flags { 2 } else { 1 })
   for sig in group.signatures {
     for mask in [sig.incoming, sig.outgoing] {
       m.op(mask & 255)
       m.op((mask >> 8) & 255)
+      if flags {
+        m.op(mask >> @ir.CF)
+      }
+    }
+  }
+  if flags {
+    match group.signature(-1).delayed {
+      Some(f) => {
+        m.op(f.captures)
+        m.op(f.programs.length())
+      }
+      None => m.raw(b"\x00\x00")
     }
   }
 }

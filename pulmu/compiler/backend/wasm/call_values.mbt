@@ -25,9 +25,9 @@ fn Code::private_entry(c : Code) -> Bool {
 fn Code::forwarded(c : Code, slot : Int32) -> Bool {
   match c.role {
     Ordinary => false
-    Sending(mask) => slot < @ir.PC && (mask & (1 << slot)) != 0
+    Sending(mask) => slot <= @ir.OF && (mask & (1 << slot)) != 0
     Private(sig) =>
-      slot < @ir.PC && ((sig.incoming | sig.outgoing) & (1 << slot)) != 0
+      slot <= @ir.OF && ((sig.incoming | sig.outgoing) & (1 << slot)) != 0
     Sender(reg) => slot == @ir.SP || slot == reg
     Recipient(reg) => slot == @ir.SP || slot == reg || slot == 0
     Consumer => slot == @ir.SP || slot == 0

@@ -367,7 +367,7 @@ pub fn compile(
   let mut prefix = []
   let mut aliases = []
   let members = if transfer >= 1 &&
-    transfer <= 5 &&
+    transfer <= 6 &&
     !requested &&
     regional &&
     tier == 2 &&

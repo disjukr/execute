@@ -7,7 +7,7 @@ import {join} from "node:path";
 import {studyModes} from "./pulmu-reuse.mjs";
 import {tier1Assets} from "./pulmu-live.mjs";
 
-const callModes=new Map([["auto-call","call"],["auto-return","return"],["auto-values","values"],["auto-share","values"],["auto-live","live"],["auto-live-share","live"]]);
+const callModes=new Map([["auto-call","call"],["auto-return","return"],["auto-values","values"],["auto-share","values"],["auto-live","live"],["auto-live-share","live"],["auto-flags","flags"],["auto-flags-share","flags"]]);
 export const cpuModes=["tier0","sync","module","worker","loop","paths","auto","promote","aot","full","desktop","profile","profile-aot",...callModes.keys(),...studyModes];
 
 // Rotate a balanced Latin square. For an odd number of engines the
@@ -83,7 +83,7 @@ export function prepareEngine(spec) {
     const entry="const jit = {";
     if (src.split(entry).length!==2 || !readFileSync(file("run.js"),"utf8").includes("options.jit?.directCalls"))
       throw Error("Runtime lacks direct-call experiments");
-    const share=mode==="auto-share" || mode==="auto-live-share";
+    const share=mode.endsWith("-share");
     if (share && !readFileSync(file("run.js"),"utf8").includes("options.jit?.shareCallers"))
       throw Error("Runtime lacks shared direct-call entries");
     const experiment=" directCalls:"+JSON.stringify(callModes.get(mode))+","+(share?" shareCallers:true,":"");
