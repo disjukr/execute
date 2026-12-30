@@ -287,7 +287,7 @@ function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret,arrayW
     const offset=Number(head-base);
     const automatic=passes.autoPasses && name==="tier2";
     // A private loop uses a root ordinal, including at nonzero RVA.
-    const privateLoop=automatic && {
+    const privateLoop=automatic && !pair && {
       passPlan:{version:1,budget:"loop",reason:"recorded-backedge"},loopBody:true,
       countPasses:passes.countPasses,
       windows:[{delta:0n,length:bytes.length}],edges:[],atomicEpoch:true,
@@ -299,6 +299,8 @@ function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret,arrayW
         ...(name==="tier1"?{advice:"returns"}:transfer)}),
       ...(pair && !fixed && (name==="tier1"?pair.baseline:pair.path)),
       ...privateLoop,
+      ...(pair && automatic && {passPlan:{version:1,budget:wide?"path":"extended",reason:"recorded-return"},
+        countPasses:passes.countPasses}),
       ...(fixed && {windows:[{delta:0n,length:bytes.length}],edges:[],atomicEpoch:true})});
     check(result.module && result.starts.includes(fixed || automatic || (pair && name==="tier2")?head-base:offset),"Cannot compile page entry");
     const {module:body,wasmBytes:size,compileMs,metrics,wasm}=result;
@@ -329,10 +331,10 @@ function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret,arrayW
     return {name,wasm,prepare,bindings,leafPath,precisePrefixes,
       info:{...(precisePrefixes ? {precisePath:leafPath} : leafPath && {leafPath}),blocks:metrics.blocks,bytes:size,sha256:digest(wasm),compileMs,emitMs:metrics.emitMs,wasmMs:metrics.browserMs,
         ...(arrayWalks && {arrayLoops:metrics.arrayLoops}),
-        ...(passes.fpFunctions && {floatLeaves:metrics.floatLeaves,leafExits:metrics.leafExits,leafChecks:metrics.leafChecks,
+        ...((passes.fpFunctions || (pair && result.selection)) && {floatLeaves:metrics.floatLeaves,leafExits:metrics.leafExits,leafChecks:metrics.leafChecks,
           forwardedLoads:metrics.forwardedLoads,reusedLoads:metrics.reusedLoads}),
         ...(result.selection && {selection:result.selection}),
-        ...((passes.loopBodies || result.selection) && {loopBodies:metrics.loopBodies,forwardedLoads:metrics.forwardedLoads,deadStores:metrics.deadStores,
+        ...((passes.loopBodies || (!pair && result.selection)) && {loopBodies:metrics.loopBodies,forwardedLoads:metrics.forwardedLoads,deadStores:metrics.deadStores,
           reusedLoads:metrics.reusedLoads,hoisted:metrics.hoisted,loopPacks:metrics.loopPacks})}};
   }
   const variants=["tier1","tier2","fixed"].map(build);
@@ -567,7 +569,7 @@ export function compareCycles(rows,windows,{rounds,repeats,warmup}) {
 }
 
 export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode="exclusive",limit=128,rounds=12,repeats=32,warmup=16,
-  extra,costs,save,inspect,probe,compare,autoPasses=false,autoBaseline=false,countPasses=false,arrayWalks=false,byteFills=false,frameCells=false,deferTags=false,loopBodies=false,loopBaseline=false,fixedLengths,pageProfile,leafProfile,leafSite,floatArms=false,fpFunctions=false,inlineBaseline=false,callerEntry,calleeEntry,nestedEntry,checkpoints=false}={}) {
+  extra,costs,save,inspect,probe,compare,autoPasses=false,autoBaseline=false,functionBaseline=false,countPasses=false,arrayWalks=false,byteFills=false,frameCells=false,deferTags=false,loopBodies=false,loopBaseline=false,fixedLengths,pageProfile,leafProfile,leafSite,floatArms=false,fpFunctions=false,inlineBaseline=false,callerEntry,calleeEntry,nestedEntry,checkpoints=false}={}) {
   check(fixedLengths===undefined || (groups && Array.isArray(fixedLengths) && fixedLengths.length>0 &&
     fixedLengths.every(n=>Number.isSafeInteger(n) && n>=1 && n<=512)),"Expected fixed lengths on a call loop");
   check(!(frameCells || deferTags) || (compare && pageLoop===undefined && (!pageCall || leafProfile)),
@@ -599,9 +601,11 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
     "Count automatic commits separately from timing");
   check(!autoBaseline || (autoPasses && !inlineBaseline && !loopBaseline),
     "Use the same automatic policy on both sides of a compiler comparison");
-  check(!autoPasses || (compare && !pageCall && (pageLoop===undefined || pageProfile) && !fpFunctions && !loopBodies &&
+  check(!functionBaseline || (autoPasses && !autoBaseline && pageCall && leafProfile),
+    "Compare the forced function with an automatic profiled leaf");
+  check(!autoPasses || (compare && (!pageCall || leafProfile) && (pageLoop===undefined || pageProfile) && !fpFunctions && !loopBodies &&
     !frameCells && !deferTags && !floatArms && !arrayWalks && !byteFills),
-    "Compare automatic selection on a private path or an observed single-entry loop");
+    "Compare automatic selection on a private path, sampled call or observed single-entry loop");
   check(!byteFills || (compare && pageLoop!==undefined),"Compare byte fills on a single page loop");
   check(!arrayWalks || (compare && pageLoop!==undefined),"Compare array walks on a single page loop");
   // A diagnostic pass comparison can use the same materialized
@@ -660,7 +664,7 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
   check(!observed || lengths.every(n=>n===observed.size),"Unexpected observed loop length");
   const entry=pageCall?.[0]??pageLoop;
   check((leafProfile===undefined && leafSite===undefined) ||
-    (pageCall && valid(leafSite) && leafProfile && !costs && !inspect),"Expected a profiled page call");
+    (pageCall && valid(leafSite) && leafProfile && !costs),"Expected a profiled page call");
   check(!floatArms || (leafProfile && compare),"Compare float arms on a profiled leaf");
   const leaf=leafProfile && {site:leafSite,evidence:leafEvidence(leafProfile,entry,leafSite)};
   // For state comparisons use the same measured arms on both sides.
@@ -670,7 +674,7 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
     countPasses,
     byteFills:candidate && byteFills,
     loopBodies:candidate ? loopBodies : loopBaseline,
-    fpFunctions:candidate ? fpFunctions : inlineBaseline,
+    fpFunctions:candidate ? fpFunctions : functionBaseline || inlineBaseline,
     floatArms:floatArms && (candidate || frameCells || deferTags),
     frameCells:candidate && deferTags?"transient":frameCells && (candidate || deferTags),
   });

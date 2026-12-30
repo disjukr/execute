@@ -72,6 +72,7 @@ export function pulmuPassResult(module,plan) {
   if (version!==1 || !budget || budget!==pulmuPassBudget(plan) ||
       (actual && actual!==attempt && !(attempt===21 && actual===18))) return;
   const mode=n=>n===0 ? "path" : n===128 && budget===4 ? "window" :
+    budget===3 && n===64 && (facts&52)===48 ? "function" :
     budget===3 && n===21 && (facts&188)===188 ? "continuation" :
     budget===3 && n===18 ? "feasible" : (budget===2 || budget===3) && n===10 ? "resident" : undefined;
   const tried=mode(attempt),applied=mode(actual);

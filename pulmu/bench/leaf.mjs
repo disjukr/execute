@@ -82,9 +82,10 @@ export function leafUsage(module,roots,part,ranges,site,prefixes) {
     "Expected an open path with the sampled caller");
   // The comparison includes the original open trace. It checks its
   // entire spine's budget, including the observed caller after RET.
-  // Reject a shorter input here instead of trapping in the pair driver.
+  // A separately proved whole function runs before that check and
+  // charges only the chosen arm. The audit checks each actual handoff.
   const minimum=path.blocks.slice(0,path.spine).reduce((n,b)=>n+b.steps,0);
-  check(ranges.every(w=>w.end-w.entry>=minimum),
+  check(prefixes || ranges.every(w=>w.end-w.entry>=minimum),
     "Invocation shorter than the sampled path budget ("+minimum+")");
   const sizes=new Map(path.blocks.map(b=>[b.pc,b.steps]));
   const exits=new Set();

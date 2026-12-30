@@ -838,7 +838,8 @@ pub fn emit(
   let cycle_limit = if cycle { attempt.min(18) } else { cycle_limit }
   // Count successful completions only in diagnostic builds. A failed
   // proof does not create a counter or select a different path.
-  let float_functions = if cycle {
+  let independent = attempt == 64
+  let float_functions = if cycle || independent {
     if count_passes {
       2
     } else {
@@ -1802,6 +1803,9 @@ pub fn emit(
     let mut branch = None
     // At an interior self edge the regular cycle emitter supplies
     // the backedge, local budget guard and loop-invariant motion.
+    let independent_return = leaf is Some({ prefix: None, .. }) &&
+      loop_edges is Some(route) &&
+      route.last() is Some({ transfer: Exit, .. })
     let primary = if !cycle &&
       loop_edges is Some(edges) &&
       index < edges.length() &&
@@ -1810,7 +1814,14 @@ pub fn emit(
       // ordinary guarded links on both sides of every such join.
       !(edges.length() < blocks.length() &&
       edges.last() is Some({ transfer: Exit, .. })) {
-      c.loop_budget(edges, blocks, index, depth)
+      if independent_return {
+        // The independent function may miss a cold page on a short
+        // return. Its ordinary path must be able to reach that RET
+        // without precharging the caller or a longer sampled arm.
+        c.block_budget(block.steps.length(), depth, checked is Some(_))
+      } else {
+        c.loop_budget(edges, blocks, index, depth)
+      }
       true
     } else {
       false
@@ -2647,6 +2658,11 @@ pub fn emit(
       } else {
         edge
       }
+      if independent_return && index + 1 < edges.length() {
+        // Exhaustion wins even when the conditional or actual RET
+        // target differs from the observed continuation.
+        c.yield_if_spent(depth)
+      }
       c.loop_edge(
         edge,
         index + 1,
@@ -2906,7 +2922,7 @@ pub fn emit(
     selection=if pass_budget != 0 {
       let actual = if attempt == 21 && leaf is Some(_) && rejoin is None {
         18
-      } else if (cycle && leaf is Some(_)) ||
+      } else if ((cycle || independent) && leaf is Some(_)) ||
         (attempt == 128 && !bodies.is_empty()) {
         attempt
       } else {

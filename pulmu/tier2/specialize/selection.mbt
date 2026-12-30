@@ -5,7 +5,8 @@
 /// A fact can justify trying a proof, never skipping one. The returned
 /// mode is a single family, not a union of cumulative experiment bits.
 /// 0 = existing region, 10 = resident, 18 = feasible, 21 = commit
-/// at the outer RET before testing the latch, 128 = loop window.
+/// at the outer RET before testing the latch, 64 = independent x87
+/// function, 128 = loop window.
 pub fn select_pass(
   blocks : Array[@cfg.Block],
   edges : Array[@ir.LoopEdge]?,
@@ -65,6 +66,19 @@ pub fn select_pass(
     !returns &&
     !x87 {
     128
+  } else if budget == 3 &&
+    !wide &&
+    !closed &&
+    returns &&
+    x87 &&
+    edges is Some(route) &&
+    route.any(e => e.transfer is Return) &&
+    blocks.length() > 0 &&
+    blocks[0].steps.any(step => step.x87 is Some(_)) {
+    // A sampled return is a reason to inspect the callee's own
+    // immutable page, never a constant return PC. Prove both arms
+    // independently of the observed continuation and its budget.
+    64
   } else if (budget == 2 || budget == 3) &&
     !wide &&
     edges is Some(route) &&

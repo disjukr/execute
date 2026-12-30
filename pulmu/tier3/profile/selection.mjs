@@ -6,7 +6,7 @@ import { pulmuExecutableWindow } from "../../runtime/memory/page-cache.mjs";
 // Persist only advisory decisions. The ordinary compiler still checks
 // the complete live windows and emits the same guards on a warm run.
 const choiceAge=7*86400000;
-const choiceNames=["path","resident","feasible","continuation","window"];
+const choiceNames=["path","resident","feasible","continuation","window","function"];
 const choiceBudgets=["path","bounded","extended","loop"];
 const choiceResults=["trial","slower","guard","split","prefix"];
 const choiceOffset=n=>Number.isInteger(n) && n>=0 && n<4096;
@@ -39,8 +39,9 @@ function selectionRecord(profile,rva,key,row) {
       (!(row.before>0) || !(row.after>0) || row.work<8192)) return;
   if (row.reason==="slower" && !(row.after>row.before*1.25)) return;
   if (row.budget==="loop" ? row.applied!=="window" || row.peer!==rva+row.pc :
-      row.applied==="window" || ["feasible","continuation"].includes(row.applied) && row.budget!=="extended" ||
+      row.applied==="window" || ["feasible","continuation","function"].includes(row.applied) && row.budget!=="extended" ||
       row.applied==="continuation" && (row.facts&188)!==188 ||
+      row.applied==="function" && (!key.startsWith("0/") || (row.facts&52)!==48) ||
       row.applied==="resident" && row.budget==="path") return;
   const pages=[], seen=new Set();
   let covers=false, primary=false;
