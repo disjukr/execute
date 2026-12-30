@@ -621,6 +621,11 @@ node dev/bench-pulmu-calls.mjs --runtime DIR --abi live --prepared --leaf-only -
 - `auto-x87`, `auto-x87-share`, 재생의 `--abi simd,x87`로 비교한다. `pulmu:abi` v3의 타입 쌍에 ST의 첫 슬롯 또는 FCW·FSW·FTW가 나타난다. ST의 두 원본 단어와 동시에 필요한 FSW·FTW는 v128, 개별 제어·상태어는 i64다. 논리 순서와 물리 태그 번호를 서로 바꾸지 않는다.
 - `private x87` 검사는 두 호출자, 두 RET와 세 공개 진입점의 모든 예산을 검사한다. TOP 회전, FCW 정밀도·반올림, FXSAVE의 물리 태그와 80비트 원본을 포함한다. 수치 가드로 이탈하면 첫 가드의 소유자와 실제 재개 PC를 구별하고 Tier 0 재개 후 전체 메모리와 프레임을 대조한다. 기존 산술의 정밀도 가드를 그대로 사용한다.
 
+### 함수별 보존 집합과 호출자 로컬
+
+- `auto-hold`, `auto-hold-share` 또는 `--abi x87,hold`로 비교한다. 보존 대상은 호출자가 만들고, 피호출자의 모든 경로에서 바뀌지 않으며, 복귀 후 읽히는 슬롯이다. 대상이 있으면 `pulmu:abi` v4의 형식 목록과 지연 플래그 정보 사이에 개수와 슬롯 번호가 들어간다.
+- `call_liveness_wbtest.mbt`는 합류·루프·두 RET의 사용과 변경을 검사한다. `private calls keep`와 `private calls distinguish`가 보존값의 전달과 실패 시 발행을, `live senders`와 `a code write during`이 의존 페이지 변경과 실행 중 이탈을 검사한다. 미확인 호출·장벽·서비스가 있으면 보존 집합은 비운다. 신뢰할 수 없는 간선을 통해 보존을 전파하지 않는다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
