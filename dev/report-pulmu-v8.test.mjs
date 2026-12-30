@@ -109,9 +109,45 @@ RelocInfo (size = 1)
 0000000000012002  internal wasm call
 --- End code ---`;
   const read=src=>directSites(wasm,1,disassembly(src,"pulmuCycle_site",1)[0]);
-  assert.deepEqual(read(code),[{source:1,target:0,offset:1,stackReads:0,stackWrites:0,pushes:1,setup:1}]);
+  assert.deepEqual(read(code),[{source:1,target:0,offset:1,stackReads:0,stackWrites:0,registerMoves:0,savedReloads:[],pushes:1,setup:1}]);
   assert.deepEqual(read(code.replace("internal wasm call","wasm stub call")),[]);
   assert.deepEqual(read(code.replace(" 0 1"," 0 1\n 1 0")),[]);
+});
+
+test("direct call setup pairs only fresh full-width saves with their own straight-line reload",()=>{
+  const wasm=assemble('(module (func $leaf) (func (export "f") call $leaf))');
+  const code=`--- WebAssembly code ---
+name: pulmuCycle_args
+index: 1
+compiler: TurboFan
+Instructions (size = 48)
+0000000000012000     0  488945f8      movq [rbp-0x8],rax
+0000000000012004     4  48895de0      movq [rbp-0x20],rbx
+0000000000012008     8  4889f0        movq rax,rsi
+000000000001200b     b  ff75d8        push [rbp-0x28]
+000000000001200e     e  e800000000    call 0000000000013000
+0000000000012013    13  488b45f8      movq rax,[rbp-0x8]
+0000000000012017    17  488b4de0      movq rcx,[rbp-0x20]
+000000000001201b    1b  488b5de0      movq rbx,[rbp-0x20]
+000000000001201f    1f  c3            retl
+
+Source positions:
+ pc offset position
+ 0 0
+ 4 1
+
+RelocInfo (size = 1)
+000000000001200f  internal wasm call
+--- End code ---`;
+  const read=src=>directSites(wasm,1,disassembly(src,"pulmuCycle_args",1)[0])[0];
+  assert.deepEqual(read(code),{source:1,target:0,offset:14,stackReads:1,stackWrites:1,
+    registerMoves:1,savedReloads:[{slot:32,save:4,from:"rbx",reload:23,to:"rcx"}],pushes:1,setup:3});
+  for (const variant of [
+    code.replace("movq rax,[rbp-0x8]","movl [rbp-0x1c],rax"),
+    code.replace(" 4 1\n"," 4 1\n 17 3\n"),
+    code.replace("movq [rbp-0x20],rbx","movl [rbp-0x20],rbx"),
+    code.replace("movq rax,[rbp-0x8]","jnz 000000000001201f  <+0x1f>"),
+  ])assert.deepEqual(read(variant).savedReloads,[]);
 });
 
 test("a paired baseline can keep its second export and count only the selected branch",()=>{

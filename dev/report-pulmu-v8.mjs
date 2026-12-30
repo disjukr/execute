@@ -172,6 +172,39 @@ export async function attachTicks(tiers,lines) {
   return [...samples.values()];
 }
 
+// Only count a proven x64 qword store of a register made while
+// preparing this call and a matching load in its straight-line return
+// sequence. Exclude outgoing pushes, older slots and multi-value results
+// that only appear after CALL. Stop at an ambiguous stack write. This
+// lower bound need not identify every value spilled by the allocator.
+function callMoves(before,after) {
+  const slots=new Map(),savedReloads=[];
+  const gpr="r(?:[abcd]x|[sd]i|[89]|1[0-5])";
+  const move=new RegExp("^"+gpr+","+gpr+"$");
+  const save=new RegExp("^\\[rbp-0x([0-9a-f]+)\\],("+gpr+")$");
+  const load=new RegExp("^("+gpr+"),\\[rbp-0x([0-9a-f]+)\\]$");
+  const clobber=({op,args})=>args.startsWith("[rbp") && !/^(cmp|test|push)/.test(op);
+  let registerMoves=0;
+  for(const row of before) {
+    const store=row.op==="movq" && save.exec(row.args);
+    if(store && !(parseInt(store[1],16)&7))
+      slots.set(parseInt(store[1],16),{save:row.offset,from:store[2]});
+    else if(clobber(row)) slots.clear();
+    else if((row.op==="movq" || row.op==="movl") && move.test(row.args)) ++registerMoves;
+  }
+  for(const row of after) {
+    if(clobber(row))break;
+    const read=row.op==="movq" && load.exec(row.args);
+    if(!read)continue;
+    const slot=parseInt(read[2],16);
+    if(slots.has(slot)) {
+      savedReloads.push({slot,...slots.get(slot),reload:row.offset,to:read[1]});
+      slots.delete(slot);
+    }
+  }
+  return {registerMoves,savedReloads};
+}
+
 // V8 source positions are relative to the beginning of the Wasm
 // body (including its local declarations). A call position can point
 // at the first argument move. Require one internal relocation before
@@ -218,6 +251,7 @@ export function directSites(bytes,index,tier) {
       const before=sequence.slice(0,sequence.indexOf(calls[0]));
       const {stackReads,stackWrites}=classify(before);
       sites.push({source,target,offset:calls[0].offset,stackReads,stackWrites,
+        ...callMoves(before,sequence.slice(before.length+1)),
         pushes:before.filter(r=>r.op==="push").length,setup:before.length});
     }
   }
