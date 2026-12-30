@@ -4,7 +4,8 @@
 /// Inspect only the already lifted blocks selected by the path builder.
 /// A fact can justify trying a proof, never skipping one. The returned
 /// mode is a single family, not a union of cumulative experiment bits.
-/// 0 = existing region, 10 = resident, 18 = feasible, 128 = loop window.
+/// 0 = existing region, 10 = resident, 18 = feasible, 21 = commit
+/// at the outer RET before testing the latch, 128 = loop window.
 pub fn select_pass(
   blocks : Array[@cfg.Block],
   edges : Array[@ir.LoopEdge]?,
@@ -72,7 +73,21 @@ pub fn select_pass(
     calls > 0 &&
     returns {
     if budget == 3 && (graph || calls > 1 || route.length() > 16) {
-      18
+      // Only this public entry can run the first CALL without
+      // executing the preceding latch. Require both destinations
+      // before asking for a proof over all retained return arms.
+      if graph &&
+        blocks.length() <= 48 &&
+        blocks[0].steps.last() is Some(call) &&
+        @cfg.call(call) &&
+        @cfg.fixed_target(call) is Some(target) &&
+        call.next != blocks[0].pc &&
+        blocks.any(b => b.pc == target) &&
+        blocks.any(b => b.pc == call.next) {
+        21
+      } else {
+        18
+      }
     } else if !graph && route.length() <= 16 {
       10
     } else {

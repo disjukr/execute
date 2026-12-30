@@ -283,6 +283,7 @@ pub fn float_cycle(
   blocks : Array[@cfg.Block],
   edges : Array[@ir.LoopEdge],
   limit~ : Int32 = 1,
+  commit_at_ret~ : Bool = false,
 ) -> FloatLeaf? {
   // Change the commit boundary independently of the arithmetic
   // policy. Its fallback must be identical to the ranged cycle.
@@ -312,7 +313,7 @@ pub fn float_cycle(
       },
       caller_latch=limit >= 18,
     )
-    if limit == 21 &&
+    if (limit == 21 || (limit == 18 && commit_at_ret)) &&
       edges.is_empty() &&
       returning_cycle(blocks, choices, policy) is Some(plan) {
       return Some(plan)

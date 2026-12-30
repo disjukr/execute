@@ -830,9 +830,11 @@ pub fn emit(
   }
   // Keep manual comparison modes exact. In automatic jobs the path
   // and the single-entry loop have mutually exclusive recovery layouts.
-  let cycle = attempt == 10 || attempt == 18
+  let cycle = attempt == 10 || attempt == 18 || attempt == 21
   let call_state = if cycle { 2 } else { call_state }
-  let cycle_limit = if cycle { attempt } else { cycle_limit }
+  // Isolate the return boundary. The arithmetic, range policy and
+  // fallback graph are exactly those of the ordinary feasible pass.
+  let cycle_limit = if cycle { attempt.min(18) } else { cycle_limit }
   let float_functions = if cycle { 1 } else { float_functions }
   let loop_bodies = if attempt == 128 { 1 | 4 | 8 } else { loop_bodies }
   let blocks = if traced {
@@ -1013,7 +1015,15 @@ pub fn emit(
     series is None &&
     (segments & @optimize.CS_LIMIT_GUARD) != 0 &&
     loop_edges is Some(edges) {
-    (@optimize.float_cycle(blocks, edges, limit=cycle_limit), segments)
+    (
+      @optimize.float_cycle(
+        blocks,
+        edges,
+        limit=cycle_limit,
+        commit_at_ret=attempt == 21,
+      ),
+      segments,
+    )
   } else if try_leaf &&
     !mapped &&
     !batch &&
@@ -2219,7 +2229,9 @@ pub fn emit(
             block.steps[fragment.start].x87 is Some(_) &&
             (match (c.cells, sites) {
               (Some(homes), Some(groups)) =>
-                groups.get(i).map(site => {
+                groups
+                .get(i)
+                .map(site => {
                   homes.height = site.height
                   (site.until, site.plan)
                 })
@@ -2873,7 +2885,9 @@ pub fn emit(
     summary~,
     preface~,
     selection=if pass_budget != 0 {
-      let actual = if (cycle && leaf is Some(_)) ||
+      let actual = if attempt == 21 && leaf is Some(_) && rejoin is None {
+        18
+      } else if (cycle && leaf is Some(_)) ||
         (attempt == 128 && !bodies.is_empty()) {
         attempt
       } else {
