@@ -1208,7 +1208,18 @@ pub fn emit(
     probe=outline && stripes is (Pair | Window),
   )
   if short_access && call_group is Some(group) && group.requested >= 17 {
-    c.typed = Some({ words: [], layout: [], active: None, word_ops: 0, })
+    c.typed = Some({
+      words: [],
+      layout: [],
+      active: None,
+      word_ops: 0,
+      reals: group.requested >= 18,
+      graph: None,
+      real_loads: 0,
+      real_ops: 0,
+      real_bits: 0,
+      real_stores: 0,
+    })
   }
   // Use the PE32 stack group only when its fast arm can probe the
   // private low index. Keep ordinary scalar moves in smaller modules.
@@ -3025,6 +3036,12 @@ pub fn emit(
     if c.typed is Some(temps) {
       mark(117, temps.word_ops)
       mark(118, temps.words.length())
+      if temps.reals {
+        mark(119, temps.real_loads)
+        mark(120, temps.real_ops)
+        mark(121, temps.real_bits)
+        mark(122, temps.real_stores)
+      }
     }
     mark(17, hoisted)
     mark(18, pointer_loops)

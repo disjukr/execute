@@ -354,7 +354,7 @@ fn Code::entry_body(
   function.op(0)
   let mut next_typed = 0
   fn vector_at(end : Int32) -> Unit {
-    // Keep each temporary in physical allocation order. Dword
+    // Keep each temporary in physical allocation order. Scalar
     // and vector locals can be interleaved with integer slots.
     if self.typed is Some(temps) {
       while next_typed < temps.layout.length() &&
@@ -400,7 +400,19 @@ fn Code::entry_body(
     vector_at(scratch)
   }
   vector_at(self.next_local) // trailing i64 locals
-  function.bytes[0] = groups.to_byte()
+  // A large graph can alternate typed and integer slots more than
+  // 127 times. Do not truncate the declaration count to one byte.
+  let function = if groups < 128 {
+    function.bytes[0] = groups.to_byte()
+    function
+  } else {
+    let full = Code::new()
+    full.uint(groups)
+    for i in 1..<function.bytes.length() {
+      full.bytes.push(function.bytes[i])
+    }
+    full
+  }
   // The background compiler can make a no-work call to the emitted
   // body before dispatch. This must precede even the first frame load.
   if self.paged && self.relocate is Some(_) && !self.private_entry() {

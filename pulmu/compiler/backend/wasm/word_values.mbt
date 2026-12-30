@@ -9,6 +9,12 @@ priv struct TypedLocals {
   layout : Array[(Int32, Int32)]
   mut active : WordStep?
   mut word_ops : Int32
+  reals : Bool
+  mut graph : LeafTypes?
+  mut real_loads : Int32
+  mut real_ops : Int32
+  mut real_bits : Int32
+  mut real_stores : Int32
 }
 
 ///|

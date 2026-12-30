@@ -316,6 +316,10 @@ export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,c
         report.flagHelpers=body.metrics.flagHelpers??0;
         report.wordOps=body.metrics.wordOps??0;
         report.wordLocals=body.metrics.wordLocals??0;
+        report.realLoads=body.metrics.realLoads??0;
+        report.realOps=body.metrics.realOps??0;
+        report.realBits=body.metrics.realBits??0;
+        report.realStores=body.metrics.realStores??0;
       }
     }
     if(prepared) {

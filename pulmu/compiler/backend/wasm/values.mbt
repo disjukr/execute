@@ -188,11 +188,13 @@ fn Code::value(self : Code, id : Int32) -> Unit {
       }
     }
   }
-  if id >= @ir.SLOTS &&
-    self.typed is Some(temps) &&
-    temps.active is Some(s) &&
-    self.read_word(temps, s, id - @ir.SLOTS) {
-    return
+  if id >= @ir.SLOTS && self.typed is Some(temps) {
+    if temps.graph is Some(_) && self.read_real(0, id) {
+      return
+    }
+    if temps.active is Some(s) && self.read_word(temps, s, id - @ir.SLOTS) {
+      return
+    }
   }
   if id >= @ir.SLOTS && self.constants is Some(nodes) {
     match nodes[id - @ir.SLOTS] {

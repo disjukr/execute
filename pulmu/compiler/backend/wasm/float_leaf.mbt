@@ -23,6 +23,11 @@ fn Code::leaf_define(
     return
   }
   node.each_input(dep => c.leaf_define(plan, dep, ready))
+  if c.typed is Some(temps) &&
+    temps.graph is Some(graph) &&
+    c.real_definition(temps, graph, plan, i, node) {
+    return
+  }
   match node {
     Load(_, _, bytes) => {
       let (span, d) = plan.reads[id]
@@ -211,8 +216,7 @@ fn Code::leaf_choose(
         }
         mask = mask | out.bit
         c.leaf_define(plan, id, ready)
-        c.value(id)
-        c.set(homes.first + i)
+        c.leaf_output(homes, i, id)
       }
       if !c.arm_steps.is_empty() && !(plan.prefix is Some(p) && p.extra >= 0) {
         c.lit(arm.to_uint64())
@@ -444,6 +448,9 @@ fn Code::float_leaf(
   if plan.prefix is None {
     c.loop_spans(plan.spans, Some(snapshot), None, anchors=Some(plan.reads))
   }
+  if c.typed is Some(temps) && temps.reals {
+    c.begin_reals(temps, plan)
+  }
   c.constants = Some(plan.nodes)
   c.aliases = Some(FixedArray::makei(plan.nodes.length(), i => first + i))
   let initial = if plan.span_masks.is_empty() {
@@ -512,8 +519,7 @@ fn Code::float_leaf(
     if out.common {
       let id = out.values[0]
       c.leaf_define(plan, id, ready)
-      c.value(id)
-      c.set(homes.first + i)
+      c.leaf_output(homes, i, id)
     }
   }
   c.leaf_choose(
@@ -527,6 +533,12 @@ fn Code::float_leaf(
   )
   c.constants = None
   c.aliases = None
+  let stores = if c.typed is Some(temps) && temps.graph is Some(graph) {
+    temps.graph = None
+    Some((temps, graph.stores))
+  } else {
+    None
+  }
   // This one snapshot spans the caller, the call instruction and
   // the callee. The code epoch must still match while every input
   // generation is live. A miss can still own an earlier trip's stripe.
@@ -550,8 +562,14 @@ fn Code::float_leaf(
     if out.target is Word(span, d) {
       c.leaf_present(homes, out.bit)
       c.get(c.slot(@ir.SLOTS + span))
-      c.get(homes.first + i)
-      c.mem(0x3e, 0, d - plan.spans[span].low)
+      if stores is Some((temps, slots)) && slots[i] >= 0 {
+        c.with_index(0x20, slots[i])
+        c.mem(0x38, 0, d - plan.spans[span].low)
+        temps.real_stores += 1
+      } else {
+        c.get(homes.first + i)
+        c.mem(0x3e, 0, d - plan.spans[span].low)
+      }
       if out.bit != 0UL {
         c.op(0x0b)
       }

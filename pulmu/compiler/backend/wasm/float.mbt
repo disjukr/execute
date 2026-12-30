@@ -2,6 +2,9 @@
 
 ///|
 fn Code::as_float(self : Code, w : Int32, a : Int32) -> Unit {
+  if self.typed is Some(_) && self.read_real(w, a) {
+    return
+  }
   self.value(a)
   if w == 32 {
     self.raw(b"\xa7\xbe")
@@ -27,6 +30,20 @@ fn Code::float_binary(
   a : Int32,
   b : Int32,
 ) -> Unit {
+  self.float_result(op, w, a, b)
+  if !(op is Predicate(_)) {
+    self.float_bits(w)
+  }
+}
+
+///|
+fn Code::float_result(
+  self : Code,
+  op : @x86.FloatOp,
+  w : Int32,
+  a : Int32,
+  b : Int32,
+) -> Unit {
   if op != FSqrt {
     self.as_float(w, a)
   }
@@ -45,7 +62,6 @@ fn Code::float_binary(
     FSqrt => self.op(0x91 + delta)
     _ => abort("unlowered float operation")
   }
-  self.float_bits(w)
 }
 
 ///|
