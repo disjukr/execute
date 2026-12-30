@@ -2865,7 +2865,15 @@ pub fn emit(
       repeating~,
       local_batch=separate && c.batch,
       publish_on_lookup=!separate && inputs is Some(_),
-      closed_region=traced || prepaid,
+      // A suspended flag definition belongs to the next consumer.
+      // A rewritten RET can target a label inside this very body.
+      // Publish it through the same checked exit as any other miss.
+      closed_region=traced ||
+        prepaid ||
+        (
+          c.role is Private({ delayed: Some(_), .. }) &&
+          @cfg.returns(block.steps[block.steps.length() - 1])
+        ),
       branch~,
     )
     if cycle {
