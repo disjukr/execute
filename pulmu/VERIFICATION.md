@@ -562,6 +562,18 @@ node dev/profile-pulmu-cycle.mjs NEW_DIR --targets field,groupValues_caller,grou
 node dev/compare-trackmania.mjs --direct-calls A1/tm.json B1/tm.json D1/tm.json C1/tm.json B2/tm.json C2/tm.json A2/tm.json D2/tm.json C3/tm.json D3/tm.json B3/tm.json A3/tm.json D4/tm.json A4/tm.json C4/tm.json B4/tm.json
 ```
 
+### 여러 공개 진입점이 같은 직접 호출을 공유하는 경우
+
+- `auto-values`와 `auto-share`는 같은 내부 인자 규약과 선택 정책을 사용한다. 후자는 이미 해독하는 호출자 그래프에 있는 공개 진입점 최대 네 개에 한해, 각각 같은 호출 지점과 목적지로 넘어간 기록이 있을 때 동일한 Wasm 인스턴스를 연결할 수 있다. 예약해 둔 이름만으로는 링크를 바꾸지 않는다. `auto`와 Tier 1 기본 동작은 유지한다.
+- `node --test --test-name-pattern 'dispatch roots|live call groups|direct calls keep|code write during|recorded CALLs' lib/tests/pulmu-moonbit.mjs lib/tests/pulmu-workers.mjs lib/tests/pulmu-replay.mjs`로 컴파일 대기 중·설치 뒤 재사용, 별칭별 독립 카운터, 틀린 응답과 세대 변경, 다른 분기의 JMP를 대조한다. i386·AMD64에서 호스트가 실행을 넘겨받은 시점을 모사해 인자, 저장된 RET 주소, 누산기와 ZF를 바꿔 재개한다. OS 신호 도착 시각을 재는 검사는 별도다.
+- `--share-with`는 두 번째 경로의 관측 경계만 모아 컴파일한다. 순서를 바꾼 두 명령의 `groupShared` 해시가 같아야 한다. 시간 차이는 **각 입력의** `groupValues`와 비교한다. 계측을 켠 강제 이탈 검사와 시간 측정은 나눠 실행한다.
+
+```sh
+node dev/bench-pulmu-calls.mjs --runtime DIR --memory shared --site 0x9cec64,0x9b73d0,0x9cec60 --via 0x9cec52 --share-with 0x9cec2b --calculation sweep --check-cuts A01-022.json
+node dev/bench-pulmu-calls.mjs --runtime DIR --memory shared --site 0x9cec2b,0x9b73d0,0x9cec60 --via 0x9cec52 --share-with 0x9cec64 --calculation sweep --check-cuts A01-022.json
+node dev/bench-pulmu-calls.mjs --runtime DIR --memory shared --site 0xeeb77a,0xee7830,0xeeb7ba --via 0xeeb790 --share-with 0xeeb650 --calculation field --rounds 42 --warmup 48 --repeats 96 HT-016.json
+```
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
