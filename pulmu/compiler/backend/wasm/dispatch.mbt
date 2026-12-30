@@ -327,31 +327,36 @@ fn Code::check_transition(
     c.raw(b"\x5a\x04\x40")
   }
   if indirect || (fixed is Some(goal) && goal - base >= 4096UL) {
-    if c.epoch_global || epoch_address != 0UL {
-      // Both forms read the CPU's reserved epoch word without
-      // entering the host or waiting for another lock.
-      if c.epoch_global {
-        c.raw(b"\x23\x00")
-      } else {
-        c.lit(epoch_address)
-      }
-      c.raw(b"\xfe\x11\x03\x00")
-    } else {
-      c.publish_word()
-      c.op(0x10)
-      c.version_calls.push(c.bytes.length())
-      c.op(0)
-    }
-    c.get(EPOCH)
-    c.raw(b"\x52\x04\x40")
-    c.lit(9UL)
-    c.set(STOP)
-    c.with_index(0x0c, depth + 1 + indirect.to_int())
-    c.op(0x0b)
+    c.verify_epoch(epoch_address, depth + indirect.to_int())
   }
   if indirect {
     c.op(0x0b)
   }
+}
+
+///|
+fn Code::verify_epoch(c : Code, epoch_address : UInt64, depth : Int32) -> Unit {
+  if c.epoch_global || epoch_address != 0UL {
+    // Both forms read the CPU's reserved epoch word without
+    // entering the host or waiting for another lock.
+    if c.epoch_global {
+      c.raw(b"\x23\x00")
+    } else {
+      c.lit(epoch_address)
+    }
+    c.raw(b"\xfe\x11\x03\x00")
+  } else {
+    c.publish_word()
+    c.op(0x10)
+    c.version_calls.push(c.bytes.length())
+    c.op(0)
+  }
+  c.get(EPOCH)
+  c.raw(b"\x52\x04\x40")
+  c.lit(9UL)
+  c.set(STOP)
+  c.with_index(0x0c, depth + 1)
+  c.op(0x0b)
 }
 
 ///|

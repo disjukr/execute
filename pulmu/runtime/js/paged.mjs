@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { adaptivePulmuCall, pulmuCallChoice, pulmuCallPolicies, pulmuFunctionBits, pulmuPassRequest, pulmuPassResult, validPulmuCallResult } from "../../tier2/specialize/function-options.mjs";
+import { adaptivePulmuCall, pulmuInlineHeat, pulmuCallChoice, pulmuCallPolicies, pulmuFunctionBits, pulmuPassRequest, pulmuPassResult, validPulmuCallResult } from "../../tier2/specialize/function-options.mjs";
 import { Compiler, VERSIONED_LOCKS } from "./compiler.mjs";
 import { baselineProfile, bindEngine, keepPage } from "./engine.mjs";
 import { BaselineDemand } from "../../tier1/baseline/demand.mjs";
@@ -164,6 +164,22 @@ function singleLoop(observer, offset, sampled) {
       advice:Uint32Array.of(word&~4095)};
   });
   return row;
+}
+
+// Use observations from the current page owner only. A taken return
+// target cannot establish a CFG edge or a memory/precision assumption.
+function inlineHeatFor(target,entry) {
+  if(entry.tier!==1 || !entry.observer)return;
+  const origin=target&MASK,votes=new Map();
+  const regional=!!entry.edges;
+  forEachTransfer(entry.observer,regional?2:1,(word,size,visits)=>{
+    const key=word&4095;
+    const pc=regional?entry.blocks[key]:origin+BigInt(key);
+    if(pc===undefined || (pc&MASK)!==origin || !visits)return;
+    const offset=Number(pc-origin);
+    if((votes.get(offset)?.visits??0)<visits)votes.set(offset,{size,visits});
+  });
+  return pulmuInlineHeat(votes,Number(target-origin));
 }
 
 function observedTransfers(observer, order, version=order ? 2 : 1) {
@@ -1726,6 +1742,7 @@ export class PagedCpu {
       [target,...sites.map(v=>v.pc),...(sites[0].prefix??[])];
     const request=this.#regionJob(origin,chunks,roots,[],"tier2");
     request.directCalls=this.#options.directCalls;
+    if(request.directCalls==="inline")request.inlineHeat=inlineHeatFor(target,body);
     if (sites[0].bid) request.forecast=sites[0].bid.forecast;
     if(plan || sites[0].prefix)request.callPrefix=true;
     if(plan) {
@@ -2413,10 +2430,17 @@ export class PagedCpu {
       const sample = this.#note(pc, tier, path ? "path" : "joined", run, size, layout);
       if (sample?.body && entry.completions) sample.body.completions = entry.completions;
       if (sample && callers) {
-        const {visits,site,size,prefix,bid,spent,sponsor}=callers.get(pc);
+        const {visits,site,size,prefix,bid,spent,sponsor,index}=callers.get(pc);
+        let choice=entry.choice;
+        // Only the first physical caller gets a copy. Other sites
+        // still invoke the shared leaf with its selected signature.
+        if(choice?.inline && !plan && index>0) {
+          choice={...choice};
+          delete choice.inline;
+        }
         sample.callGroup={policy:this.#options.directCalls,target:String(b),site:String(site),size,visits,
           ...(prefix && {via:String(prefix[0]),prefix:prefix.length}),
-          ...(bid && {choice:entry.choice,entries:bid.entries,hit:bid.hit,resume:bid.resume,
+          ...(bid && {choice,entries:bid.entries,hit:bid.hit,resume:bid.resume,
             spent,expectedNs:bid.extra,...(sponsor && {sponsor})})};
         sample.crossings=entry.crossings?.get(pc);
       }

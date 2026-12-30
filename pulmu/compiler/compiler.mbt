@@ -370,7 +370,7 @@ pub fn compile(
   let mut prefix = []
   let mut aliases = []
   let members = if transfer >= 1 &&
-    transfer <= 18 &&
+    transfer <= 19 &&
     !requested &&
     regional &&
     tier == 2 &&
@@ -638,7 +638,7 @@ pub fn compile(
     @wasm.emit(
       blocks,
       maximum,
-      weights=if layout is Ready(_) { None } else { weights },
+      weights=if layout is Ready(_) || transfer == 19 { None } else { weights },
       advice=if layout is Ready(_) { None } else { advice },
       x87~,
       region_order~,
@@ -653,6 +653,11 @@ pub fn compile(
         @wasm.CallGroup::new(
           transfer,
           sites,
+          expanded=if transfer == 19 {
+            @trace.inline_leaf(blocks, sites, prefix, weights)
+          } else {
+            None
+          },
           count=(experiments & 16) != 0,
           chain~,
           prefix~,

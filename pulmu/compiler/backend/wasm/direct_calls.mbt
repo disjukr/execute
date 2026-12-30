@@ -14,6 +14,7 @@ pub struct CallGroup {
   priv chain : Bool
   priv members : Array[@cfg.Block]
   priv prefix : Array[@cfg.Block]
+  priv expanded : @trace.InlineLeaf?
   priv aliases : Array[UInt64]
   priv mut sender : Int32
   priv mut committed : Int32
@@ -34,6 +35,7 @@ pub fn CallGroup::new(
   count~ : Bool = false,
   chain~ : Bool = false,
   prefix~ : Array[@cfg.Block] = [],
+  expanded~ : @trace.InlineLeaf? = None,
   aliases~ : Array[UInt64] = [],
 ) -> CallGroup {
   {
@@ -50,6 +52,7 @@ pub fn CallGroup::new(
     count,
     members,
     prefix,
+    expanded,
     aliases,
     sender: -1,
     committed: -1,
@@ -62,6 +65,11 @@ pub fn CallGroup::new(
     late_epoch: false,
     signatures: [],
   }
+}
+
+///|
+fn CallGroup::expanding(group : CallGroup) -> Bool {
+  group.current == 0 && group.expanded is Some(_)
 }
 
 ///|
@@ -103,6 +111,7 @@ fn CallGroup::mark_call(
 ) -> Unit {
   guard group.mode >= 2 &&
     group.current == 0 &&
+    !group.expanding() &&
     !group.prefix.is_empty() &&
     pc == group.members[0].pc &&
     @cfg.call(last) &&
@@ -202,28 +211,7 @@ fn Code::group_edge(
   } else {
     c.raw(b"\x52\x0d\x00")
   }
-  if group.count {
-    // One pair of counters per caller. A validated crossing is a
-    // dispatch avoided, even if the next entry exhausts its budget.
-    fn increment(slot : Int32) -> Unit {
-      let index = c.imported_globals() + slot + (destination >= 0).to_int()
-      c.with_index(0x23, index)
-      c.lit(1UL)
-      c.op(0x7c)
-      c.with_index(0x24, index)
-    }
-    if group.aliases.is_empty() {
-      increment(group.current)
-    } else {
-      for i, pc in group.aliases {
-        c.with_index(0x20, group.sender)
-        c.address(pc)
-        c.raw(b"\x51\x04\x40")
-        increment(2 * i)
-        c.op(0x0b)
-      }
-    }
-  }
+  c.count_crossing(group, destination >= 0)
   if !split {
     c.get(FRAME)
     c.lit(0UL)
@@ -273,9 +261,75 @@ fn Code::group_edge(
 }
 
 ///|
+fn Code::count_crossing(c : Code, group : CallGroup, back : Bool) -> Unit {
+  if group.count {
+    // One pair of counters per caller. A validated crossing is a
+    // dispatch avoided, even if the next entry exhausts its budget.
+    fn increment(slot : Int32) -> Unit {
+      let index = c.imported_globals() + slot + back.to_int()
+      c.with_index(0x23, index)
+      c.lit(1UL)
+      c.op(0x7c)
+      c.with_index(0x24, index)
+    }
+    if group.aliases.is_empty() {
+      increment(group.current)
+    } else {
+      for i, pc in group.aliases {
+        c.with_index(0x20, group.sender)
+        c.address(pc)
+        c.raw(b"\x51\x04\x40")
+        increment(2 * i)
+        c.op(0x0b)
+      }
+    }
+  }
+}
+
+///|
+/// CALL and RET remain real guest instructions. Their SP updates, the
+/// stack write and the read of the actual return word commit before
+/// either crossing. Never let a changed return word select another
+/// label in the expanded function, even if it is a legal public root.
+fn Code::inline_crossing(
+  c : Code,
+  group : CallGroup,
+  plan : @trace.InlineLeaf,
+  index : Int32,
+  depth : Int32,
+  epoch_address : UInt64,
+) -> Bool {
+  let back = index >= plan.first &&
+    index < plan.after &&
+    @cfg.returns(plan.blocks[index].steps.last().unwrap())
+  guard back || index == plan.sender else { return false }
+  // Both edges are forward. Neither is the header of a self loop.
+  c.yield_if_spent(depth)
+  c.publish_word()
+  if back {
+    c.value(@ir.PC)
+    c.address(plan.blocks[plan.after].pc)
+    c.raw(b"\x52\x04\x40")
+    c.lit(1UL)
+    c.set(STOP)
+    c.with_index(0x0c, depth + 1)
+    c.op(0x0b)
+  }
+  // A write through an alias may have changed even this same page.
+  c.verify_epoch(epoch_address, depth)
+  c.count_crossing(group, back)
+  if back && index + 1 != plan.after {
+    c.with_index(0x0c, plan.after - index - 1)
+  }
+  true
+}
+
+///|
 fn Code::group_call(c : Code, group : CallGroup) -> Unit {
   let i = group.current
-  guard group.mode >= 2 && i >= 0 && (i & 1) == 0 else { return }
+  guard group.mode >= 2 && i >= 0 && (i & 1) == 0 && !group.expanding() else {
+    return
+  }
   let caller = group.members[i]
   let site = caller.steps[caller.steps.length() - 1]
   let target = @cfg.fixed_target(site).unwrap()

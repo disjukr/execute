@@ -153,7 +153,7 @@ export class Compiler {
 
   // Load the origin last. Its base is the relocation anchor for all
   // emitted code, including calls made through a different page.
-  compileRegion(bytes, windows, edges, entries, maximum, { shared, longMode, atomicEpoch, tier = 2, installed, advice, weights, callLoop, hotPath, pairCount, foldRegion, pruneStores, arrayWalks, extendExit, frameCells, floatArms, loopBodies, fpFunctions, byteFills, passBudget, countPasses, directCalls, callPrefix, callRoots, callChain }) {
+  compileRegion(bytes, windows, edges, entries, maximum, { shared, longMode, atomicEpoch, tier = 2, installed, advice, weights, callLoop, hotPath, pairCount, foldRegion, pruneStores, arrayWalks, extendExit, frameCells, floatArms, loopBodies, fpFunctions, byteFills, passBudget, countPasses, directCalls, callPrefix, callRoots, callChain, inlineHeat }) {
     const vm = this.#vm;
     let end = bytes.length;
     try {
@@ -167,7 +167,7 @@ export class Compiler {
       const regionProfile = tier === 2 && advice instanceof Uint32Array && weights instanceof BigUint64Array &&
         advice.length === weights.length && advice.length <= 128 ? {advice,weights} : undefined;
       return this.compile(entries, maximum, { tier, shared, paged: true, relocate: true, deopt: true,
-        installed, advice:tier === 1 ? advice : false, regionProfile, callLoop, hotPath, pairCount, foldRegion, pruneStores, arrayWalks, extendExit, frameCells, floatArms, loopBodies, fpFunctions, byteFills, passBudget, countPasses, directCalls, callPrefix, callRoots, callChain });
+        installed, weights:inlineHeat, advice:tier === 1 ? advice : false, regionProfile, callLoop, hotPath, pairCount, foldRegion, pruneStores, arrayWalks, extendExit, frameCells, floatArms, loopBodies, fpFunctions, byteFills, passBudget, countPasses, directCalls, callPrefix, callRoots, callChain });
     } finally {
       vm.clearRegion();
     }

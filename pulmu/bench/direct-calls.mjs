@@ -5,7 +5,7 @@ import {createHash} from "node:crypto";
 import {PC,STOP,FAULT,LOCK} from "../runtime/js/flat.mjs";
 import {VERSIONED_LOCKS} from "../runtime/js/compiler.mjs";
 import {createPulmuOptimizer} from "../runtime/js/optimize.mjs";
-import {adaptivePulmuCall,pulmuCallChoice,pulmuCallPolicies,pulmuPassRequest,validPulmuCallResult} from "../tier2/specialize/function-options.mjs";
+import {adaptivePulmuCall,pulmuInlineHeat,pulmuCallChoice,pulmuCallPolicies,pulmuPassRequest,validPulmuCallResult} from "../tier2/specialize/function-options.mjs";
 import {cycleBinder,directMemory,checkedCuts,compareCycles,snapshots} from "./cycle.mjs";
 import {decodeRecording,describePart,fetchWindow} from "./interval.mjs";
 import {bind,sameState} from "./replay.mjs";
@@ -203,6 +203,29 @@ function resumable(row,reference,slow) {
   return {cursor,counts:()=>({exits,steps})};
 }
 
+// Recover completed block frequencies from
+// the original instruction sequence. This is a layout hint only.
+// Do not use the timed windows to omit arms or prove memory facts.
+function recordedLeafVotes(part,desc,target) {
+  const origin=page(target),votes=new Map(),heads=desc.roots.get(origin);
+  let start=0;
+  for(const [last] of desc.events) {
+    const pc=part.pcs[start];
+    if(last<part.retired && page(pc)===origin && page(part.pcs[last])===origin) {
+      for(let i=start;i<=last;i++) {
+        if(i!==start && !heads?.has(part.pcs[i]))continue;
+        const offset=Number(part.pcs[i]-origin);
+        const row=votes.get(offset)??{visits:0,size:0};
+        row.size=Math.min(255,last-i+1);
+        ++row.visits;
+        votes.set(offset,row);
+      }
+    }
+    start=last+1;
+  }
+  return votes;
+}
+
 export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,chain,prepared=false,modes=["dispatch","call","return","values"],cuts=false,save}={}) {
   const {module,part,wide,mode,desc,windows}=ctx;
   const origin=page(target);
@@ -228,8 +251,11 @@ export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,c
     (name==="dispatch" || name==="call" || name==="return");
   check(variants.every(name=>control(name) || pulmuCallPolicies.indexOf(name)>=4) &&
     new Set(variants).size===variants.length,"Unknown or duplicate private ABI");
+  const profile=variants.includes("inline") ?
+    pulmuInlineHeat(recordedLeafVotes(part,desc,target),Number(target-origin)) : undefined;
+  const withProfile=directCalls=>directCalls==="inline" && profile && {inlineHeat:profile};
   const groups=[...modes,...variants.filter(name=>!control(name))].map(directCalls=>{
-    const request={...job,directCalls};
+    const request={...job,directCalls,...withProfile(directCalls)};
     return [directCalls,compile(request),request];
   });
   for(const [name,body] of groups)
@@ -254,7 +280,7 @@ export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,c
     // Identical code in either launch order. A site owns its decoded
     // continuation even when several of its public labels are aliases.
     const requestShared={...request(part,wide,maximum,[target,...shared.labels]),
-      directCalls,...(shared.aliases && {callPrefix:true,callRoots:3})};
+      directCalls,...withProfile(directCalls),...(shared.aliases && {callPrefix:true,callRoots:3})};
     const body=compile(requestShared);
     check(body.module && validPulmuCallResult(requestShared,body.module,body.starts),"Unproved shared call roots");
     sharedPcs=body.starts.map(delta=>BigInt.asUintN(wide?64:32,origin+delta));

@@ -834,8 +834,8 @@ pub fn emit(
   call_group~ : CallGroup? = None,
 ) -> Bytes {
   // Use the ordinary checked lowering for each caller and continuation.
-  // A member is bounded to one basic block. Only the outer invocation
-  // closes the module and emits its one copy of the callee.
+  // An admitted small leaf extends its caller through the result
+  // consumer. The outer invocation still owns all independent entries.
   if call_group is Some(group) && group.current < 0 {
     if group.adaptive() {
       group.choose_abi(blocks)
@@ -902,7 +902,9 @@ pub fn emit(
   } else {
     loop_bodies
   }
-  let blocks = if traced {
+  // Inline CALL and RET edges have fixed, forward destination indices.
+  let expanding = call_group is Some(group) && group.expanding()
+  let blocks = if traced || expanding {
     blocks
   } else if optimize {
     @cfg.layout(blocks, preferred~)
@@ -1257,7 +1259,9 @@ pub fn emit(
     for i, block in group.members {
       group.current = i
       group.late_epoch = false
-      let piece = if i == 0 && !group.prefix.is_empty() {
+      let piece = if i == 0 && group.expanded is Some(plan) {
+        plan.blocks
+      } else if i == 0 && !group.prefix.is_empty() {
         group.prefix
       } else {
         [block]
@@ -1646,7 +1650,7 @@ pub fn emit(
     blocks.any(b => {
       b.successors.is_empty() && @cfg.returns(b.steps[b.steps.length() - 1])
     })
-  let returns = if !traced && (optimize || predict) {
+  let returns = if !traced && !expanding && (optimize || predict) {
     Some(@cfg.return_sites(blocks, labels))
   } else {
     None
@@ -2009,6 +2013,7 @@ pub fn emit(
       c.integer_path(path, depth, path_epoch)
     } else if optimize &&
       !traced &&
+      !expanding &&
       !cycle &&
       !skip_record &&
       short_access &&
@@ -2876,6 +2881,12 @@ pub fn emit(
       )
       continue
     }
+    if expanding &&
+      call_group is Some(group) &&
+      group.expanded is Some(plan) &&
+      c.inline_crossing(group, plan, index, depth, epoch_address) {
+      continue
+    }
     // The committed PC is compared by link, including after a POP of
     // an overwritten return address. Never bypass an independent guard.
     let exit = if order is Some(o) && o.sites.get(pos) is Some(site) {
@@ -2930,6 +2941,7 @@ pub fn emit(
       // A rewritten RET can target a label inside this very body.
       // Publish it through the same checked exit as any other miss.
       closed_region=traced ||
+        expanding ||
         prepaid ||
         (
           c.role is Private({ delayed: Some(_), .. }) &&

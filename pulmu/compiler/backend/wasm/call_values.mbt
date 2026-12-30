@@ -76,6 +76,9 @@ fn CallGroup::pick_argument(
 
 ///|
 fn CallGroup::role(group : CallGroup) -> CallRole {
+  if group.expanding() {
+    return Ordinary
+  }
   if group.mode >= 5 {
     if group.current >= 0 &&
       (group.current & 1) == 0 &&

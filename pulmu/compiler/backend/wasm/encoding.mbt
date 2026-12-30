@@ -944,6 +944,16 @@ fn Code::finish(
         m.op(fact)
       }
     }
+    if group.expanded is Some(leaf) {
+      m.op(0)
+      m.uint(18)
+      m.raw(b"\x0cpulmu:inline")
+      m.op(1)
+      m.op(leaf.after - leaf.first)
+      m.op(leaf.steps)
+      m.op(leaf.exits)
+      m.op(leaf.confidence)
+    }
     if !signatures.is_empty() {
       m.call_contract(group)
     }

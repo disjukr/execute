@@ -54,10 +54,10 @@ export function pulmuPassRequest({longMode,callLoop,hotPath,loopBody,visits,inde
 // Private call groups use an ordered list: the shared callee,
 // then each calling block. The compiler derives the continuations.
 // They never share a cache key with ranked paths or a page job.
-export const pulmuCallPolicies=Object.freeze(["dispatch","call","return","values","live","flags","simd","x87","hold","stack","pages","budget","exit","adaptive","lazy","cold","words","reals"]);
+export const pulmuCallPolicies=Object.freeze(["dispatch","call","return","values","live","flags","simd","x87","hold","stack","pages","budget","exit","adaptive","lazy","cold","words","reals","inline"]);
 
 export function adaptivePulmuCall(mode) {
-  return mode==="adaptive" || mode==="lazy" || mode==="cold" || mode==="words" || mode==="reals";
+  return mode==="adaptive" || mode==="lazy" || mode==="cold" || mode==="words" || mode==="reals" || mode==="inline";
 }
 
 function validCallChain(job) {
@@ -66,7 +66,35 @@ function validCallChain(job) {
     job.entries?.length>=3 && job.entries.length<=5;
 }
 
+// Relative block visits on the callee page, rounded once per request.
+// Only relative frequency matters above the initial evidence floor.
+// Canonical order keeps equivalent profiles in the same worker cache.
+export function pulmuInlineHeat(votes,offset) {
+  const start=votes.get(offset)?.visits;
+  if(!start || start<8 || votes.size>128)return;
+  const scale=Math.max(1,start/256);
+  const rows=[...votes].sort(([a],[b])=>a-b);
+  return BigUint64Array.from(rows,([pc,{visits,size}])=>
+    BigInt(pc+Math.max(1,Math.round(Math.min(visits,start)/scale))*4096+size*2**26));
+}
+
+function validInlineHeat(job) {
+  const heat=job.inlineHeat;
+  if(heat===undefined)return true;
+  if(job.directCalls!=="inline" || !(heat instanceof BigUint64Array) ||
+      !heat.length || heat.length>128)return false;
+  let previous=-1,head=false;
+  for(const word of heat) {
+    const offset=Number(word&4095n),visits=Number(word>>12n&16383n);
+    if(offset<=previous || !visits || visits>256 || !(word>>26n) || word>>34n)return false;
+    if(BigInt(offset)===job.entries?.[0] && visits>=8)head=true;
+    previous=offset;
+  }
+  return head;
+}
+
 export function validPulmuCalls(job) {
+  if(!validInlineHeat(job))return false;
   if (job.callChain!==undefined && !validCallChain(job)) return false;
   const {windows,entries,callPrefix,callRoots}=job;
   if (callRoots!==undefined && (!callPrefix || !Number.isInteger(callRoots) ||
@@ -103,7 +131,16 @@ export function pulmuCallChoice(module) {
     if (contract[0]!==format || contract.length<9) return;
     if (mode>5 && (inputs>2 || results>1 || typedInputs>2 || typedResults>1 || kept>2)) return;
   }
-  return {version,applied:pulmuCallPolicies[mode-1],inputs,results,typedInputs,typedResults,kept};
+  const decision={version,applied:pulmuCallPolicies[mode-1],inputs,results,typedInputs,typedResults,kept};
+  const clones=WebAssembly.Module.customSections(module,"pulmu:inline");
+  if(clones.length) {
+    if(clones.length!==1 || clones[0].byteLength!==5)return;
+    const [kind,blocks,steps,exits,confidence]=new Uint8Array(clones[0]);
+    if(kind!==1 || !blocks || blocks>12 || steps<blocks || steps>44 ||
+        exits>2*blocks || confidence<75 || confidence>100)return;
+    decision.inline={blocks,steps,exits,confidence};
+  }
+  return decision;
 }
 
 // Reply labels are signed displacements relative to the callee page.
@@ -129,7 +166,8 @@ export function validPulmuCallResult(request,module,starts) {
   const [version,mode,sites,counters]=new Uint8Array(sections[0]);
   return version===(request.callChain?4:request.callRoots?3:request.callPrefix?2:1) && pulmuCallPolicies[mode-1]===request.directCalls &&
     count===sites && counters===(request.countPasses?count*2:0) &&
-    (!adaptivePulmuCall(request.directCalls) || !!pulmuCallChoice(module));
+    (!adaptivePulmuCall(request.directCalls) || !!pulmuCallChoice(module)) &&
+    (request.directCalls==="inline" || !WebAssembly.Module.customSections(module,"pulmu:inline").length);
 }
 
 // Disjoint from manual experiments and unprofiled, shared page jobs.
