@@ -42,6 +42,7 @@ pub(all) struct FloatLeaf {
   defer_flags : Bool
   written : (Int32, Int32, Int32)?
   arithmetic_inputs : FixedArray[Bool]?
+  limits : Map[Int32, (UInt64, UInt64)]?
   outputs : Array[LeafOutput]
   forwarded : Int32
   reused : Int32
@@ -956,6 +957,7 @@ fn LeafBuilder::finish_leaf(
   reuse~ : Int32 = 0,
 ) -> FloatLeaf? {
   guard leaf_outputs(g.exits) is Some(outputs) else { return None }
+  let limits = if reuse == 14 { g.leaf_bounds() } else { None }
   let span_masks = if lazy_spans { g.branch_inputs() } else { [] }
   let pages = if reuse > 0 {
     leaf_pages(g.spans, g.reads, span_masks, reuse == 2)
@@ -990,7 +992,8 @@ fn LeafBuilder::finish_leaf(
     } else {
       None
     },
-    arithmetic_inputs: if reuse >= 5 {
+    limits,
+    arithmetic_inputs: if limits is None && reuse >= 5 {
       Some(leaf_operands(g.v.nodes))
     } else {
       None

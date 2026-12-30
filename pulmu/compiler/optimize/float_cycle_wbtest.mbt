@@ -186,6 +186,41 @@ test "full-cycle graph guards the stack return and all observed branches" {
 }
 
 ///|
+test "binary32 proof intersects arithmetic uses without narrowing checked divisions" {
+  let (g, _) = begin_leaf(Map([]), true)
+  let x = g.v.add(Parameter(0))
+  let y = g.v.add(Parameter(1))
+  let z = g.v.add(Parameter(2))
+  for id in [x, y, z] {
+    g.reals[id] = id
+    g.ranges[id] = { unit: -55, top: 24, }
+  }
+  let product = g.arithmetic(@fp.MUL, x, x, None).unwrap()
+  ignore(g.arithmetic(@fp.ADD, product, y, None).unwrap())
+  let guards = []
+  ignore(g.arithmetic(@fp.DIV, y, z, Some(guards)).unwrap())
+  assert_eq(guards.length(), 1)
+  let bounds = g.leaf_bounds().unwrap()
+  let (a, b) = bounds[x]
+  assert_eq(a, 0x2b800000UL)
+  assert_eq(a + b, 0x5f000000UL)
+  let (c, d) = bounds[y]
+  assert_eq(c, 0x0c000000UL)
+  assert_eq(c + d, 0x7e800000UL)
+  assert_eq(bounds[z], (0x00800000UL, 0x7effffffUL))
+  // A second use in a product restricts both inputs even if the
+  // same values also occur in checked or comparison-only terms.
+  ignore(g.arithmetic(@fp.MUL, y, z, None).unwrap())
+  let tight = g.leaf_bounds().unwrap()
+  assert_true(tight[y].0 > c && tight[z].0 > 0x00800000UL)
+  // Unknown producers cannot be assigned the bounds of a load.
+  let w = g.v.add(Parameter(3))
+  g.ranges[w] = { unit: -55, top: 24, }
+  ignore(g.arithmetic(@fp.ADD, x, w, None).unwrap())
+  assert_true(g.leaf_bounds() is None)
+}
+
+///|
 test "a constant quotient can guard a scaled stack index" {
   // mov eax,7 / xor edx,edx / mov ecx,3 / div ecx / fld [esp+edx*4+8]
   let b = ssa_block(

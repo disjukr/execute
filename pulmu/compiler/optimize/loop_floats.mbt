@@ -88,6 +88,24 @@ fn LoopFloats::lower(
 }
 
 ///|
+fn Binary32::combine_bounds(
+  left : Binary32,
+  right : Binary32,
+  mul : Bool,
+) -> Binary32 {
+  if mul {
+    { unit: left.unit + right.unit, top: left.top + right.top, }
+  } else {
+    { unit: left.unit.min(right.unit), top: left.top.max(right.top) + 1, }
+  }
+}
+
+///|
+fn Binary32::fits_normal(range : Binary32) -> Bool {
+  range.unit >= -126 && range.top <= 127
+}
+
+///|
 /// Operands already satisfy their respective SSE or x87 entry
 /// contracts. Both require the same per-operation binary32 proof.
 fn Binary32::operation(
@@ -99,11 +117,7 @@ fn Binary32::operation(
   y : Int32,
   right : Binary32,
 ) -> Int32? {
-  let range : Binary32 = if op == @fp.MUL {
-    { unit: left.unit + right.unit, top: left.top + right.top, }
-  } else {
-    { unit: left.unit.min(right.unit), top: left.top.max(right.top) + 1, }
-  }
+  let range = left.combine_bounds(right, op == @fp.MUL)
   let action : @x86.FloatOp = if op == @fp.MUL {
     FMul
   } else if op == @fp.ADD {
@@ -121,7 +135,7 @@ fn Binary32::insert_value(
   ranges : Map[Int32, Binary32],
   node : @ir.Node,
 ) -> Int32? {
-  guard range.unit >= -126 && range.top <= 127 else { return None }
+  guard range.fits_normal() else { return None }
   let id = v.add(node)
   ranges[id] = range
   v.facts[id - @ir.SLOTS] = { must: 0UL, may: 0xffffffffUL, }

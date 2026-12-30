@@ -45,8 +45,9 @@ fn Code::leaf_define(
 }
 
 ///|
-/// Arithmetic assumes zero or a normal binary32 of magnitude 2^-32
-/// through 2^24. Comparison and copy alone can use all finite normals.
+/// Arithmetic can use independently proved operand limits. Without
+/// a proof use the original 2^-32 through 2^24 interval, or every
+/// finite normal for a pure comparison or copy.
 /// Check dead loads too. Denormals and signalling NaNs affect status.
 fn Code::leaf_inputs(
   c : Code,
@@ -75,10 +76,16 @@ fn Code::leaf_inputs(
     c.lit(0x7fffffffUL)
     c.op(0x83)
     c.tee(TARGET)
-    let wide = plan.arithmetic_inputs is Some(needed) && !needed[id - @ir.SLOTS]
-    c.lit(if wide { 0x00800000UL } else { 0x2f800000UL })
+    let (low, width) = if plan.limits is Some(limits) {
+      limits[id]
+    } else if plan.arithmetic_inputs is Some(needed) && !needed[id - @ir.SLOTS] {
+      (0x00800000UL, 0x7effffffUL)
+    } else {
+      (0x2f800000UL, 0x1c000000UL)
+    }
+    c.lit(low)
     c.op(0x7d)
-    c.lit(if wide { 0x7effffffUL } else { 0x1c000000UL })
+    c.lit(width)
     c.op(0x56)
     c.get(TARGET)
     c.raw(b"\x50\x45\x71")
