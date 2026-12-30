@@ -245,7 +245,7 @@ function guestUrl() {
     ...(systemConfig && {systemConfig:"local"}),...(interactive && {interactive:"1"}),...(api && {api}),...(compiler && {compiler:"local"}),...(fonts && {fonts:"local"})});
   if (engine) {
     const policy=promotionPolicy(mode);
-    params.set("promotions",typeof policy==="string" ? policy : policy ? "1" : "0");
+    if (policy!==undefined) params.set("promotions",typeof policy==="string" ? policy : policy ? "1" : "0");
   }
   return "http://127.0.0.1:"+server.address().port+prefix+page+"?"+params+(detailed ? "#trace-pulmu" : "");
 }

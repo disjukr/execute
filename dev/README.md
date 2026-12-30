@@ -546,10 +546,12 @@ compiled DLLs or leaf shortcuts. This mode checks that no JIT work
 is requested and leaves the on-disk runtime intact.
 
 For a paired comparison from a single build, alternate runs with fresh
-profiles. `worker` and `promote` exclude DLL packs.
+profiles. `worker`, `promote`, `paths` and `auto` exclude DLL packs. To
+include the build's DLL packs, use `full` for explicit page promotion
+and `desktop` to leave the browser's Tier 2 option unset.
 
 ```sh
-node dev/bench-helltaker.mjs --engine base=worker=build/windows-tests --engine auto=promote=build/windows-tests --rounds 4 --out build/helltaker-pairs
+node dev/bench-helltaker.mjs --engine base=worker=build/windows-tests --engine pages=promote=build/windows-tests --rounds 4 --out build/helltaker-pairs
 ```
 
 To isolate sampled PE32 call loops, use `auto=loop=build/windows-tests`.
@@ -1383,8 +1385,12 @@ For an A01 CPU comparison, build once with `--with-tests`. Keep the
 installation, settings snapshot, frame budget and inputs fixed. Use
 `--tm-engine tier0`, `--tm-engine worker` (asynchronous Tier 1),
 `--tm-engine loop` (Tier 1 plus automatic promotion of sampled PE32 call
-loops only) or `--tm-engine promote` (normal Tier 2). These modes start Chrome with
-a fresh profile and disable compiled packs. Check the `engine`, `inputs`,
+loops only), `--tm-engine paths` (observed paths), `--tm-engine auto`
+(automatic pass selection) or `--tm-engine promote` (page promotion).
+These modes start Chrome with a fresh profile and disable compiled packs.
+Use `--tm-engine full` for page promotion with bundled packs, or
+`--tm-engine desktop` to use the shipped assets and the browser default.
+Check the `engine`, `inputs`,
 `sha256`, `systemConfigSha256` and `ok` fields in `tm.json`. For a separate
 diagnostic run use `--trace-pulmu` and `--out` to save `pulmu.json`.
 

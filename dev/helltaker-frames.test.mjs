@@ -25,6 +25,9 @@ test("changing a game renderer, audio DLL, or the packaged desktop invalidates t
     assert.notEqual(identity(),hash,path);
     hash=identity();
     assert.equal(identity(),hash);
+    const desktop=prepareEngine("test=desktop="+dir);
+    assert.equal(desktop.config.sha256,hash);
+    assert.equal(desktop.override.size,0);
   }
 });
 
@@ -64,6 +67,9 @@ test("application comparisons separate the model under test from automatic promo
     assert.equal(promotionPolicy(mode),true,mode);
   assert.equal(promotionPolicy("loop"),"loop");
   assert.equal(promotionPolicy("paths"),"paths");
+  assert.equal(promotionPolicy("auto"),"auto");
+  assert.equal(promotionPolicy("desktop"),undefined);
+  assert.equal(parseEngine("pack=desktop@2=build").maxWorkers,2);
   assert.equal(parseEngine("traces=paths@2=build").maxWorkers,2);
 });
 

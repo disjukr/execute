@@ -165,7 +165,7 @@ function policySquare(modes,builds) {
   }));
 }
 
-test("automatic selection uses the product default on the same build and keeps all installation misses",()=>{
+test("automatic selection uses a page control on the same build and keeps all installation misses",()=>{
   const modes=["worker","promote","paths","auto"];
   const rows=policySquare(modes);
   const result=compareSelection(rows);
@@ -288,6 +288,17 @@ test("an A01 comparison keeps automatic promotions separate and rejects reused r
   assert.throws(()=>compareTrackMania([b,c]),/two different/);
   c.engine.sha256="4".repeat(64);
   assert.throws(()=>compareTrackMania([a,b,c,a]),/stable builds/);
+});
+
+test("the packaged desktop omits the policy even if an explicit policy would do the same work",()=>{
+  const page=fixture("full",300),desktop=fixture("desktop",295);
+  page.probe.promotions=true;
+  delete desktop.probe.promotions;
+  assert.deepEqual(compareTrackMania([page,desktop]).engines.map(e=>e.mode),["full","desktop"]);
+  for (const forced of [false,true,"auto"]) {
+    desktop.probe.promotions=forced;
+    assert.throws(()=>compareTrackMania([page,desktop]),/verified CPU policy/);
+  }
 });
 
 test("an A01 report distinguishes private promotion policies on the same build",()=>{

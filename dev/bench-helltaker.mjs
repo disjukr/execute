@@ -58,6 +58,7 @@ async function main() {
       "Available modes are "+cpuModes.join(", ")+". The first engine is the reference.\n"+
       "Compare worker with loop to isolate sampled PE32 call-loop promotion.\n"+
       "Use worker, promote, paths and auto on one build to compare automatic pass selection.\n"+
+      "Use full and desktop for explicit page promotion versus the packaged browser default, both with any bundled DLL packs.\n"+
       "Use profile and profile-aot with --repeat 2 for history replay without a compiled page cache. Only profile-aot enables packs after launch 1.\n"+
       "Train local packs with --engine seed=learn=DIR --trace-pulmu. Point --reuse-from at the output engine's reuse directory.\n"+
       "Append @N to a background mode to cap concurrent compilers, e.g. --engine two=worker@2=DIR.");

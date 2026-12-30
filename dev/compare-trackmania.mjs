@@ -21,7 +21,7 @@ function verify(report,index,purpose="timing",learning=false) {
     "needs an explicit trace setting and no camera observations");
   else check(report.detailed===false && !report.views,"must be untraced");
   check(cpuModes.includes(engine?.mode) && digest.test(engine.sha256) &&
-    probe?.promotions===promotionPolicy(engine.mode),"has no verified CPU policy");
+    probe && probe.promotions===promotionPolicy(engine.mode),"has no verified CPU policy");
   check(digest.test(report.sha256) && digest.test(report.systemConfigSha256) &&
     probe.systemConfigRead===true && probe.resources===764 && probe.resourceBytes===488555492,
     "has incomplete game or SystemConfig data");
@@ -253,8 +253,8 @@ export function comparePolicies(reports) {
   return compareSquare(reports,modes,[[0,1],[0,2],[1,2]],true);
 }
 
-// Four fresh-start policies on one immutable build. Keep the product
-// default versus the automatic policy first, including all misses.
+// Four fresh-start policies on one immutable build. Compare explicit
+// page promotion with automatic path selection first, including misses.
 export function compareSelection(reports) {
   const modes=["worker","promote","paths","auto"];
   if (!reports.length || reports.length%(modes.length**2))

@@ -7,7 +7,7 @@ import {join} from "node:path";
 import {studyModes} from "./pulmu-reuse.mjs";
 import {tier1Assets} from "./pulmu-live.mjs";
 
-export const cpuModes=["tier0","sync","module","worker","loop","paths","auto","promote","aot","full","profile","profile-aot",...studyModes];
+export const cpuModes=["tier0","sync","module","worker","loop","paths","auto","promote","aot","full","desktop","profile","profile-aot",...studyModes];
 
 // Rotate a balanced Latin square. For an odd number of engines the
 // reversed second square balances immediate predecessor effects.
@@ -18,6 +18,8 @@ export function launchOrder(engines,round) {
 }
 
 export function promotionPolicy(mode) {
+  // Exercise the default of the tested runtime, including its DLL packs.
+  if (mode==="desktop") return undefined;
   if (mode==="loop" || mode==="paths" || mode==="auto") return mode;
   return ["promote","full","profile","profile-aot",...studyModes].includes(mode);
 }
@@ -27,7 +29,7 @@ export function parseEngine(spec) {
   if (!parts || !cpuModes.includes(parts[2])) throw Error("Expected --engine NAME=MODE=DIR");
   const [,label,mode,limit,path]=parts;
   const maxWorkers=limit && Number(limit);
-  if (limit && (!Number.isSafeInteger(maxWorkers) || !["worker","loop","paths","auto","promote","aot","full","profile","profile-aot"].includes(mode)))
+  if (limit && (!Number.isSafeInteger(maxWorkers) || !["worker","loop","paths","auto","promote","aot","full","desktop","profile","profile-aot"].includes(mode)))
     throw Error("Invalid compiler worker limit");
   return {label,mode,maxWorkers,path};
 }
@@ -63,7 +65,7 @@ function compilerCap(source,maxWorkers) {
 export function prepareEngine(spec) {
   const {label,mode,maxWorkers,path}=parseEngine(spec),root=realpathSync(path);
   const file=name=>join(root,"assets",name);
-  const override=mode==="aot" || mode==="full" ? new Map() : tier1Assets(root,{},undefined,{
+  const override=mode==="aot" || mode==="full" || mode==="desktop" ? new Map() : tier1Assets(root,{},undefined,{
     tier0:mode==="tier0","tier1-mode":["sync","module","worker"].includes(mode) ? mode : undefined,
   });
   // Both study modes learn with the very same packs disabled. The
