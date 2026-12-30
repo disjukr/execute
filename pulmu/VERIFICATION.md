@@ -364,6 +364,15 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [직접 구현](bench/fill.wat)은 평탄한 ES와 순방향 PE32, 충분한 ECX, 쓰기 가능한 매핑을 검사하고 페이지별로 채운다. 한 바이트가 한 역방향 간선인 부분만 비교한다. 마지막 완료, 보호 페이지 예외, 코드 변경과 동시 쓰기의 처리는 일반 실행기에 남는다.
 - [생성기](compiler/backend/wasm/string_fill.mbt)는 첫 바이트에서 기존 주소 변환·권한 검사·잠금과 커서 갱신을 거친다. 나머지는 물리 페이지 끝, 게스트 커서 경계, 남은 횟수와 명령 예산, 공유 쓰기 공개 간격의 최솟값으로 제한한다. 코드 별칭이면 첫 쓰기 직후 중단한다. [검사](../lib/tests/pulmu-replay.mjs)는 생성된 `memory.fill` 직전의 범위·잠금과 최대 크기를 확인하고 참조 CPU와 대조한다. i386·AMD64와 주소 크기 변경, ES 기준값, 방향, 0회, 상위 비트, 순환, 보호 페이지와 재개를 포함한다.
 
+<a id="pass-selection"></a>
+
+### 함수별 분석 예산과 생성 결과 확인
+
+- 브라우저의 `tier2: "auto"`와 [벤치마크](../dev/bench-cpu.mjs)의 `auto`는 비동기 Tier 1의 전이와 반복을 사용한다. `tier2: true`와 `loop`, `paths`는 독립 대조군이다. 일회성 진입은 승급하지 않는다. 반복되는 내부 루프는 그 루프의 카운터로 판단한다.
+- [요청](tier2/specialize/function-options.mjs)에 버전, 분석 예산, 선택 이유를 담는다. [브로커](tier1/baseline/broker.mjs)와 [컴파일러](runtime/js/optimize.mjs)는 명시적 실험이나 공유 페이지 요청과의 혼용을 거부한다. [IR 선별](tier2/specialize/selection.mbt)은 일반 경로를 기본으로 두고 PE32 닫힌 x87 호출 순환은 `resident` 또는 중첩·긴 경로와 가중 그래프의 `feasible` 증명을 시도한다. AMD64 단일 루프는 읽기와 쓰기가 있고 호출·복귀·x87이 없을 때 `window`를 검토한다. 각각 기존 증명과 가드, 공개 진입점과 복구 코드를 쓴다. 실패한 호출 특수화는 일반 경로로 제한하고 전용 루프의 증명 실패는 설치하지 않는다.
+- Wasm의 `pulmu:passes` 사용자 정의 섹션은 버전·예산·IR 속성·시도·생성한 구성의 5바이트다. [설치](runtime/js/paged.mjs) 직전에 요청과 대조한다. [워커 검사](../lib/tests/pulmu-moonbit.mjs)의 `automatic path requests`는 실제 워커 응답에 다른 예산을 돌려주는 반례를 포함한다. `a private self loop`는 짧은 예산으로 빠진 경우의 실행량과 CPU·메모리를 확인한다.
+- [독립 재생](../dev/bench-pulmu-cycle.mjs)에 `--auto-passes`를 더해 같은 컴파일러의 일반 T2와 비교한다. A01에서는 기존 닫힌 경로·가중 호출 그래프를, 헬테이커에서는 `--loop-profile`로 선택한 실제 역방향 간선을 고정한다. `--check-cuts --rounds 0 --warmup 0`으로 중단·복귀를 별도 검증한다. 이 비교에서 후보와 입력은 고정되어 있으므로 [실제 선택 빈도와 비용](PROGRESS.md#selector-300)은 앱에서 따로 확인한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
