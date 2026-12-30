@@ -35,7 +35,10 @@ function pulmuEstimate(message) {
   const {costMs,savedMs}=message.forecast ?? {};
   if (!(costMs>0) || !Number.isFinite(costMs) ||
       !(savedMs>=0) || !Number.isFinite(savedMs)) return;
-  return {costMs,savedMs,advance:Math.min(8,2*Math.log2(1+savedMs/costMs))};
+  // A paid-back private version can advance by up to one more ms
+  // inside the same class. Never turn profile confidence into work.
+  const credit=message.passPlan && message.forecast.paid===true ? 1 : 0;
+  return {costMs,savedMs,advance:Math.min(8,credit+2*Math.log2(1+savedMs/costMs))};
 }
 
 export function createPulmuCompiler(start, {

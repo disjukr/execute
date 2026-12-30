@@ -32,7 +32,7 @@ export class PassDemand {
   // unrelated function in the same module. A RET vote is a clue about
   // useful work inside an existing Tier 1 graph, not a free dispatch.
   choose({longMode,callLoop,internal,path,loop,visits,interval=0,depth=0,
-          rows,roots,incumbent=0}) {
+          rows,roots,incumbent=0,prior}) {
     const request=pulmuPassRequest({longMode,callLoop,hotPath:!!path,loopBody:!!loop,visits});
     if (!request || !roots.length) return;
     const blocks=Math.min(32,roots.length);
@@ -52,9 +52,16 @@ export class PassDemand {
     const hit=loop ? Math.min(1,loop.taken/loop.visits) : path?.hit ?? 1;
     const base=loop || internal ? 0 : path ?
       path.forecast.savedMs*1e6/path.remaining : transferCredit(23,interval);
+    // Reconsider after a substantially longer run. A branch change
+    // or a different graph invalidates prior at the nomination site.
+    // A missed proof or a losing pass can still leave the ordinary
+    // path profitable. A failing ordinary path gets no such retry.
+    const adverse=prior && visits<2*prior.visits &&
+      ["guard","split","slower","prefix"].includes(prior.reason);
     const pricing=budget=>this.#price(budget,blocks,depth,interval,visits);
     const ordinary=pricing("path");
     const additional=(budget,raw)=>{
+      if (adverse && prior.budget===budget) return;
       const price=pricing(budget);
       // Discount uncertain arms and pay one guard plus the possible
       // return to a baseline. Never spend the entire timed interval.
@@ -76,7 +83,7 @@ export class PassDemand {
         Math.min(64,weight)+23*Math.min(3,returns);
       chosen=additional(extended?"extended":"bounded",work);
     }
-    if (!chosen && (loop || internal)) return;
+    if (!chosen && (loop || internal || (adverse && prior.applied==="path"))) return;
     const {price,extra,budget}=chosen ?? {price:ordinary,extra:0,budget:"path"};
     // A region and an optional pass are distinct decisions. A cheap
     // transformation cannot rescue a net loss against a live version.
@@ -84,9 +91,12 @@ export class PassDemand {
     if (!(savedMs>price.costMs)) return;
     const reason=loop ? "repeated-backedge" : internal ? "retained-call" :
       chosen ? "weighted-return" : "transfer-only";
+    const paid=prior?.budget===budget && prior.reason==="trial" &&
+      prior.work>=8192 && prior.before>prior.after && prior.after>0 &&
+      prior.netMs>0 && (prior.wins ?? 1)>(prior.losses ?? 0);
     return {...price,visits,interval,base,extra,incumbent,hit,checks,returns,
       passPlan:{...request,budget,reason},
-      forecast:{savedMs,costMs:price.workerMs+price.linkMs}};
+      forecast:{savedMs,costMs:price.workerMs+price.linkMs,...(paid && {paid:true})}};
   }
 
   // Re-read completed work at delivery. The projection in choose()

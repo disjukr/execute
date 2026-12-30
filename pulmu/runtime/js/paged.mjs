@@ -4,6 +4,7 @@ import { Compiler, VERSIONED_LOCKS } from "./compiler.mjs";
 import { baselineProfile, bindEngine, keepPage } from "./engine.mjs";
 import { BaselineDemand } from "../../tier1/baseline/demand.mjs";
 import { PassDemand } from "../../tier2/promotion/budget.mjs";
+import { passSite, priorPass, passReceipt, recordPass } from "../../tier2/promotion/feedback.mjs";
 import { expandTransfers, extendBoundaries, internalCall, orderTransfers, TransferDemand } from "../../tier2/trace/demand.mjs";
 import { PathCandidates, pathShape, pathSource, pricePath, replacePath } from "../../tier2/promotion/candidates.mjs";
 import { FRAME_BYTES, PC, CODE_SELECTORS, DATA_BASES, STOP, FAULT, LOCK, LOCK_MASK } from "./flat.mjs";
@@ -389,6 +390,7 @@ export class PagedCpu {
   #trials = 0;
   #reverted = 0;
   #prefixRestored = 0;
+  #passStats;
   #joinedReaders;
   #joinsRequested = 0;
   #joinsInstalled = 0;
@@ -679,7 +681,7 @@ export class PagedCpu {
       trials:this.#trials, reverted:this.#reverted, prefixRestored:this.#prefixRestored,
       redundant:this.#redundant, linkFailures:this.#linkFailures,
       joinsRequested:this.#joinsRequested, joinsInstalled:this.#joinsInstalled, joinCompileMs:this.#joinCompileMs,
-      ...this.#paths};
+      ...this.#passStats, ...this.#paths};
     // The browser sums these flat counters across the CPU's modes.
     for (const [reason, row] of Object.entries(this.#retries)) {
       result[reason+"Exits"] = row.exits;
@@ -1642,15 +1644,17 @@ export class PagedCpu {
     }
     const origin = a & MASK;
     const crosses = interior?.votes ?? (counts ? Math.min(counts[0].visits, counts[1].visits) : 0);
-    let bid;
+    let bid, site;
     if (this.#autoPasses) {
+      site=passSite(a,b,chunks,roots,counts?.[0]);
       const prior=lookup(a)?.proposal ?? lookup(b)?.proposal;
       // A wider graph may remove additional boundaries. Charge its
       // actual overlaps only once, after decoding the resulting graph.
       const incumbent=prior && roots.every(pc=>prior.shape.labels.has(pc)) ? prior.gain : 0;
       bid=(this.#passDemand ??= new PassDemand()).choose({
         longMode:this.#longMode,callLoop,internal,path,visits:crosses,interval,
-        roots,rows:evidence,depth:this.#baseline.depth?.() ?? 0,incumbent});
+        roots,rows:evidence,depth:this.#baseline.depth?.() ?? 0,incumbent,
+        prior:priorPass(chunks.get(origin),site)});
       if (!bid) return;
     }
     const returns = path ? returnLinks(path.selected) : [];
@@ -1722,7 +1726,10 @@ export class PagedCpu {
           lookup(a)!==one ? right : lookup(b)!==two ? left : Math.min(left,right);
       }
       const delivery=bid && this.#passDemand.delivery(bid,result,spent,launched-beginAnalysis);
-      if (bid && !delivery) return;
+      if (bid && !delivery) {
+        if (this.#passStats) ++this.#passStats.passLate;
+        return;
+      }
       if (pending) {
         const shape = pathShape(result.module, roots);
         if (!shape || shape.head !== head || !layout || spent < 0) return;
@@ -1767,7 +1774,7 @@ export class PagedCpu {
       }
       if (proposal && result.selection) proposal.selection=result.selection;
       if (!this.#installJoin(a, b, one, two, chunks, [head], result.module, result.wasmBytes, origin, [], true, layout, proposal)) return;
-      if (bid) this.#passDemand.installed(performance.now()-begin);
+      if (bid) this.#installedPass(lookup(head),origin,site,bid,result,delivery,performance.now()-begin);
       if (proposal) pool.covered(proposal.ends,proposal.shape.labels);
       // Only after the new body is callable can an overlapping prefix
       // release its private binding. A failed link leaves it intact.
@@ -1827,6 +1834,7 @@ export class PagedCpu {
       if (two === source && !shape.closed && !shape.labels.has(b) &&
           source.blocks.includes(b) && this.#restoreBaseline(a & MASK, this.#regions.get(a & MASK), a, one)) {
         ++this.#prefixRestored;
+        this.#passResult(one,"prefix");
         this.#candidates?.observed(a);
       }
       return;
@@ -2126,14 +2134,16 @@ export class PagedCpu {
     }
     const message = this.#regionJob(origin, chunks, roots, entry.edges ?? [], "tier2");
     const requestedMs = loop && this.#measured ? this.#options.sampleClock() : undefined;
-    let bid;
+    let bid, site;
     if (loop) {
       if (this.#autoPasses) {
         // An explicit nomination threshold is for focused comparisons.
         // The ordinary policy always prices the observed backedge.
         if (this.#options.promoteAfter===undefined) {
+          site=passSite(pc,pc,chunks,roots,loop);
           bid=(this.#passDemand ??= new PassDemand()).choose({
-            longMode:this.#longMode,loop,visits:loop.taken,roots,depth:this.#baseline.depth?.() ?? 0});
+            longMode:this.#longMode,loop,visits:loop.taken,roots,depth:this.#baseline.depth?.() ?? 0,
+            prior:priorPass(owner,site)});
           if (!bid) return;
           forecast=bid.forecast;
           message.passPlan=bid.passPlan;
@@ -2161,7 +2171,11 @@ export class PagedCpu {
         const current=singleLoop(entry.observer,Number(pc-origin),true);
         if (!current || current.taken>current.visits) return;
         delivery=this.#passDemand.delivery(bid,result,current.taken-loop.taken);
-        if (!delivery || !(delivery.left*delivery.extra*1e-6>delivery.setupMs+result.wasmBytes*1e-6)) return;
+        if (!delivery) {
+          if (this.#passStats) ++this.#passStats.passLate;
+          return;
+        }
+        if (!(delivery.left*delivery.extra*1e-6>delivery.setupMs+result.wasmBytes*1e-6)) return;
       }
       const optimized = {tier:2, rank:2, baselines:new Map()};
       const run = this.#instantiate(result.module, true, optimized);
@@ -2192,7 +2206,7 @@ export class PagedCpu {
           installed.get(base).push(Number(start - base));
         }
       }
-      if (bid) this.#passDemand.installed(performance.now()-begin);
+      if (bid) this.#installedPass(optimized,origin,site,bid,result,delivery,performance.now()-begin);
       if (this.#options.onInstall) {
         let ms = performance.now() - begin;
         for (const [base, starts] of installed) {
@@ -2205,12 +2219,41 @@ export class PagedCpu {
     });
   }
 
+  #installedPass(entry,origin,site,bid,result,delivery,linkMs) {
+    this.#passDemand.installed(linkMs);
+    entry.receipt=passReceipt(origin,site,bid,result,delivery,linkMs);
+    if (this.#passStats) {
+      ++this.#passStats.passLinked;
+      this.#passStats.passLinkMs+=linkMs;
+      if (!result.cache) this.#passStats.passLinkedWorkerMs+=result.compileMs ?? result.elapsed ?? 0;
+    }
+  }
+
+  #passResult(entry,reason,trial) {
+    const receipt=entry.receipt;
+    if (!receipt) return;
+    const row=recordPass(this.#regions.get(receipt.origin),receipt,reason,trial);
+    if (row && this.#passStats) {
+      if (reason==="trial") {
+        if (row.netMs>0) ++this.#passStats.passPaid;
+      } else ++this.#passStats.passLosses;
+    }
+  }
+
   // A same-tier merge and a promotion both depend on every input
   // page. Leave the subscription live until installation so a queued
   // result can still be cancelled by invalidating any one of them.
   #compileRegion(origin, chunks, message, install, settled) {
     // The scheduler already timestamps queued jobs. Ask for the
     // duration only when it can inform the next private nomination.
+    const stats=message.passPlan && this.#samples && (this.#passStats ??= {
+      passRequested:0,passPreferred:0,passResponses:0,passWorkerMs:0,passQueueMs:0,
+      passUnsupported:0,passLate:0,passLinked:0,passLinkMs:0,passLinkedWorkerMs:0,
+      passPaid:0,passLosses:0});
+    if (stats) {
+      ++stats.passRequested;
+      if (message.forecast?.paid) ++stats.passPreferred;
+    }
     if (message.passPlan) message.queueTime=true;
     let ticket, active = true, delivered = false;
     const owner = chunks.get(origin);
@@ -2229,6 +2272,12 @@ export class PagedCpu {
       if (!active || delivered) return;
       delivered = true;
       const starts = result?.starts;
+      if (stats) {
+        ++stats.passResponses;
+        if (!result?.cache) stats.passWorkerMs+=result?.compileMs ?? result?.elapsed ?? 0;
+        stats.passQueueMs+=result?.queueMs ?? 0;
+        if (result?.unsupported) ++stats.passUnsupported;
+      }
       if (message.passPlan && result?.module) {
         const selection=pulmuPassResult(result.module,message.passPlan);
         if (!selection) { release({unsupported:true}); return; }
@@ -2336,6 +2385,7 @@ export class PagedCpu {
     // The original short baseline can also split. Only reuse it on
     // an assumption failure. A split requires full memory handlers.
     const numeric = expression !== undefined && (expression & MASK) === base;
+    if (entry.receipt) this.#passResult(entry,split?"split":"guard",{recoveryMs:record.ms});
     if (entry.tier === 2 && !numeric) region.channel?.feedback?.({pc:Number(pc-base), reason:split?"split":"guard"});
     if (!split && this.#restoreBaseline(base, region, pc, entry)) {
       if (retry) ++retry.restored;
@@ -2646,6 +2696,7 @@ export class PagedCpu {
       }
       const sample = this.#samples?.findLast(e => e.pc === pc && e.tier === 2);
       if (sample) sample.trial = {before, after, reverted, ...(work && {work})};
+      if (work) this.#passResult(entry,reverted?"slower":"trial",{before,after,work});
       region.channel?.feedback?.({pc:Number(pc-base),before,after,reason:reverted?"slower":"trial"});
       this.#options.onTrial?.({pc, before, after, reverted});
     }
