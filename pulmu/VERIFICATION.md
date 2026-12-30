@@ -663,6 +663,11 @@ node dev/bench-pulmu-calls.mjs --runtime DIR --abi live --prepared --leaf-only -
 - [실행 순서](../dev/bench-cpu.mjs)의 순서는 A `auto`, B `auto-priced-call`, C `auto-priced-return`, D `auto-adaptive`, E `auto-adaptive-share`, F `auto-priced-return-share`다. B~F는 같은 승급·비용·복원 정책을 쓴다. B→C는 직접 복귀, C→D와 F→E는 규약, C→F와 D→E는 공유 효과다. A는 실행기 기본의 팩 없는 대조군이다.
 - `node dev/compare-trackmania.mjs --internal-abi 파일…`에는 여섯 라운드의 36회 고정 입력을 실제 시작 순서로 지정한다. 순서는 ABFCED, BCADFE, CDBEAF, DECFBA, EFDACB, FAEBDC다. 이전 설정, HUD·정상 종료, 원래 빌드 해시와 각 실험의 해시, 프로필과 입력 조건을 검사한다. `direct-call controls price`는 같은 실행량과 대기에서 B·C·D가 같은 예상 비용으로 요청되고 지나치게 늦으면 셋 모두 기존 진입을 유지하는지 확인한다.
 
+### 변경된 RET으로 같은 함수에 재진입
+
+- `a changed private RET`은 `flags`와 `adaptive`에서 첫 ADC가 올림을 만들고, 게스트가 스택의 복귀지를 피호출자 주소로 교체한 다음 TEST가 CF를 지우는 경우를 검사한다. RET 직후 새 PC가 같은 모듈 안의 유효한 레이블이더라도 후속 블록을 위해 보류한 정의를 먼저 확정한다.
+- i386과 AMD64의 두 공개 진입에서 마지막 RET보다 4명령 긴 예산까지 검사한다. 실제 PC, SP와 플래그, 전체 프레임 및 메모리를 참조 실행기와 대조하고 복구된 상태로 Tier 0의 다음 ADC를 실행해 결과가 0인지 확인한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
