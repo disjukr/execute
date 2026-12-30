@@ -50,11 +50,11 @@ export function nameEntry(bytes,label,role) {
       const module=new WebAssembly.Module(bytes);
       const first=WebAssembly.Module.imports(module).filter(e=>e.kind==="function").length;
       if (role) {
-        // The v1 single-site layout has one callee, shared helpers,
+        // Both single-site layouts have one callee, shared helpers,
         // a caller, its continuation and the public dispatch wrapper.
         const receipt=WebAssembly.Module.customSections(module,"pulmu:calls");
         const [version,mode,sites,counters]=new Uint8Array(receipt[0]);
-        if (receipt.length!==1 || receipt[0].byteLength!==4 || version!==1 || !mode || mode>4 ||
+        if (receipt.length!==1 || receipt[0].byteLength!==4 || (version!==1 && version!==2) || !mode || mode>4 ||
             sites!==1 || counters!==0 || defined<4 || index!==first+defined-1 ||
             !["callee","caller","consumer","wrapper"].includes(role))
           throw Error("Expected one uninstrumented caller binding");

@@ -8,16 +8,17 @@ import {recordingCompiler} from "./replay-pulmu.mjs";
 import {benchCalls} from "../pulmu/bench/direct-calls.mjs";
 
 const {values,positionals}=parseArgs({allowPositionals:true,options:{
-  ...Object.fromEntries(["runtime","site","tail","memory","rounds","warmup","repeats","out","save-wasm","profile-v8","v8-ms"].map(k=>[k,{type:"string"}])),
+  ...Object.fromEntries(["runtime","site","via","tail","memory","rounds","warmup","repeats","out","save-wasm","profile-v8","v8-ms"].map(k=>[k,{type:"string"}])),
   "check-cuts":{type:"boolean"},help:{type:"boolean"},
 }});
 if(values.help) {
-  console.log("node dev/bench-pulmu-calls.mjs --runtime DIR --site CALLER_BLOCK,CALLEE,RETURN [--tail INSTRUCTIONS] [--memory shared|exclusive] [--check-cuts] [--rounds N] [--warmup N] [--repeats N] [--save-wasm NEW_DIR] [--out FILE] RECORDING");
+  console.log("node dev/bench-pulmu-calls.mjs --runtime DIR --site CALLER_BLOCK,CALLEE,RETURN [--via INTERIOR_CALLER] [--tail INSTRUCTIONS] [--memory shared|exclusive] [--check-cuts] [--rounds N] [--warmup N] [--repeats N] [--save-wasm NEW_DIR] [--out FILE] RECORDING");
 } else {
   const pcs=values.site?.split(",");
   if(positionals.length!==1 || pcs?.length!==3 || pcs.some(p=>!p.trim()))
     throw Error("Expected one recording and --site CALLER_BLOCK,CALLEE,RETURN");
   const [caller,target,consumer]=pcs.map(BigInt);
+  const via=values.via===undefined?undefined:BigInt(values.via);
   const mode=values.memory??"shared";
   const rounds=Number(values.rounds??0),warmup=Number(values.warmup??0),repeats=Number(values.repeats??1);
   const tail=Number(values.tail??2),cuts=!!values["check-cuts"];
@@ -42,7 +43,7 @@ if(values.help) {
       for(const [key,body] of Object.entries(group))options.save(key,body);
     }},artifacts,names.split(","),Number(values["v8-ms"]));
   }
-  const result=benchCalls(module,JSON.parse(bytes),{caller,target,consumer,...options});
+  const result=benchCalls(module,JSON.parse(bytes),{caller,target,consumer,via,...options});
   const json=JSON.stringify({sha256,inputSha256,engine:process.versions.v8,arch:process.arch,options,...result},null,2)+"\n";
   if(values.out)writeFileSync(values.out,json);
   else process.stdout.write(json);

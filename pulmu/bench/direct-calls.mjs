@@ -127,13 +127,17 @@ function resumable(row,reference,slow) {
   return {cursor,counts:()=>({exits,steps})};
 }
 
-export function prepareCalls(ctx,{target,callers,extra=[],modes=["dispatch","call","return","values"],cuts=false,save}={}) {
+export function prepareCalls(ctx,{target,callers,prefix=[],extra=[],modes=["dispatch","call","return","values"],cuts=false,save}={}) {
   const {module,part,wide,mode,desc,windows}=ctx;
   const origin=page(target);
   const reference=bind(module,part,wide,-1,desc,false,mode);
   const {maximum}=reference;
   const compile=createPulmuOptimizer(module);
-  const job=request(part,wide,maximum,[target,...callers]);
+  const job=request(part,wide,maximum,[target,...callers,...prefix]);
+  if (prefix.length) {
+    check(callers.length===1,"A prefix has exactly one dispatch root");
+    job.callPrefix=true;
+  }
   const controls=ctx.plan ? [] : [["tier1",undefined]];
   if(!wide) {
     const passPlan=pulmuPassRequest({longMode:false,independent:true,visits:4096});
@@ -146,7 +150,7 @@ export function prepareCalls(ctx,{target,callers,extra=[],modes=["dispatch","cal
   const entries=groups[0][1].starts;
   check(groups.every(([,body])=>body.starts.every((pc,i)=>pc===entries[i])),"Different call sites");
   const pcs=entries.map(delta=>BigInt.asUintN(wide?64:32,origin+delta));
-  const baseline=baselines(ctx,maximum,[...new Set([...pcs,...extra])]);
+  const baseline=baselines(ctx,maximum,[...new Set([...pcs,...prefix,...extra])]);
   const items=[...controls,...groups];
   const rows=[],results=[],checks=[];
   const slow=cuts && bind(module,part,wide,0,desc,false,mode);
@@ -196,17 +200,25 @@ export function callGaps(timings,results,reference) {
 // A recorded CALL and its matching RET must both be present. The
 // consumer length is supplied separately so an adjacent unrelated
 // call cannot be counted as part of this callee.
-export function benchCalls(module,sample,{caller,target,consumer,tail=2,mode="shared",rounds=0,warmup=0,repeats=1,...options}) {
+export function benchCalls(module,sample,{caller,target,consumer,via,tail=2,mode="shared",rounds=0,warmup=0,repeats=1,...options}) {
   const {parts,wide}=decodeRecording(sample);
   check(parts.length===1 && Number.isSafeInteger(tail) && tail>0 && tail<=64,"Invalid call interval");
   const [part]=parts,desc=describePart(part,wide);
   const ranges=[];
-  let entry=-1,inside=false;
+  const extended=via!==undefined;
+  if(extended)check(page(via)===page(caller) && via!==caller && page(target)!==page(caller),
+    "The interior caller belongs to the original dispatch page");
+  let entry=-1,inside=false,armed=false;
   const events=new Map(desc.events);
   for(let i=0;i<part.retired;++i) {
     const pc=part.pcs[i],type=events.get(i);
-    if(pc===caller) { entry=i;inside=false; }
+    if(pc===caller) { entry=i;inside=false;armed=!extended; }
     if(entry<0)continue;
+    if(!armed) {
+      if(page(pc)!==page(caller)) { entry=-1;continue; }
+      if(pc!==via)continue;
+      armed=true;
+    }
     if(type==="call" || type==="indirectCall") {
       if(inside || type!=="call" || part.pcs[i+1]!==target)entry=-1;
       else inside=true;
@@ -222,11 +234,25 @@ export function benchCalls(module,sample,{caller,target,consumer,tail=2,mode="sh
   const reference=bind(module,part,wide,-1,desc,false,mode);
   check(ranges.every((range,i)=>!i || range.entry>=ranges[i-1].end),"Overlapping call intervals");
   const windows=snapshots(reference,part,ranges,true);
-  const groups=prepareCalls({module,part,wide,mode,desc,windows},{...options,target,callers:[caller]});
+  // Use only observed control-flow boundaries of these exact intervals.
+  // Both the baseline and the group see the same labels. The compiler
+  // decodes all steps again and validates the actual CALL at via.
+  const labels=new Set();
+  if(extended) {
+    labels.add(via);
+    for(const range of ranges)for(let i=range.entry;i<range.end && part.pcs[i]!==via;++i)
+      if(events.has(i))labels.add(part.pcs[i+1]);
+    labels.delete(caller);
+    labels.delete(consumer);
+  }
+  const prefix=[...labels];
+  const groups=prepareCalls({module,part,wide,mode,desc,windows},{...options,target,callers:[caller],prefix});
+  check(groups.pcs[2]===hex(consumer),"Different decoded return site");
   const timing=compareCycles(groups.rows,windows,{rounds,warmup,repeats});
   const inspection=options.inspect?.({module,part,wide,mode,windows,head:caller,
     callGroup:{pcs:groups.pcs.map(pc=>BigInt("0x"+pc)),origin:page(target)}});
   return {trips:timing.trips,pcs:groups.pcs,orders:timing.orders,inspection,
+    ...(extended && {prefix:prefix.map(hex)}),
     lengths:ranges.map(w=>w.end-w.entry),timings:timing.timings,
     results:callGaps(timing.timings,groups.results)};
 }
