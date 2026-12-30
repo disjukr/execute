@@ -21,7 +21,7 @@ import {installGameAudioMeter} from "./game-audio-meter.mjs";
 
 const {values} = parseArgs({options:{interactive:{type:"boolean"},"tm-solo":{type:"boolean"},
   "tm-fixed-step":{type:"boolean"},"tm-engine":{type:"string"},"reuse-from":{type:"string"},"trace-pulmu":{type:"boolean"},
-  "tm-views":{type:"boolean"},"record-pulmu":{type:"boolean"},"record-page":{type:"string",multiple:true},
+  "tm-views":{type:"boolean"},"tm-reuse-choices":{type:"boolean"},"record-pulmu":{type:"boolean"},"record-page":{type:"string",multiple:true},
   "record-image":{type:"string"},"record-stride":{type:"string"},
   "tm-roundtrip":{type:"boolean"},"tm-real-time":{type:"boolean"},"tm-steer":{type:"boolean"},...Object.fromEntries(
   ["runtime","aio","tm","chess","api","timeout","out","compiler-dir","fonts-dir","system-dir","tm-frame-ms","tm-drive-ms","tm-openings","tm-system-config"].map(name=>[name,{type:"string"}]))}});
@@ -42,7 +42,9 @@ const runtime=resolve(values.runtime ?? "build/windows-tests");
 const mode=values["tm-engine"];
 if (mode!==undefined && (!solo || interactive || !cpuModes.includes(mode)))
   throw Error("--tm-engine requires automated solo testing with one of "+cpuModes.join(", "));
-const repeat=mode==="profile" || mode==="profile-aot";
+const choices=!!values["tm-reuse-choices"];
+if (choices && mode!=="auto") throw Error("--tm-reuse-choices requires --tm-engine auto");
+const repeat=choices || mode==="profile" || mode==="profile-aot";
 if (repeat && (!roundtrip || !values["tm-fixed-step"] || !values.out))
   throw Error("Profile comparisons require --tm-fixed-step, --tm-roundtrip and --out");
 const engine=mode && prepareEngine("tm="+mode+"="+runtime);
@@ -359,7 +361,7 @@ function sample(chess,solo,aio) {
 
 // Inspect the benchmark origin only after a successful exit. A cold
 // launch or an IndexedDB module hit cannot stand in for a profile replay.
-async function historySize() {
+async function historySize(choices) {
   const db=await new Promise((accept,reject)=>{
     const open=indexedDB.open("execute-pulmu-pages");
     open.onupgradeneeded=()=>open.transaction.abort();
@@ -369,12 +371,14 @@ async function historySize() {
   try {
     const stores=["profiles","modules"];
     const tx=db.transaction(stores,"readonly");
-    const [profiles,modules]=await Promise.all(stores.map(name=>new Promise((accept,reject)=>{
-      const count=tx.objectStore(name).count();
+    const queries=stores.map(name=>tx.objectStore(name).count());
+    if (choices) queries.push(tx.objectStore("profiles").count(
+      IDBKeyRange.bound(["passes/1/"],["passes/1/\uffff"])));
+    const [profiles,modules,choicePages]=await Promise.all(queries.map(count=>new Promise((accept,reject)=>{
       count.onsuccess=()=>accept(count.result);
       count.onerror=()=>reject(count.error);
     })));
-    return {profiles,modules};
+    return {profiles,modules,choicePages};
   } finally { db.close(); }
 }
 
@@ -418,7 +422,7 @@ async function run(call,training) {
   const url=guestUrl();
   const report={target,api,sha256,systemConfigSha256,d3d9FrameBudgetMs:realTime ? false : frameMs ?? (solo ? "auto" : undefined),localCompiler:!!compiler,localFonts:!!fonts,changedSamples:0,longestAnimationMs:0};
   if (engine || fixed) {
-    report.engine=first ? {...engine.config,mode:"profile",sha256:engine.trainingSha256} : engine?.config;
+    report.engine=first && !choices ? {...engine.config,mode:"profile",sha256:engine.trainingSha256} : engine?.config;
     report.detailed=detailed || !!recording;
     if (views) report.views=true;
     report.inputs={driveMs,steer,openings,roundtrip,fixed,presentKeys:fixed||undefined};
@@ -426,10 +430,10 @@ async function run(call,training) {
   if (fixed && !training) await call("Page.enable");
   await study?.install(call);
   if (recording) await recording.install(call);
-  if (detailed) await call("Page.addScriptToEvaluateOnNewDocument",{
+  if (detailed && !training) await call("Page.addScriptToEvaluateOnNewDocument",{
     source:"("+installGameAudioMeter+")()",
   });
-  if (loopNotices) await call("Page.addScriptToEvaluateOnNewDocument",{
+  if (loopNotices && !training) await call("Page.addScriptToEvaluateOnNewDocument",{
     source:"("+receiveLoopInstalls.toString()+")("+JSON.stringify(clockChannel)+")",
   });
   if (fixed && !training) await call("Page.addScriptToEvaluateOnNewDocument",{
@@ -603,10 +607,10 @@ async function run(call,training) {
     report.systemConfigError="The guest did not read the selected settings snapshot";
   }
   if (repeat && report.ok) {
-    const size=await call("Runtime.evaluate",{expression:"("+historySize.toString()+")()",awaitPromise:true,returnByValue:true});
-    const {profiles,modules}=size.result?.value ?? {};
-    report.history={profiles,modules,packs,packBytes,training};
-    if (!profiles || modules!==0 || !!packs!==!!(training && engine.replay)) {
+    const size=await call("Runtime.evaluate",{expression:"("+historySize.toString()+")("+choices+")",awaitPromise:true,returnByValue:true});
+    const {profiles,modules,choicePages}=size.result?.value ?? {};
+    report.history={profiles,modules,choicePages,packs,packBytes,training};
+    if (!profiles || (choices && choicePages!==profiles) || modules!==0 || !!packs!==!!(training && engine.replay)) {
       report.ok=false;
       report.engineError="Incomplete profile, unexpected compiled page cache or wrong AOT pack policy";
     }

@@ -53,18 +53,22 @@ function verify(report,index,purpose="timing",learning=false) {
   const reuse=engine.mode.startsWith("reuse-");
   if (reuse) check(digest.test(engine.seed) && digest.test(engine.studySha256),"needs a frozen startup seed and harness");
   if (engine.mode==="learn") check(purpose==="reference","cannot use training for timings");
-  const replay=engine.mode==="profile" || engine.mode==="profile-aot";
+  const choices=engine.mode==="auto" && report.history?.choicePages!==undefined;
+  const replay=choices || engine.mode==="profile" || engine.mode==="profile-aot";
   if (replay) {
     const h=report.history;
     const packed=engine.mode==="profile-aot";
     check(Number.isSafeInteger(h?.profiles) && h.profiles>0 && h.modules===0,
       "needs recorded profiles and no compiled modules");
+    check(choices ? h.choicePages===h.profiles : h.choicePages===undefined,
+      "has a different selection profile");
     check(Number.isSafeInteger(h.packs) && Number.isSafeInteger(h.packBytes) &&
       (packed ? h.packs>0 && h.packBytes>0 : h.packs===0 && h.packBytes===0),"has the wrong AOT pack policy");
     if (learning) {
       check(!packed && h.training===undefined,"needs one training launch with no packs");
     } else {
-      check(h.training?.engine?.mode==="profile","needs a completed training launch");
+      check(h.training?.engine?.mode===(choices?"auto":"profile") &&
+        (!choices || h.training.history?.choicePages!==undefined),"needs a completed training launch");
       const first=verify(h.training,index,purpose,true);
       check(isDeepStrictEqual(first.signature,signature) && !isDeepStrictEqual(first.samples,samples),
         "has mismatched or reused training data");
@@ -250,6 +254,8 @@ export function compareSelection(reports) {
   const modes=["worker","promote","paths","auto"];
   if (!reports.length || reports.length%(modes.length**2))
     throw Error("Supply whole four-round selection squares in launch order");
+  if (reports.some(report=>report.history))
+    throw Error("Selection squares require fresh profiles");
   return compareSquare(reports,modes,[[1,3],[0,3],[2,3],[0,1],[0,2],[1,2]],true);
 }
 

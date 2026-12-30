@@ -345,6 +345,30 @@ test("a single A01 round trip can catch a transient HUD change without a second 
   assert.throws(()=>checkTrackMania(report),/simulation/);
 });
 
+test("A01 automatic replay isolates selection records from code packs and fresh starts",()=>{
+  const training=fixture("auto",276),report=fixture("auto",170);
+  training.probe.promotions=report.probe.promotions="auto";
+  training.history={profiles:2,modules:0,choicePages:2,packs:0,packBytes:0};
+  report.history={...training.history,training};
+  const cold=fixture("auto",162);
+  cold.probe.promotions="auto";
+  const other=fixture("profile",172),seed=fixture("profile",278);
+  other.probe.promotions=seed.probe.promotions=true;
+  seed.history={profiles:4,modules:0,packs:0,packBytes:0};
+  other.history={...seed.history,training:seed};
+  assert.equal(compareTrackMania([report,other]).signature.training,training.engine.sha256);
+  assert.throws(()=>compareSelection(Array(16).fill(report)),/fresh profiles/);
+  for(const change of [
+    r=>r.history.choicePages--,r=>r.history.training=cold,r=>r.history.training=seed,
+    r=>r.history.modules++,r=>r.history.training.history.choicePages=0,
+    r=>r.history.training.engine.sha256="7".repeat(64),r=>r.history.packs++,
+  ]) {
+    const broken=structuredClone(report);
+    change(broken);
+    assert.throws(()=>compareTrackMania([broken,other]),/Run 1/);
+  }
+});
+
 test("A01 replays need the same training build, recorded profiles and isolated pack use",()=>{
   function trained(packed,gap) {
     const training=fixture("profile",gap+100);
