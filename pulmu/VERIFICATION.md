@@ -422,6 +422,12 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [실행 결과](runtime/js/paged.mjs)의 `functionCommits`는 본문이 빠른 경로로 끝낸 반복 수다. 0과 카운터가 없는 경우를 구분한다. 여러 진입점이 본문을 공유하면 스레드와 본문 번호마다 한 번만 센다. x87에서 `functionPaths`가 있으면 시작·준비·분기별 완료와 각 가드의 이탈도 보존한다. 계측을 켜면 생성된 코드와 실행 시점이 달라진다.
 - [권한 정보가 있는 경우와 없는 경우](../lib/tests/pulmu-moonbit.mjs)의 `a private self loop`는 같은 루프에서 권한 태그 제공 전·후·해제 뒤의 완료 수, 명령 수, 프레임과 쓰기를 각각 대조한다. [고정 재생](../lib/tests/pulmu-replay.mjs)의 `automatic pass selection`은 계측 전후의 구성·중단 위치, [워커 검사](../lib/tests/pulmu-workers.mjs)의 `automatic budgets`은 서로 다른 요청의 공유 방지를 확인한다.
 
+<a id="ht-queues"></a>
+
+### 헬테이커 초기화 중 승급과 비동기 컴파일 구분
+
+[헬테이커 벤치마크](../dev/bench-helltaker.mjs)에서 `--trace-pulmu`를 켜면 [화면 관측](../dev/helltaker-frames.mjs)의 `pulmu.json`에 첫 화면·입력 안내·첫 대화·첫 퍼즐의 `milestones`가 남는다. 각 장면의 표시 시각과 표본 수집 시각을 따로 기록한다. 한 번의 브라우저 평가에서 `stats.compilationByTier`의 대기열 합계, `stats.pool`의 승급과 폐기 시간, `threads`의 설치·복원 결과를 수집한다. 워커와 스레드의 병렬 시간은 서로 겹친다. 장면 차이에는 같은 출처의 누적값만 사용한다. 전체 함수 표본이 도착한 시점의 `pulmu-start.json`과 `pulmu-start-costs.json`은 별도로 본다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
