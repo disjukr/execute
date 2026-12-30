@@ -56,7 +56,14 @@ export function pulmuPassRequest({longMode,callLoop,hotPath,loopBody,visits,inde
 // They never share a cache key with ranked paths or a page job.
 export const pulmuCallPolicies=Object.freeze(["dispatch","call","return","values","live","flags","simd","x87","hold","stack","pages","budget","exit","adaptive"]);
 
+function validCallChain(job) {
+  return job.callChain===true && !job.callPrefix && job.callRoots===undefined &&
+    ["dispatch","return","live"].includes(job.directCalls) &&
+    job.entries?.length>=3 && job.entries.length<=5;
+}
+
 export function validPulmuCalls(job) {
+  if (job.callChain!==undefined && !validCallChain(job)) return false;
   const {windows,entries,callPrefix,callRoots}=job;
   if (callRoots!==undefined && (!callPrefix || !Number.isInteger(callRoots) ||
       callRoots<2 || callRoots>4 || !(entries?.length>callRoots))) return false;
@@ -106,10 +113,17 @@ export function validPulmuCallResult(request,module,starts) {
   if (request.callPrefix) for (let i=1;i<=count;++i) {
     if (starts[i===1?1:i+1]!==request.entries[i]) return false;
   }
+  if (request.callChain!==undefined) {
+    if (!validCallChain(request)) return false;
+    for (let i=1;i<=count;++i) if(starts[2*i-1]!==request.entries[i]) return false;
+    const abi=WebAssembly.Module.customSections(module,"pulmu:abi");
+    if (request.directCalls==="dispatch" ? abi.length!==0 :
+        abi.length!==1 || abi[0].byteLength!==1+4*(count+2) || new Uint8Array(abi[0])[0]!==7) return false;
+  }
   const sections=WebAssembly.Module.customSections(module,"pulmu:calls");
   if (sections.length!==1 || sections[0].byteLength!==4) return false;
   const [version,mode,sites,counters]=new Uint8Array(sections[0]);
-  return version===(request.callRoots?3:request.callPrefix?2:1) && pulmuCallPolicies[mode-1]===request.directCalls &&
+  return version===(request.callChain?4:request.callRoots?3:request.callPrefix?2:1) && pulmuCallPolicies[mode-1]===request.directCalls &&
     count===sites && counters===(request.countPasses?count*2:0) &&
     (request.directCalls!=="adaptive" || !!pulmuCallChoice(module));
 }

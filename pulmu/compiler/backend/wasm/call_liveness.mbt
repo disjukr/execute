@@ -146,6 +146,7 @@ priv struct CallSignature {
   rets : Array[PageSource]
   mut delayed : ReturnedFlags?
   mut overwrite : Int32
+  mut relay : CallRelay?
 }
 
 ///|
@@ -175,6 +176,7 @@ fn CallSignature::new(incoming : Int32, outgoing : Int32) -> CallSignature {
     rets: [],
     delayed: None,
     overwrite: 0,
+    relay: None,
   }
 }
 
@@ -250,6 +252,9 @@ fn CallSignature::retain(
 
 ///|
 fn CallGroup::plan_values(group : CallGroup, body : Array[@cfg.Block]) -> Unit {
+  if group.chain {
+    return group.plan_chain(body)
+  }
   let (incoming, outgoing, uses, kept) = group.value_flow(body, 0)
   let pc = if group.mode >= 13 { 1 << @ir.PC } else { 0 }
   let leaf = CallSignature::new(incoming, outgoing | pc)
@@ -273,5 +278,9 @@ fn CallGroup::plan_values(group : CallGroup, body : Array[@cfg.Block]) -> Unit {
 
 ///|
 fn CallGroup::signature(group : CallGroup, index : Int32) -> CallSignature {
-  group.signatures[if index < 0 { 0 } else { 1 + index / 2 }]
+  if index == 0 && group.chain {
+    group.signatures[group.signatures.length() - 1]
+  } else {
+    group.signatures[if index < 0 { 0 } else { 1 + index / 2 }]
+  }
 }

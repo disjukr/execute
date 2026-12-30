@@ -5,11 +5,13 @@
 /// implements a calling block and its decoded continuation. All use
 /// the same relocation origin, memory and epoch. Direct edges only
 /// connect the caller to its callee and to its own continuation.
+/// A two-level chain shares the first pair with all outer senders.
 pub struct CallGroup {
   priv requested : Int32
   priv mut mode : Int32
   priv choice : Array[Int32]
   priv count : Bool
+  priv chain : Bool
   priv members : Array[@cfg.Block]
   priv prefix : Array[@cfg.Block]
   priv aliases : Array[UInt64]
@@ -29,12 +31,20 @@ pub fn CallGroup::new(
   mode : Int32,
   members : Array[@cfg.Block],
   count~ : Bool = false,
+  chain~ : Bool = false,
   prefix~ : Array[@cfg.Block] = [],
   aliases~ : Array[UInt64] = [],
 ) -> CallGroup {
   {
     requested: mode,
-    mode,
+    // Frame transfer and live GPR transfer use the same return proof.
+    // The former uses empty data signatures plus the completion word.
+    mode: if chain && mode == 3 {
+      5
+    } else {
+      mode
+    },
+    chain,
     choice: [],
     count,
     members,
@@ -117,6 +127,14 @@ fn Code::group_edge(
       c.with_index(0x20, group.committed)
       c.raw(b"\x50\x0d\x00")
     }
+  }
+  if destination >= 0 && group.chain && group.current >= 2 {
+    let sig = group.callee()
+    // A rewritten inner RET may coincidentally point directly at
+    // the outer continuation. Only a complete middle RET can arm it.
+    c.with_index(0x20, results + sig.results.length())
+    c.lit(sig.relay.unwrap().count.to_uint64())
+    c.raw(b"\x52\x0d\x00")
   }
   let fused = group.mode >= 12
   // In a fixed chain, reaching STOP 1 implies a positive remainder.
@@ -224,7 +242,8 @@ fn Code::group_edge(
     c.get(FUEL)
   }
   c.op(0x10)
-  group.links.push((group.current, c.bytes.length(), destination))
+  let part = if destination < 0 { group.callee_index() } else { destination }
+  group.links.push((group.current, c.bytes.length(), part))
   c.op(0)
   if group.mode == 4 && destination < 0 {
     c.set(VALUE)
@@ -233,8 +252,11 @@ fn Code::group_edge(
   if group.mode >= 6 && destination >= 0 {
     c.check_overwrite(group, destination, results)
   }
+  if group.chain && group.current == 0 && destination == 1 {
+    c.relay_collect(group)
+  }
   let collected = if group.mode >= 5 && destination < 0 {
-    c.collect_results(group.signature(-1))
+    c.collect_results(group.callee())
   } else {
     -1
   }
@@ -251,6 +273,9 @@ fn Code::group_call(c : Code, group : CallGroup) -> Unit {
   let site = caller.steps[caller.steps.length() - 1]
   let target = @cfg.fixed_target(site).unwrap()
   let values = group.mode >= 4
+  if group.chain {
+    c.relay_boundary(group)
+  }
   if values {
     c.raw(b"\x02\x40")
   }
@@ -267,10 +292,14 @@ fn Code::group_call(c : Code, group : CallGroup) -> Unit {
     // The callee stopped early, changed the return address or lost
     // its generation. Publish the state returned by the callee.
     if group.mode >= 5 {
-      c.publish_results(group.signature(-1), results, None)
-      c.publish_status(group.signature(-1), results)
-      c.publish_kept(group.signature(-1), None)
-      c.restore_return_flags(group.signature(-1), results)
+      let child = group.callee()
+      c.publish_results(child, results, None)
+      c.publish_status(child, results)
+      c.publish_kept(child, None)
+      c.restore_return_flags(child, results)
+      if group.chain {
+        c.relay_miss(group)
+      }
     } else {
       c.save(@ir.SP, VALUE + @ir.SP)
       c.save(0, VALUE)
@@ -281,13 +310,16 @@ fn Code::group_call(c : Code, group : CallGroup) -> Unit {
   if values {
     // The call edge itself failed. The caller still owns its values.
     if group.mode >= 5 {
-      let leaf = group.signature(-1)
+      let leaf = group.callee()
       if leaf.returns_stop() {
         c.save(@ir.SLOTS, STOP)
         c.save(@ir.SLOTS + 1, FAULT)
       }
       leaf.each_argument(slot => c.save(slot, VALUE + slot))
       c.publish_kept(leaf, Some(leaf))
+      if group.chain {
+        c.relay_miss(group)
+      }
     } else {
       c.save(@ir.SP, VALUE + @ir.SP)
       if group.argument >= 0 {
@@ -351,7 +383,9 @@ fn CallGroup::entry(
         index - first
       },
     )
-    let private_entry = index == callee || ((index - first) & 1) == 1
+    let private_entry = index == callee ||
+      ((index - first) & 1) == 1 ||
+      (group.chain && index == first)
     if group.mode >= 5 && private_entry {
       let part = if index == callee { -1 } else { index - first }
       code.invoke_private(group.signature(part), index)
@@ -393,7 +427,11 @@ fn CallGroup::entry(
     5
   }
   if group.mode >= 5 {
-    code.next_local = base_local + group.signature(-1).return_words().max(1)
+    let mut words = group.signature(-1).return_words().max(1)
+    if group.chain {
+      words = words.max(group.signature(0).return_words())
+    }
+    code.next_local = base_local + words
   } else if values {
     code.raw(b"\x01\x02\x7e")
   } else {

@@ -366,6 +366,7 @@ pub fn compile(
   // original policy encodings intact when extending the experiment.
   let transfer = ((experiments >> 5) & 7) | ((experiments >> 8) & 0xf8)
   let roots = 1 + ((experiments >> 9) & 3)
+  let chain = (experiments & 65536) != 0
   let mut prefix = []
   let mut aliases = []
   let members = if transfer >= 1 &&
@@ -381,7 +382,9 @@ pub fn compile(
     (experiments & 15) == 0 &&
     product.entries.length() > 1 &&
     region_pages.length() <= 8 {
-    if prefixed {
+    if chain && (prefixed || !(transfer is (1 | 3 | 5))) {
+      None
+    } else if prefixed {
       match @trace.call_prefix(product.entries, region_pages, roots~) {
         Some((sites, before)) => {
           prefix = before
@@ -395,7 +398,7 @@ pub fn compile(
     } else if roots > 1 {
       None
     } else {
-      @trace.call_members(product.entries, region_pages)
+      @trace.call_members(product.entries, region_pages, chain~)
     }
   } else {
     None
@@ -432,7 +435,7 @@ pub fn compile(
     Unmatched => None
   }
   let blocks = match series {
-    _ if transfer != 0 && members is None => []
+    _ if (transfer != 0 || chain) && members is None => []
     _ if independent || members is Some(_) =>
       // A broad leaf can have many tiny conditional arms. Sharing it
       // across callers does not raise the instruction or page limits.
@@ -471,8 +474,8 @@ pub fn compile(
   }
   let blocks = if members is Some(_) &&
     blocks.any(b => b.steps.any(s => @cfg.call(s))) {
-    // No recursion or unbounded host stack growth. Nested calls
-    // remain ordinary dispatch boundaries outside this first group.
+    // Every group ends in a leaf. Unproved deeper calls and
+    // recursion remain ordinary dispatch boundaries.
     []
   } else {
     blocks
@@ -651,6 +654,7 @@ pub fn compile(
           transfer,
           sites,
           count=(experiments & 16) != 0,
+          chain~,
           prefix~,
           aliases~,
         )

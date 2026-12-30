@@ -8,9 +8,11 @@
 pub fn call_members(
   entries : Array[UInt64],
   pages : Map[UInt64, @ir.Image],
+  chain~ : Bool = false,
 ) -> Array[@cfg.Block]? {
-  guard entries.length() >= 2 && entries.length() <= 5 else { return None }
-  let target = entries[0]
+  guard entries.length() >= (if chain { 3 } else { 2 }) && entries.length() <= 5 else {
+    return None
+  }
   let labels = Map([])
   for pc in entries {
     guard !labels.contains(pc) else { return None }
@@ -19,6 +21,9 @@ pub fn call_members(
   let members = []
   let mut remaining = 192
   for i = 1; i < entries.length(); i = i + 1 {
+    // In a chain only the middle block calls the leaf. Decode
+    // every outer target before committing to a bounded call graph.
+    let target = entries[if chain && i > 1 { 1 } else { 0 }]
     guard observed_block(pages, labels, entries[i], remaining.min(64), true)
       is Some(caller) &&
       caller.steps.last() is Some(call) &&
@@ -33,6 +38,11 @@ pub fn call_members(
       is Some(continuation) &&
       continuation.steps.all(s => !@cfg.call(s)) else {
       return None
+    }
+    if chain && i == 1 {
+      guard continuation.steps.last() is Some(ret) && @cfg.returns(ret) else {
+        return None
+      }
     }
     remaining -= continuation.steps.length()
     members.push(caller)

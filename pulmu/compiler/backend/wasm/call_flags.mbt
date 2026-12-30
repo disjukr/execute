@@ -109,6 +109,7 @@ fn CallSignature::scalar_returns(sig : CallSignature) -> Int32 {
     None => 0
   }
   sig.results.length() +
+  (sig.relay is Some(_)).to_int() +
   sig.returns_stop().to_int() +
   extra +
   (if sig.outputs.is_empty() { 0 } else { 2 }) +

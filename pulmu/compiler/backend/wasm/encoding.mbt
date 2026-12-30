@@ -673,7 +673,11 @@ fn Code::finish(
     m.op(if probe && i == 0 { 0 } else { move_index + 1 })
   }
   for i in 0..<extra {
-    if !signatures.is_empty() && (i & 1) == 1 {
+    if i == 0 &&
+      !signatures.is_empty() &&
+      call_group is Some({ chain: true, .. }) {
+      m.op(private_type + signatures.length() - 1)
+    } else if !signatures.is_empty() && (i & 1) == 1 {
       m.op(private_type + 1 + i / 2)
     } else {
       m.op(if values && (i & 1) == 1 { private_type + 1 } else { 0 })
@@ -854,7 +858,9 @@ fn Code::finish(
     m.uint(16)
     m.raw(b"\x0bpulmu:calls")
     m.op(
-      if !group.aliases.is_empty() {
+      if group.chain {
+        4
+      } else if !group.aliases.is_empty() {
         3
       } else if group.prefix.is_empty() {
         1

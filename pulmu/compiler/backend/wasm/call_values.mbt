@@ -26,6 +26,8 @@ fn Code::forwarded(c : Code, slot : Int32) -> Bool {
   match c.role {
     Ordinary => false
     Sending(sig) => sig.takes(slot) || sig.kept.contains(slot)
+    Private(sig) if sig.relay is Some(edge) =>
+      sig.takes(slot) || (slot < @ir.PC && (edge.inner & (1 << slot)) != 0)
     Private(sig) => sig.takes(slot) || sig.gives(slot)
     Sender(reg) => slot == @ir.SP || slot == reg
     Recipient(reg) => slot == @ir.SP || slot == reg || slot == 0
@@ -75,8 +77,10 @@ fn CallGroup::pick_argument(
 ///|
 fn CallGroup::role(group : CallGroup) -> CallRole {
   if group.mode >= 5 {
-    if group.current >= 0 && (group.current & 1) == 0 {
-      Sending(group.signature(-1))
+    if group.current >= 0 &&
+      (group.current & 1) == 0 &&
+      !(group.chain && group.current == 0) {
+      Sending(group.callee())
     } else {
       Private(group.signature(group.current))
     }

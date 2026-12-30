@@ -49,7 +49,7 @@ export function createPulmuOptimizer(module, {foldRegion = false, pruneStores = 
     const {bytes, entries, maximum, longMode, shared, measure, hints, weights, installed,
       tier: requested, windows, edges, atomicEpoch, inputHash, advice, callLoop, hotPath, pairCount, loopBody,
       fpFunctions: requestedFunctions, passPlan} = job;
-    if ((job.directCalls || job.callPrefix || job.callRoots!==undefined) && (!validPulmuCalls(job) || foldRegion || pruneStores || walks ||
+    if ((job.directCalls || job.callPrefix || job.callRoots!==undefined || job.callChain!==undefined) && (!validPulmuCalls(job) || foldRegion || pruneStores || walks ||
         extendExit || frameCells || floatArms || loopBodies || fpFunctions || byteFills))
       return {unsupported:true};
     if (passPlan && (!validPulmuPlan(job) || foldRegion || pruneStores || walks || extendExit ||
@@ -70,7 +70,7 @@ export function createPulmuOptimizer(module, {foldRegion = false, pruneStores = 
       wasm = compiler.compileRegion(bytes, pages, edges.map(at), entries.map(at), maximum,
         {shared,longMode,atomicEpoch,tier,installed:installed?.map(at),advice,weights,callLoop,hotPath,pairCount,foldRegion,pruneStores,arrayWalks,extendExit,frameCells,floatArms,byteFills,
           passBudget:passPlan && pulmuPassBudget(passPlan),countPasses:job.countPasses===true,
-          directCalls:job.directCalls,callPrefix:job.callPrefix,callRoots:job.callRoots,
+          directCalls:job.directCalls,callPrefix:job.callPrefix,callRoots:job.callRoots,callChain:job.callChain,
           loopBodies:!passPlan && (loopBody || loopBodies),
           fpFunctions:(hotPath || callLoop) && (requestedFunctions ?? fpFunctions)});
     } else {

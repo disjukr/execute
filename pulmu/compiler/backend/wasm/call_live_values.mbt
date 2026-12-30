@@ -60,6 +60,9 @@ fn Code::live_inputs(c : Code, sig : CallSignature) -> Unit {
     c.op(0x83)
     c.set(MAP_GUEST)
   }
+  if sig.relay is Some(relay) {
+    return c.relay_inputs(sig, relay)
+  }
   // A short slice or segment guard can precede the first write.
   // This old value is a recovery input only. Initialize it *before*
   // the independent arithmetic prelude, even when the hot path is
@@ -75,6 +78,12 @@ fn Code::live_inputs(c : Code, sig : CallSignature) -> Unit {
 
 ///|
 fn Code::live_results(c : Code, sig : CallSignature) -> Unit {
+  if sig.relay is Some(relay) {
+    for i in 0..<sig.return_words() {
+      c.with_index(0x20, relay.base + i)
+    }
+    return
+  }
   sig.each_argument(slot => {
     if !sig.gives(slot) && !sig.kept.contains(slot) {
       c.save(slot, VALUE + slot)
@@ -199,7 +208,11 @@ fn Code::transfer_arguments(
   destination : Int32,
   base : Int32,
 ) -> Unit {
-  let sig = group.signature(destination)
+  let sig = if destination < 0 {
+    group.callee()
+  } else {
+    group.signature(destination)
+  }
   if destination < 0 {
     c.call_arguments(
       sig,
@@ -209,7 +222,7 @@ fn Code::transfer_arguments(
       page=Some(-1),
     )
   } else {
-    let callee = group.signature(-1)
+    let callee = group.callee()
     // An unconsumed result still belongs to the architectural frame.
     c.publish_results(callee, base, Some(sig))
     c.publish_kept(callee, Some(sig))
@@ -282,7 +295,9 @@ fn Code::call_contract(m : Code, group : CallGroup) -> Unit {
   m.uint(size)
   m.raw(b"\x09pulmu:abi")
   m.op(
-    if pages {
+    if group.chain {
+      7
+    } else if pages {
       6
     } else if words {
       5
