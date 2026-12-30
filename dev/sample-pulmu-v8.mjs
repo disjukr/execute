@@ -50,12 +50,13 @@ export function nameEntry(bytes,label,role) {
       const module=new WebAssembly.Module(bytes);
       const first=WebAssembly.Module.imports(module).filter(e=>e.kind==="function").length;
       if (role) {
-        // Both single-site layouts have one callee, shared helpers,
+        // All single-site layouts have one callee, shared helpers,
         // a caller, its continuation and the public dispatch wrapper.
         const receipt=WebAssembly.Module.customSections(module,"pulmu:calls");
         const [version,mode,sites,counters]=new Uint8Array(receipt[0]);
-        if (receipt.length!==1 || receipt[0].byteLength!==4 || (version!==1 && version!==2) || !mode || mode>4 ||
-            sites!==1 || counters!==0 || defined<4 || index!==first+defined-1 ||
+        const single=version===3 ? sites>=2 && sites<=4 : (version===1 || version===2) && sites===1;
+        if (receipt.length!==1 || receipt[0].byteLength!==4 || !single || !mode || mode>4 ||
+            counters!==0 || defined<4 || index!==first+defined-1 ||
             !["callee","caller","consumer","wrapper"].includes(role))
           throw Error("Expected one uninstrumented caller binding");
         if (role==="callee") index=first;
@@ -152,7 +153,7 @@ export function sampleV8(context,artifacts,names,ms) {
   const selected=names.flatMap(name=>{
     if (callGroup && name===context.control) return [{name,bytes:artifacts.get(name),control:true}];
     if (callGroup) {
-      const match=/^(group(?:Dispatch|Call|Return|Values))(?:_(caller|callee|consumer))?$/.exec(name);
+      const match=/^(group(?:Dispatch|Call|Return|Values|Shared))(?:_(caller|callee|consumer))?$/.exec(name);
       if (!match) throw Error("Expected a direct group and an optional caller, callee or consumer role");
       const bytes=artifacts.get(match[1]);
       if (name!==match[1] && bytes) save({[name]:bytes});
@@ -175,7 +176,9 @@ export function sampleV8(context,artifacts,names,ms) {
   if (new Set(selected.map(t=>t.name)).size!==selected.length) throw Error("Duplicate V8 target");
   return selected.map(({name,bytes,id,indexInPair,role,control})=>{
     const active=control?{...context,callGroup:undefined}:context;
-    const bind=(data,instance)=>active.callGroup ? bindCalls(data,instance,callGroup) : id?cycleBinder(data,id)((b,i)=>i===indexInPair?
+    const links=name.startsWith("groupShared") && callGroup?.sharedPcs ?
+      {...callGroup,pcs:callGroup.sharedPcs} : callGroup;
+    const bind=(data,instance)=>active.callGroup ? bindCalls(data,instance,links) : id?cycleBinder(data,id)((b,i)=>i===indexInPair?
       instance.exports:new WebAssembly.Instance(b.module,{env:data.env}).exports).f:instance.exports.f;
     if (!bytes) throw Error("Unknown cycle function "+name);
     const label="pulmuCycle_"+name;

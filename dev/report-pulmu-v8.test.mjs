@@ -49,6 +49,10 @@ test("private role counts follow the call receipt through helpers and a public w
   bytes[bytes.length-1]=0;
   bytes[bytes.length-2]=2;
   assert.throws(()=>nameEntry(bytes,"x","consumer"),/one uninstrumented/);
+  bytes[bytes.length-4]=3;
+  assert.equal(nameEntry(bytes,"x","consumer").index,4);
+  bytes[bytes.length-2]=5;
+  assert.throws(()=>nameEntry(bytes,"x","caller"),/one uninstrumented/);
 });
 
 test("Memory64 probes distinguish a frame slot from a guest access at the same displacement",()=>{

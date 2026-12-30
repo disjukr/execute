@@ -9,11 +9,11 @@ import {calculation} from "../pulmu/bench/calculation.mjs";
 import {benchCalls} from "../pulmu/bench/direct-calls.mjs";
 
 const {values,positionals}=parseArgs({allowPositionals:true,options:{
-  ...Object.fromEntries(["runtime","site","via","calculation","tail","memory","rounds","warmup","repeats","out","save-wasm","profile-v8","v8-ms"].map(k=>[k,{type:"string"}])),
+  ...Object.fromEntries(["runtime","site","via","share-with","calculation","tail","memory","rounds","warmup","repeats","out","save-wasm","profile-v8","v8-ms"].map(k=>[k,{type:"string"}])),
   "check-cuts":{type:"boolean"},help:{type:"boolean"},
 }});
 if(values.help) {
-  console.log("node dev/bench-pulmu-calls.mjs --runtime DIR --site CALLER_BLOCK,CALLEE,RETURN [--via INTERIOR_CALLER] [--calculation overlap|sweep|field] [--tail INSTRUCTIONS] [--memory shared|exclusive] [--check-cuts] [--rounds N] [--warmup N] [--repeats N] [--save-wasm NEW_DIR] [--out FILE] RECORDING");
+  console.log("node dev/bench-pulmu-calls.mjs --runtime DIR --site CALLER_BLOCK,CALLEE,RETURN [--via INTERIOR_CALLER [--share-with OTHER_ROOT]] [--calculation overlap|sweep|field] [--tail INSTRUCTIONS] [--memory shared|exclusive] [--check-cuts] [--rounds N] [--warmup N] [--repeats N] [--save-wasm NEW_DIR] [--out FILE] RECORDING");
 } else {
   const pcs=values.site?.split(",");
   if(positionals.length!==1 || pcs?.length!==3 || pcs.some(p=>!p.trim()))
@@ -48,7 +48,8 @@ if(values.help) {
       for(const [key,body] of Object.entries(group))options.save(key,body);
     }},artifacts,names.split(","),Number(values["v8-ms"]));
   }
-  const result=benchCalls(module,JSON.parse(bytes),{caller,target,consumer,via,...options});
+  const shareWith=values["share-with"]===undefined?undefined:BigInt(values["share-with"]);
+  const result=benchCalls(module,JSON.parse(bytes),{caller,target,consumer,via,shareWith,...options});
   const json=JSON.stringify({sha256,inputSha256,engine:process.versions.v8,arch:process.arch,options,...result},null,2)+"\n";
   if(values.out)writeFileSync(values.out,json);
   else process.stdout.write(json);
