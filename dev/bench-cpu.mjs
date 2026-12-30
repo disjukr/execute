@@ -7,7 +7,7 @@ import {join} from "node:path";
 import {studyModes} from "./pulmu-reuse.mjs";
 import {tier1Assets} from "./pulmu-live.mjs";
 
-const callModes=new Map([["auto-call","call"],["auto-return","return"],["auto-values","values"]]);
+const callModes=new Map([["auto-call","call"],["auto-return","return"],["auto-values","values"],["auto-share","values"]]);
 export const cpuModes=["tier0","sync","module","worker","loop","paths","auto","promote","aot","full","desktop","profile","profile-aot",...callModes.keys(),...studyModes];
 
 // Rotate a balanced Latin square. For an odd number of engines the
@@ -72,7 +72,7 @@ export function prepareEngine(spec) {
   });
   // Both study modes learn with the very same packs disabled. The
   // browser keeps that origin's history through the next navigation.
-  // Change exactly one process option. The compiler worker, runtime,
+  // Vary only the call policy or caller sharing. The compiler worker, runtime,
   // executable and promotion policy are identical to auto. Include the
   // actual option in the digest so mixed runs are never pooled.
   let ordinaryProcess;
@@ -83,7 +83,11 @@ export function prepareEngine(spec) {
     const entry="const jit = {";
     if (src.split(entry).length!==2 || !readFileSync(file("run.js"),"utf8").includes("options.jit?.directCalls"))
       throw Error("Runtime lacks direct-call experiments");
-    override.set(fileName,Buffer.from(src.replace(entry,entry+" directCalls:"+JSON.stringify(callModes.get(mode))+",")));
+    const share=mode==="auto-share";
+    if (share && !readFileSync(file("run.js"),"utf8").includes("options.jit?.shareCallers"))
+      throw Error("Runtime lacks shared direct-call entries");
+    const experiment=" directCalls:"+JSON.stringify(callModes.get(mode))+","+(share?" shareCallers:true,":"");
+    override.set(fileName,Buffer.from(src.replace(entry,entry+experiment)));
   }
   const name="server-worker.js";
   if (maxWorkers) override.set(name,compilerCap(override.get(name)??readFileSync(file(name)),maxWorkers));

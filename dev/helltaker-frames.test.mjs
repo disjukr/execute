@@ -85,6 +85,14 @@ test("call comparisons change only the private call setting under automatic prom
     assert.equal(override.size,base.override.size+1);
   }
   assert.equal(readFileSync(join(files,"process-worker.js"),"utf8"),original);
+  assert.throws(()=>prepareEngine("e=auto-share="+dir),/shared direct-call/);
+  writeFileSync(join(files,"run.js"),"options.jit?.directCalls; options.jit?.shareCallers");
+  const plain=prepareEngine("d=auto-values="+dir),shared=prepareEngine("e=auto-share="+dir);
+  assert.equal(promotionPolicy("auto-share"),"auto");
+  assert.equal(shared.config.autoSha256,plain.config.autoSha256);
+  assert.notEqual(shared.config.sha256,plain.config.sha256);
+  assert.equal(shared.override.get("process-worker.js").toString().replace(" shareCallers:true,",""),
+    plain.override.get("process-worker.js").toString());
   writeFileSync(join(files,"run.js"),"");
   assert.throws(()=>prepareEngine("b=auto-call="+dir),/direct-call/);
 });

@@ -5,7 +5,7 @@ import { baselineProfile, bindEngine, keepPage } from "./engine.mjs";
 import { BaselineDemand } from "../../tier1/baseline/demand.mjs";
 import { PassDemand } from "../../tier2/promotion/budget.mjs";
 import { passSite, priorPass, passReceipt, recordPass } from "../../tier2/promotion/feedback.mjs";
-import { observedCaller, expandTransfers, extendBoundaries, internalCall, orderTransfers, TransferDemand } from "../../tier2/trace/demand.mjs";
+import { observedCaller, sharedCallPrefix, sharedCallIndex, expandTransfers, extendBoundaries, internalCall, orderTransfers, TransferDemand } from "../../tier2/trace/demand.mjs";
 import { PathCandidates, pathShape, pathSource, pricePath, replacePath } from "../../tier2/promotion/candidates.mjs";
 import { FRAME_BYTES, PC, CODE_SELECTORS, DATA_BASES, STOP, FAULT, LOCK, LOCK_MASK } from "./flat.mjs";
 
@@ -1589,6 +1589,40 @@ export class PagedCpu {
     calls.set(a,offer);
   }
 
+  // A pending nomination owns no links. Once it finishes, only a
+  // currently installed sibling can supply the original Wasm function.
+  // The page registry stores PC names, never a retained instance.
+  #shareCaller(target,owner,body,row) {
+    const {pc,source}=row,base=pc&MASK,origin=target&MASK;
+    const page=this.#regions.get(base);
+    const plan=page.callSites?.get(row.site);
+    if (!plan || plan.target!==target || plan.peer!==owner.callIdentity) return false;
+    const index=sharedCallIndex(plan,row);
+    if (index<0) return false;
+    const claim={...row,index};
+    if (plan.pending) {
+      plan.pending.set(pc,claim);
+      (source.callJobs??=new Set()).add(pc);
+      return true;
+    }
+    const sibling=plan.roots.map(at=>page.entries.get(at)).find(e=>e?.callSite===plan);
+    if (!sibling || sibling.run===body.run) return false;
+    const chunks=new Map([[origin,owner],[base,page]]);
+    if (!this.#currentChunks(chunks) || page.entries.get(pc)!==source ||
+        owner.entries.get(target)!==body) return false;
+    const start=performance.now();
+    if (!this.#installJoin(pc,target,source,body,chunks,[pc],undefined,plan.bytes,
+        origin,[],true,undefined,undefined,new Map([[pc,claim]]),plan,sibling)) return false;
+    (source.callJobs??=new Set()).add(pc);
+    if (this.#samples) {
+      const stats=this.#selectionStats();
+      ++stats.passCallsLinked;
+      ++stats.passCallsReused;
+      stats.passCallsLinkMs+=performance.now()-start;
+    }
+    return true;
+  }
+
   // Build one immutable graph per destination and batch. The callee
   // and the post-call PCs retain their existing independent bindings.
   // Only a still-live caller is replaced. Each already paid for a real
@@ -1599,22 +1633,35 @@ export class PagedCpu {
     const body=current(target);
     if (!body || body.joining || (body.tier!==1 &&
         body.proposal?.selection?.applied!=="function")) return;
-    const ranked=[...calls.values()].filter(({pc,source})=>
+    let ranked=[...calls.values()].filter(({pc,source})=>
       source===current(pc) && !source.joining && source.run!==body.run)
       .sort((a,b)=>b.visits-a.visits);
+    const share=this.#options.shareCallers;
+    if (share) ranked=ranked.filter(row=>!this.#shareCaller(target,owner,body,row));
     if (!ranked.length) return;
-    // One expanded sender or up to four ordinary callers. Never turn
-    // an interior label of a sender into another public binding.
-    const sites=ranked[0].prefix ? ranked.slice(0,1) : ranked.filter(r=>!r.prefix).slice(0,4);
-    const chunks=new Map([[origin,owner]]);
-    for(const {pc,source} of sites) {
+    const plan=share && sharedCallPrefix(ranked,pc=>current(pc)?.tier===1);
+    const claims=new Map(),chunks=new Map([[origin,owner]]);
+    const sites=plan ? ranked.filter(row=>sharedCallIndex(plan,row)>=0) :
+      ranked[0].prefix ? ranked.slice(0,1) : ranked.filter(r=>!r.prefix).slice(0,4);
+    for(const [i,row] of sites.entries()) {
+      const {pc,source}=row;
+      claims.set(pc,{...row,index:plan ? sharedCallIndex(plan,row) : i});
       (source.callJobs??=new Set()).add(pc);
       chunks.set(pc&MASK,this.#regions.get(pc&MASK));
     }
-    const roots=[target,...sites.map(v=>v.pc),...(sites[0].prefix??[])];
+    const roots=plan ? [target,...plan.roots,...plan.rest] :
+      [target,...sites.map(v=>v.pc),...(sites[0].prefix??[])];
     const request=this.#regionJob(origin,chunks,roots,[],"tier2");
     request.directCalls=this.#options.directCalls;
-    if(sites[0].prefix)request.callPrefix=true;
+    if(plan || sites[0].prefix)request.callPrefix=true;
+    if(plan) {
+      request.callRoots=plan.roots.length;
+      const sender=chunks.get(plan.site&MASK);
+      plan.target=target;
+      plan.peer=owner.callIdentity??=Symbol();
+      plan.pending=claims;
+      (sender.callSites??=new Map()).set(plan.site,plan);
+    }
     request.countPasses=this.#measured;
     request.queueTime=true;
     const stats=this.#samples && this.#selectionStats();
@@ -1632,28 +1679,34 @@ export class PagedCpu {
       const {module,starts,wasmBytes}=result;
       // Do not trust a reordered result or a module compiled under a
       // different policy. Recheck the return sites against real decode.
-      if (sites.some(({pc,site},i)=>starts[1+2*i]!==relative(pc) ||
-          starts[2+2*i]!==relative(site))) return;
+      if (plan ? starts[2]!==relative(plan.site) :
+          sites.some(({pc,site},i)=>starts[1+2*i]!==relative(pc) ||
+            starts[2+2*i]!==relative(site))) return;
       if (stats) ++stats.passCallsPrepared;
       const now=current(target);
       if (now!==body && now?.proposal?.selection?.applied!=="function") return;
       const live=new Map();
-      for(const [i,row] of sites.entries()) {
+      for(const row of claims.values()) {
         const {pc,source}=row;
         if (source!==current(pc) || source.joining || source.rejectedPeer!==undefined ||
             source.run===now.run) continue;
-        live.set(pc,{...row,index:i});
+        live.set(pc,row);
       }
       if(!live.size)return;
       const start=performance.now();
       const head=live.values().next().value;
+      if (plan)plan.bytes=wasmBytes;
       if (this.#installJoin(head.pc,target,head.source,body,chunks,[...live.keys()],
-          module,wasmBytes,origin,[],true,undefined,undefined,live) && stats) {
+          module,wasmBytes,origin,[],true,undefined,undefined,live,plan) && stats) {
         stats.passCallsLinked+=live.size;
+        if (plan)stats.passCallsReused+=live.size-1;
         stats.passCallsLinkMs+=performance.now()-start;
         stats.passCallsBytes+=wasmBytes;
       }
-    },received);
+    },rejected=>{
+      if (plan) delete plan.pending;
+      received(rejected);
+    });
   }
 
   #callTarget(site, direct = false) {
@@ -2176,20 +2229,26 @@ export class PagedCpu {
     this.#installJoin(a, b, one, two, chunks, blocks, mod, bytes.length);
   }
 
-  #installJoin(a, b, one, two, chunks, blocks, mod, size, origin, edges, path = false, layout, proposal, callers) {
+  #installJoin(a, b, one, two, chunks, blocks, mod, size, origin, edges, path = false, layout, proposal, callers, plan, sibling) {
     const tier = path ? 2 : one.tier;
     const installed = this.#options.onInstall && performance.now();
     const entry = path ? {tier, rank:tier, path:true, baselines:new Map()} : {tier, rank:tier, blocks, origin};
     if (proposal) entry.proposal = proposal;
-    if (callers && this.#measured) entry.callGroups=callers;
+    if (plan)entry.callSite=plan;
+    if (sibling) {
+      entry.polls=sibling.polls;
+      entry.crossings=sibling.crossings;
+    } else if (callers && this.#measured) {
+      entry.callGroups=plan ? new Map(plan.roots.map((pc,index)=>[pc,{index}])) : callers;
+    }
     const profile = tier === 1 && (this.#options.pages?.hotPaths ||
       (chunks.size > 1 && chunks.get(a & MASK).channel?.promote));
-    const run = this.#instantiate(mod, origin !== undefined, entry, profile);
+    const run = sibling?.run ?? this.#instantiate(mod, origin !== undefined, entry, profile);
     // Retain no live observation owners in the installed group.
     if(callers)delete entry.callGroups;
     if (!run) return false;
     entry.run = run;
-    layout ??= entryLayout(mod);
+    if (!sibling)layout ??= entryLayout(mod);
     if (entry.observer) {
       entry.observer.inputs = layout?.frameInputs ?? 0;
       entry.observer.outputs = layout?.frameOutputs ?? 0;
@@ -2284,7 +2343,7 @@ export class PagedCpu {
     if (!path && (a & MASK) === (b & MASK)) chunks.get(a & MASK).channel?.feedback?.({
       pc:Number(a & 4095n), peer:Number(b & 4095n),
     });
-    this.#options.onCompile?.({ pc: a, base: a & MASK, size, entries: blocks.length });
+    if (!sibling)this.#options.onCompile?.({ pc: a, base: a & MASK, size, entries: blocks.length });
     return true;
   }
 
@@ -2417,7 +2476,7 @@ export class PagedCpu {
       passRequested:0,passPreferred:0,passResponses:0,passWorkerMs:0,passQueueMs:0,
       passUnsupported:0,passLate:0,passLinked:0,passLinkMs:0,passLinkedWorkerMs:0,
       passFunctionRequested:0,passFunctionResponses:0,passFunctionPrepared:0,passFunctionLinked:0,
-      passCallsRequested:0,passCallsResponses:0,passCallsPrepared:0,passCallsLinked:0,
+      passCallsRequested:0,passCallsResponses:0,passCallsPrepared:0,passCallsLinked:0,passCallsReused:0,
       passCallsWorkerMs:0,passCallsQueueMs:0,passCallsLinkMs:0,passCallsBytes:0,
       passFunctionLate:0,passFunctionSuperseded:0,passFunctionWorkerMs:0,passFunctionQueueMs:0,
       passPaid:0,passLosses:0,passReused:0,passReusedLosses:0,passWatched:0,passReviewed:0,
@@ -2460,6 +2519,20 @@ export class PagedCpu {
   // A same-tier merge and a promotion both depend on every input
   // page. Leave the subscription live until installation so a queued
   // result can still be cancelled by invalidating any one of them.
+  // Both a newly delivered module and another entry on a live module
+  // must still refer to the exact code snapshots approved on this CPU.
+  #currentChunks(chunks) {
+    const epoch=this.#space.epoch();
+    for (const [base,region] of chunks) {
+      if (this.#regions.get(base)!==region) return false;
+      if (region.epoch===epoch) continue;
+      if (!this.#certified(base,region,epoch) && !this.#snapshot(base,base,region.code,true)) return false;
+      if (!this.#current(region,epoch)) return false;
+      this.#validated(base,region,epoch);
+    }
+    return true;
+  }
+
   #compileRegion(origin, chunks, message, install, settled) {
     // The scheduler already timestamps queued jobs. Ask for the
     // duration only when it can inform the next private nomination.
@@ -2521,18 +2594,7 @@ export class PagedCpu {
       this.#queue(origin, owner, {finish:() => {
         if (!active) return;
         release();
-        // Only promotion inputs are already dependencies of the owner.
-        // A new join must validate the other pages independently before
-        // establishing any dependencies or replacing a single link.
-        const epoch = this.#space.epoch();
-        for (const [base, region] of chunks) {
-          if (this.#regions.get(base) !== region) return;
-          if (region.epoch === epoch) continue;
-          if (!this.#certified(base, region, epoch) && !this.#snapshot(base, base, region.code, true)) return;
-          if (!this.#current(region, epoch)) return;
-          this.#validated(base, region, epoch);
-        }
-        install(result);
+        if (this.#currentChunks(chunks)) install(result);
       }});
     };
     try { ticket = this.#baseline(message, receive); }

@@ -57,6 +57,35 @@ export function observedCaller(code,root,target,rows,wide) {
   return {...best,pc:root,visits:Math.min(first.visits,best.visits),prefix};
 }
 
+// A common prefix may already contain several public Tier 1 dispatch
+// roots. Reserve at most four entries of that existing graph. Only a
+// separate, observed crossing from each root may later bind its PC.
+export function sharedCallPrefix(ranked,active) {
+  const first=ranked[0];
+  const primary=first.prefix ? first : ranked.find(r=>
+    r.site===first.site && r.prefix?.[0]===first.pc);
+  if (!primary) return;
+  const {site,prefix,pc}=primary,via=prefix[0];
+  const roots=new Set([pc,via]);
+  // Prefer real simultaneous callers, then the hottest available
+  // public entries. Do not enlarge the caller's decoding budget.
+  for (const row of ranked) {
+    if (roots.size===4) break;
+    if (row.site===site && row.prefix?.[0]===via && prefix.includes(row.pc)) roots.add(row.pc);
+  }
+  for (const label of prefix) {
+    if (roots.size===4) break;
+    if (!roots.has(label) && active(label)) roots.add(label);
+  }
+  if (roots.size===2 && !active(via)) return;
+  return {site,via,roots:[...roots],rest:prefix.filter(label=>!roots.has(label))};
+}
+
+export function sharedCallIndex(plan,row) {
+  return plan && row.site===plan.site && (row.prefix?.[0]??row.pc)===plan.via
+    ? plan.roots.indexOf(row.pc) : -1;
+}
+
 // A direct call can disappear from the dispatcher's crossing samples
 // when a baseline already includes its continuation. Look for a real
 // return vote inside that region. Its target names the continuation,
