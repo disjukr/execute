@@ -155,9 +155,12 @@ export async function measureHelltaker({server,entry},options,{durationMs,repeat
       const milestones=[];
       let boardSamples;
       async function sampleWorkers(scene,ms) {
-        const threads=await evaluate(`pulmuThreads().filter(t=>t.hostWaits || t.usage?.baselines).map(
-          ({thread,cpuMs,hostWaits,usage})=>({thread,cpuMs,hostWaits,baselines:usage?.baselines}))`);
-        milestones.push({scene,ms,threads,audio:await evaluate("gameAudio()")});
+        // Sample the compiler queue and live CPU counters in one turn. The
+        // per-entry breakdown below can be a few worker messages behind.
+        const snapshot=await evaluate(`({capturedMs:performance.now(),stats:pulmuStats(),audio:gameAudio(),
+          threads:pulmuThreads().map(({thread,cpuMs,hostWaits,usage,transfers})=>
+            ({thread,cpuMs,hostWaits,baselines:usage?.baselines,transfers}))})`);
+        milestones.push({scene,ms,...snapshot});
         if (scene==="board") {
           const start=await evaluate("(s=>({stats:s.stats,threads:s.threads,samples:("+captureBodyTimes+")(s)}))(pulmuSnapshot())");
           boardSamples=start.samples;
