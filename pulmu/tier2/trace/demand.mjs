@@ -160,7 +160,7 @@ export class TransferDemand {
   // bounded set of observed labels for the decoder to follow. A busy
   // unrelated inner loop must neither vote for the handoff nor hide
   // its branch direction by saturating the compact counters.
-  path(first, second, rows, slots, interval=0) {
+  path(first, second, rows, slots, interval=0, provisional=false) {
     const crossings = Math.min(first.visits, second.visits);
     if (crossings < 4096) return;
     const hot = rows.filter(row => row !== first && row !== second && row.visits * 4 >= crossings)
@@ -183,7 +183,10 @@ export class TransferDemand {
     const costMs = this.#unit * Math.sqrt(blocks) + penalty;
     this.#penalty *= 0.875;
     this.#delay *= 0.875;
-    if (savedMs>costMs) return {selected, blocks, hit, remaining, slots, checks, penalty, interval, forecast:{costMs,savedMs}};
+    // The private selector prices the whole region and the available
+    // extra passes together. Preserve the ordinary admission rule.
+    if (provisional || savedMs>costMs)
+      return {selected, blocks, hit, remaining, slots, checks, penalty, interval, forecast:{costMs,savedMs}};
   }
 
   // Reprice the actual prologue and epilogue before changing the

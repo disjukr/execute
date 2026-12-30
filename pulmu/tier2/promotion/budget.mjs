@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: MIT
+import { pulmuPassRequest } from "../specialize/function-options.mjs";
+import { transferCredit } from "../trace/demand.mjs";
+
+// All rates below are ns per completed crossing (per iteration for
+// a single-entry loop). Only the worker can prove a transformation.
+// These priors rank a bounded set of jobs, never relax a guard.
+export class PassDemand {
+  #costs = new Map();
+  #link = 0.1;
+
+  // Estimate *additional* preparation and work lost to delivery.
+  // A worker with no competing subscribers can overlap the guest.
+  // Its CPU time stays in the scheduler's cost, not in elapsed cost.
+  #price(budget,blocks,depth,interval,visits) {
+    const level=Math.ceil(Math.log2(blocks)), key=budget+"/"+level;
+    const cost=this.#costs.get(key);
+    const unit=0.233*Math.sqrt(blocks);
+    const factor=budget==="extended" ? 2 : budget==="path" ? 1 : 1.5;
+    const workerMs=cost?.workerMs ?? unit*factor;
+    const queueMs=(cost?.queueMs ?? unit)*depth;
+    const contended=depth/(depth+1);
+    const passed=interval>0 ? Math.ceil((workerMs+queueMs)*1e6/interval) :
+      Math.ceil(cost?.spent ?? 0);
+    const horizon=Math.min(262144,3*visits);
+    const left=Math.max(0,horizon-passed);
+    return {key,workerMs,queueMs,contended,horizon,left,depth,
+      costMs:this.#link+workerMs*contended,linkMs:this.#link};
+  }
+
+  // Examine at most the selected labels, never cold blocks from an
+  // unrelated function in the same module. A RET vote is a clue about
+  // useful work inside an existing Tier 1 graph, not a free dispatch.
+  choose({longMode,callLoop,internal,path,loop,visits,interval=0,depth=0,
+          rows,roots,incumbent=0}) {
+    const request=pulmuPassRequest({longMode,callLoop,hotPath:!!path,loopBody:!!loop,visits});
+    if (!request || !roots.length) return;
+    const blocks=Math.min(32,roots.length);
+    const selected=loop ? undefined : new Set(roots);
+    let returns=0, checks=0, weight=0;
+    if (loop) {
+      checks=loop.advice[0]>>>20&15;
+      weight=loop.size;
+    } else for (const pc of selected) {
+      const row=rows.get(pc);
+      if (!row || row.visits*4<visits) continue;
+      const share=Math.min(1,row.visits/visits);
+      if (row.target!==undefined && selected.has(row.target)) ++returns;
+      checks+=(row.word>>>20&15)*share;
+      weight+=row.size*share;
+    }
+    const hit=loop ? Math.min(1,loop.taken/loop.visits) : path?.hit ?? 1;
+    const base=loop || internal ? 0 : path ?
+      path.forecast.savedMs*1e6/path.remaining : transferCredit(23,interval);
+    const pricing=budget=>this.#price(budget,blocks,depth,interval,visits);
+    const ordinary=pricing("path");
+    const additional=(budget,raw)=>{
+      const price=pricing(budget);
+      // Discount uncertain arms and pay one guard plus the possible
+      // return to a baseline. Never spend the entire timed interval.
+      const room=interval>0 ? Math.max(0,interval/4-base) : Infinity;
+      const extra=Math.min(room,hit*(raw-4)-(1-hit)*23);
+      if (!(extra>0)) return;
+      const marginalMs=(extra*price.left-Math.max(0,base-incumbent)*
+        Math.max(0,ordinary.left-price.left))*1e-6;
+      const setupMs=loop || internal ? price.costMs : Math.max(0,price.costMs-ordinary.costMs);
+      if (marginalMs>setupMs) return {price,extra,budget};
+    };
+    // Compare one compatible dependency chain against the cheapest
+    // region. Do not pay for exploring x87 cycles on ordinary edges.
+    let chosen;
+    if (loop) chosen=additional("loop",4*checks+Math.min(32,weight));
+    else if (!longMode && (callLoop || returns)) {
+      const extended=returns>1 || roots.length>16 || !callLoop;
+      const work=4*Math.min(24,Math.max(0,checks-(path?.checks ?? 0)))+
+        Math.min(64,weight)+23*Math.min(3,returns);
+      chosen=additional(extended?"extended":"bounded",work);
+    }
+    if (!chosen && (loop || internal)) return;
+    const {price,extra,budget}=chosen ?? {price:ordinary,extra:0,budget:"path"};
+    // A region and an optional pass are distinct decisions. A cheap
+    // transformation cannot rescue a net loss against a live version.
+    const savedMs=price.left*(base+extra-incumbent)*1e-6;
+    if (!(savedMs>price.costMs)) return;
+    const reason=loop ? "repeated-backedge" : internal ? "retained-call" :
+      chosen ? "weighted-return" : "transfer-only";
+    return {...price,visits,interval,base,extra,incumbent,hit,checks,returns,
+      passPlan:{...request,budget,reason},
+      forecast:{savedMs,costMs:price.workerMs+price.linkMs}};
+  }
+
+  // Re-read completed work at delivery. The projection in choose()
+  // must not debit either a second delay or an unproved pass.
+  delivery(plan,{selection,compileMs,elapsed,queueMs,cache},spent,analysisMs=0) {
+    const workerMs=cache ? 0 : compileMs ?? elapsed ?? plan.workerMs;
+    if (!cache && workerMs>0 && Number.isFinite(workerMs)) {
+      const old=this.#costs.get(plan.key);
+      const mix=(before,now)=>before*0.75+now*0.25;
+      this.#costs.set(plan.key,{
+        workerMs:mix(plan.workerMs,Math.min(16,4*plan.workerMs,workerMs)),
+        queueMs:mix(old?.queueMs ?? 0,Math.min(16,Math.max(0,queueMs ?? 0)/Math.max(1,plan.depth))),
+        spent:mix(old?.spent ?? 0,spent>=0?Math.min(spent,plan.horizon):0),
+      });
+    }
+    if (!selection || !(spent>=0) || spent>=plan.horizon) return;
+    const extra=selection.applied==="path" ? 0 : plan.extra;
+    const left=plan.horizon-spent, setupMs=analysisMs+plan.linkMs+workerMs*plan.contended;
+    return {left,spent,extra,workerMs,setupMs,queueMs:queueMs ?? 0};
+  }
+
+  installed(ms) {
+    if (ms>0 && Number.isFinite(ms)) this.#link=(7*this.#link+Math.min(1,ms))/8;
+  }
+}

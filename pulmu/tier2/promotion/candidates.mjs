@@ -306,7 +306,7 @@ export function replacePath(quote,remaining,setupMs,bytes) {
     gain-=old.gain;
     displaced.push(old);
   }
-  if (displaced.length || quote.interval>0) {
+  if (displaced.length || quote.interval>0 || quote.priced) {
     const savedMs=remaining*gain*1e-6;
     // A second copy of an equal-size body costs no extra residency.
     const growth=Math.max(0,bytes-displaced.reduce((n,x)=>n+x.bytes,0));
