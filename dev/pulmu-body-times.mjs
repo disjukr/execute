@@ -12,6 +12,10 @@ export function captureBodyTimes({session,capturedMs,threads,entries}) {
       .map(e=>[e.thread,e.instance,e.tier,e.pc,+e.calls,+e.retired,+e.misses,+e.shortBudget]),
     // The optional q global belongs to a body, even if several
     // bindings refer to it. Keep it independent of timing samples.
+    // Each caller binding owns two edge counters. Keep the binding
+    // identity even when the same body serves multiple public PCs.
+    callGroups:entries.filter(e=>e.callGroup?.direct!==undefined).map(
+      ({thread,instance,bodyId:body,pc,callGroup})=>({thread,instance,body,pc,...callGroup})),
     functions:entries.filter(e=>e.functionCommits!==undefined)
       .map(e=>[e.thread,e.bodyId,e.pc,e.functionCommits,...(e.functionPaths ? [e.functionPaths] : [])]),
     blocks:entries.flatMap(e=>(e.blockCounts??[]).map(([offset,size,visits,direction])=>
@@ -183,7 +187,17 @@ export function bodyTimes(end,start) {
     entries.push({...row,...counts,sampledNs:ns,estimatedMs:corrected*basis.factor,percent:100*corrected/basis.ns});
   }
   const functions=intervalFunctions(end,start);
+  const priorCalls=new Map(start?.callGroups?.map(e=>[key(e),e]));
+  const callGroups=(end.callGroups??[]).map(e=>{
+    const prev=priorCalls.get(key(e));
+    if (prev && ["body","pc","site","target","policy"].some(k=>prev[k]!==e[k]))
+      throw Error("CPU call identity changed");
+    const direct=delta(e,prev,"direct"),resumed=delta(e,prev,"resumed");
+    if (resumed>direct || (e.policy==="call" && resumed)) throw Error("Invalid direct returns");
+    return {...e,direct,resumed};
+  });
   return {fromMs:start?.capturedMs??0,toMs:end.capturedMs,totals,blocks,
     ...(functions.length && {functions}),
+    ...(callGroups.length && {callGroups}),
     entries:entries.sort((a,b)=>b.estimatedMs-a.estimatedMs)};
 }

@@ -10,6 +10,26 @@ import { collectPulmu } from "../lib/tests/pulmu-trace.ts";
 import { comparePasses } from "./pulmu-passes.mjs";
 import {captureBodyTimes,bodyTimes} from "./pulmu-body-times.mjs";
 
+test("direct call and checked return counters survive worker collection and binding replacement",()=>{
+  function capture(ms,...rows) {
+    const stats={},send=collectPulmu(stats);
+    send({kind:"pulmuStats",group:1,pid:2,tid:3,
+      entries:rows.map(([instance,pc,direct,resumed,bodyId=44,policy="values"])=>({
+        instance,pc,bodyId,tier:"tier2",calls:20+ms,retired:19,misses:0,
+        callGroup:{policy,target:"100",site:String(pc+7),size:2,visits:1024,direct,resumed},
+      }))});
+    return captureBodyTimes({session:"a",capturedMs:ms,threads:[],entries:stats.pulmuFunctions()});
+  }
+  const start=capture(1,[0,7,10,9],[1,20,2,1]);
+  const end=capture(2,[0,7,12,10],[1,20,2,1],[2,7,3,3,45]);
+  assert.deepEqual(bodyTimes(end,start).callGroups.map(e=>[e.body,e.pc,e.direct,e.resumed]),
+    [[44,"7",2,1],[44,"20",0,0],[45,"7",3,3]]);
+  assert.throws(()=>bodyTimes(capture(2,[0,7,9,9]),start),/cumulative direct/);
+  assert.throws(()=>bodyTimes(capture(2,[0,7,10,10]),start),/direct returns/);
+  assert.throws(()=>bodyTimes(capture(2,[0,7,12,10,45]),start),/identity/);
+  assert.throws(()=>bodyTimes(capture(2,[1,7,3,2,45,"call"])),/direct returns/);
+});
+
 test("body times isolate measured entries between synchronized thread snapshots",()=>{
   function thread(id,clock,scale=1) {
     const timings=Array(21).fill(null);

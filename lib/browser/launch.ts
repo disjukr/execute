@@ -288,6 +288,7 @@ export type PulmuEvent = {group:number; pid:number} & (
        pageKey?:string;
        /** Per-thread function and installation order. Reinstalls count as new links. */
        bodyId?:number; bodyBytes?:number; links?:number; linkIndex?:number;
+       callGroup?:{policy:string; target:string; site:string; size:number; visits:number; direct?:number; resumed?:number};
        /** Worker-local times. A short call that retired nothing has no firstMs.
         * Each block records PC, instructions, primary successor and side arm. */
        pathTiming?:{installedMs:number; firstMs?:number; closed:boolean; blocks:[string,number,string,number][];
