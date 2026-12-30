@@ -88,6 +88,7 @@ pub fn exit_flags(
   labels : Map[UInt64, Int32],
   block : @cfg.Block,
   leased_word~ : Int32? = None,
+  entry_budget~ : Map[UInt64, Int32]? = None,
 ) -> ExitFlags? {
   guard s.writes.length() >= 4 &&
     s.event is None &&
@@ -133,7 +134,14 @@ pub fn exit_flags(
       arm = Some(pc)
     }
     mask = common
-    needed = needed.max(next.steps.length())
+    // A prepaid path may check several blocks at this label. An
+    // early exit must still see every flag and register written by
+    // the predecessor, even if the next instruction overwrites it.
+    let cost = match entry_budget {
+      Some(guards) => guards.get(pc).unwrap_or(next.steps.length())
+      None => next.steps.length()
+    }
+    needed = needed.max(cost)
   }
   guard mask != 0 else { return None }
   let late = s.writes.filter(p => (write_bit(p.0) & mask) != 0)

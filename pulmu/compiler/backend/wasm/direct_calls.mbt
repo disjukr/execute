@@ -26,6 +26,7 @@ pub struct CallGroup {
   priv mut current : Int32
   priv mut argument : Int32
   priv mut slice : Int32
+  priv mut extra_guards : Map[UInt64, Int32]?
   priv mut late_epoch : Bool
   priv signatures : Array[CallSignature]
 }
@@ -68,6 +69,7 @@ pub fn CallGroup::new(
     current: -1,
     argument: -1,
     slice: 0,
+    extra_guards: None,
     late_epoch: false,
     signatures: [],
   }

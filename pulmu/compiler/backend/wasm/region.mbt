@@ -867,6 +867,9 @@ pub fn emit(
   if call_group is Some(group) && group.current < 0 {
     if group.adaptive() {
       group.choose_abi(blocks)
+      if group.requested == 14 {
+        group.plan_slice(blocks)
+      }
     } else if group.mode >= 5 {
       group.plan_values(blocks)
       if group.mode >= 10 {
@@ -1506,7 +1509,11 @@ pub fn emit(
     None
   }
   c.raw(b"\x02\x40\x03\x40")
-  let prepaid = call_group is Some({ slice, .. }) && slice > 0
+  let prepaid = call_group is Some(selected) && selected.prepaid()
+  let entry_budget = match call_group {
+    Some(g) if g.current < 0 => g.extra_guards
+    _ => None
+  }
   // Every public probe and linked edge checks a nonzero budget.
   // Only omit the entry test on bodies with no local re-entry.
   if !prepaid &&
@@ -2269,6 +2276,10 @@ pub fn emit(
       // branches and loop backedges must pass through the same guard.
       if !primary && !prepaid {
         c.block_budget(block.steps.length(), depth, checked is Some(_))
+      } else if prepaid &&
+        call_group is Some({ current: -1, extra_guards: Some(guards), .. }) &&
+        guards.get(block.pc) is Some(needed) {
+        c.block_budget(needed, depth, checked is Some(_))
       }
       if activation is Some(f) && index == f.sender {
         c.open_inline_frame(f)
@@ -2745,6 +2756,7 @@ pub fn emit(
               labels,
               block,
               leased_word~,
+              entry_budget~,
             )
           } else {
             None
@@ -2892,7 +2904,7 @@ pub fn emit(
           short_access &&
           series is None &&
           i + 1 == block.steps.length() {
-          @optimize.exit_flags(step, blocks, labels, block)
+          @optimize.exit_flags(step, blocks, labels, block, entry_budget~)
         } else {
           None
         }
@@ -3044,6 +3056,9 @@ pub fn emit(
       // A suspended flag definition belongs to the next consumer.
       // A rewritten RET can target a label inside this very body.
       // Publish it through the same checked exit as any other miss.
+      // The graph proof covers only calls into the callee's first
+      // block. Neither the caller nor a resumed consumer owns it.
+      prepaid_suffix=prepaid && call_group is Some(g) && g.current < 0,
       closed_region=traced ||
         expanding ||
         prepaid ||

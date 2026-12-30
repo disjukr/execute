@@ -378,6 +378,7 @@ fn Code::link(
   local_batch~ : Bool,
   publish_on_lookup~ : Bool,
   closed_region~ : Bool = false,
+  prepaid_suffix~ : Bool = false,
   branch~ : @optimize.BranchFlag? = None,
 ) -> Unit {
   let fixed = if repeating { None } else { @cfg.fixed_target(last) }
@@ -397,7 +398,16 @@ fn Code::link(
         closed &&
         block.successors.all(to => labels.get(to) is Some(dst) && guards[dst])
     })
-  if !defer_budget {
+  // On a prepaid DAG the incoming lower bound leaves at least one
+  // step on *every* internal arm. A side exit, dynamic return or
+  // unexpected label may have used the last step. Keep its check.
+  let paid = prepaid_suffix &&
+    !cycle &&
+    !repeating &&
+    (fixed is Some(_) || closed) &&
+    !block.successors.is_empty() &&
+    block.successors.all(to => labels.contains(to))
+  if !defer_budget && !paid {
     c.yield_if_spent(depth)
   }
   // Only a local self edge can repeat without crossing dispatch.
