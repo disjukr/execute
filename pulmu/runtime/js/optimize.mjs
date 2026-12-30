@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-import { Compiler, VERSIONED_LOCKS } from "./compiler.mjs";
-import { pulmuPassBudget, pulmuPassResult, validPulmuPlan } from "../../tier2/specialize/function-options.mjs";
+import { Compiler } from "./compiler.mjs";
+import { pulmuPassBudget, pulmuPassResult, validPulmuCalls, validPulmuPlan } from "../../tier2/specialize/function-options.mjs";
 
 // Keep only the current upload in each of 64 slots. No live guest
 // memory, layout hints or module references are retained. The id is
@@ -49,10 +49,8 @@ export function createPulmuOptimizer(module, {foldRegion = false, pruneStores = 
     const {bytes, entries, maximum, longMode, shared, measure, hints, weights, installed,
       tier: requested, windows, edges, atomicEpoch, inputHash, advice, callLoop, hotPath, pairCount, loopBody,
       fpFunctions: requestedFunctions, passPlan} = job;
-    if (job.directCalls && (!windows || !atomicEpoch || shared!==VERSIONED_LOCKS ||
-        requested!=="tier2" || passPlan || hotPath || callLoop || loopBody || weights ||
-        advice || edges?.length || requestedFunctions || fpFunctions ||
-        !["dispatch","call","return"].includes(job.directCalls)))
+    if (job.directCalls && (!validPulmuCalls(job) || foldRegion || pruneStores || walks ||
+        extendExit || frameCells || floatArms || loopBodies || fpFunctions || byteFills))
       return {unsupported:true};
     if (passPlan && (!validPulmuPlan(job) || foldRegion || pruneStores || walks || extendExit ||
         frameCells || floatArms || loopBodies || fpFunctions || byteFills))

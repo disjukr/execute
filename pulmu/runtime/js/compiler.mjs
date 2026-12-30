@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { pulmuFunctionBits } from "../../tier2/specialize/function-options.mjs";
+import { pulmuCallPolicies, pulmuFunctionBits } from "../../tier2/specialize/function-options.mjs";
 
 // The sharing mode is part of the page cache key. 0 and 1 are private
 // and word-locked pages. Versioned pages use an aligned i64 per stripe.
@@ -203,8 +203,8 @@ export class Compiler {
       (tier === 2 ? pulmuFunctionBits(fpFunctions,hotPath,callLoop,!hotPath && !callLoop) << 24 : 0);
     const initial = hotPath && Number.isInteger(pairCount) && pairCount >= 2 &&
       pairCount < entries.length && pairCount < 128 ? pairCount : 0;
-    const transfer = [false, "dispatch", "call", "return"].indexOf(directCalls);
-    if (transfer < 0) throw Error("Unknown direct call policy");
+    const transfer = directCalls===false ? 0 : pulmuCallPolicies.indexOf(directCalls)+1;
+    if (!transfer && directCalls!==false) throw Error("Unknown direct call policy");
     const size = vm.compile(Number(!!follow), maximum, tier, Number(shared), Number(paged), Number(relocate),
       Number(deopt), Number(privateMemory), Number(bindTemplates), Number(planRegion), Number(splitRepair),
       Number(!!callLoop) | (hotPath ? 2 : 0) | (tier === 1 && advice === "returns" ? 4 : 0) | initial << 3 | passes,

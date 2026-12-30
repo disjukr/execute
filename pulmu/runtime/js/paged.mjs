@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
-import { pulmuFunctionBits, pulmuPassRequest, pulmuPassResult } from "../../tier2/specialize/function-options.mjs";
+import { pulmuCallPolicies, pulmuFunctionBits, pulmuPassRequest, pulmuPassResult, validPulmuCallResult } from "../../tier2/specialize/function-options.mjs";
 import { Compiler, VERSIONED_LOCKS } from "./compiler.mjs";
 import { baselineProfile, bindEngine, keepPage } from "./engine.mjs";
 import { BaselineDemand } from "../../tier1/baseline/demand.mjs";
 import { PassDemand } from "../../tier2/promotion/budget.mjs";
 import { passSite, priorPass, passReceipt, recordPass } from "../../tier2/promotion/feedback.mjs";
-import { expandTransfers, extendBoundaries, internalCall, orderTransfers, TransferDemand } from "../../tier2/trace/demand.mjs";
+import { directReturnSite, expandTransfers, extendBoundaries, internalCall, orderTransfers, TransferDemand } from "../../tier2/trace/demand.mjs";
 import { PathCandidates, pathShape, pathSource, pricePath, replacePath } from "../../tier2/promotion/candidates.mjs";
 import { FRAME_BYTES, PC, CODE_SELECTORS, DATA_BASES, STOP, FAULT, LOCK, LOCK_MASK } from "./flat.mjs";
 
@@ -550,9 +550,11 @@ export class PagedCpu {
       }
       // A usage snapshot also accounts for private entries replaced
       // or evicted before a single instruction was dispatched to them.
-      if (!calls && !(usage && sample.pathTiming)) continue;
+      if (!calls && !(usage && (sample.pathTiming || sample.callGroup))) continue;
       const count = this.#measured && Number(unsigned(this.#engine.jitMetric(i, 5)));
-      const {body,...row}=sample;
+      const {body,crossings,...row}=sample;
+      if(crossings)row.callGroup={...sample.callGroup,
+        direct:Number(crossings[0].value),resumed:Number(crossings[1].value)};
       const retired = unsigned(this.#engine.jitMetric(i, 1));
       if (body?.job && retired) {
         const ms = Number(unsigned(this.#engine.jitMetric(i, 8))) / 1e6;
@@ -1039,6 +1041,15 @@ export class PagedCpu {
         entry.completions = completionCounters(module,exports);
       // Both entries accept zero as an unhinted lookup. Only linked
       // calls can provide a label, after matching the installed PC.
+      if(entry.callGroups && this.#measured) {
+        entry.crossings=new Map();
+        for(const [pc,{index}] of entry.callGroups) {
+          const counters=[0,1].map(i=>exports[String.fromCharCode(65+2*index+i)]);
+          if(!counters.every(n=>n instanceof WebAssembly.Global))
+            throw new WebAssembly.LinkError("Missing call group counters");
+          entry.crossings.set(pc,counters);
+        }
+      }
       const run = j ?? f;
       if (typeof run !== "function" || run.length !== 5) throw new WebAssembly.LinkError("Invalid Pulmu entry");
       if (run === v) entry.polls = true;
@@ -1559,6 +1570,95 @@ export class PagedCpu {
   // before sending a multi-page job. This is only a negative filter.
   // The compiler must still decode the actual instruction stream and
   // prove the direct call and both return sites.
+  // Ask the compiler about an observed dispatch, never a static CALL
+  // inside an already connected Tier 1 body. Only the originating basic
+  // block is eligible. A hot predecessor with extra internal branches
+  // cannot silently become a larger (or differently billed) function.
+  #caller(a,b,one,two,batch) {
+    if (!one?.observer || one.tier!==1 || !two || one.run===two.run ||
+        one.joining || one.rejectedPeer!==undefined || one.callJobs?.has(a) ||
+        !one.blocks || two.joining || (two.tier!==1 &&
+          two.proposal?.selection?.applied!=="function")) return;
+    const page=this.#regions.get(a&MASK);
+    const offset=Number(a&4095n);
+    let offer;
+    forEachTransfer(one.observer,one.edges?2:1,(word,size,visits,branch,index,_,ret)=>{
+      if (ret || visits<4096 || branch || size>64) return;
+      const k=word&4095;
+      if (one.edges ? one.blocks[k]!==a : k!==offset) return;
+      const site=directReturnSite(page.code,a,size,b,this.#longMode);
+      if (site===undefined || site===b || (site&MASK)!==(a&MASK)) return;
+      offer={pc:a,source:one,site,size,visits,index};
+    });
+    if (!offer) return;
+    let calls=batch.get(b);
+    if (!calls) batch.set(b,calls=new Map());
+    calls.set(a,offer);
+  }
+
+  // Build one immutable graph per destination and batch. The callee
+  // and the post-call PCs retain their existing independent bindings.
+  // Only a still-live caller is replaced. Each already paid for a real
+  // crossing, so no interior return or stale label can sponsor a job.
+  #connect(target,calls) {
+    const origin=target&MASK, owner=this.#regions.get(origin);
+    const current=pc=>this.#regions.get(pc&MASK)?.entries.get(pc);
+    const body=current(target);
+    if (!body || body.joining || (body.tier!==1 &&
+        body.proposal?.selection?.applied!=="function")) return;
+    const sites=[...calls.values()].filter(({pc,source})=>
+      source===current(pc) && !source.joining && source.run!==body.run)
+      .sort((a,b)=>b.visits-a.visits).slice(0,4);
+    if (!sites.length) return;
+    const chunks=new Map([[origin,owner]]);
+    for(const {pc,source} of sites) {
+      (source.callJobs??=new Set()).add(pc);
+      chunks.set(pc&MASK,this.#regions.get(pc&MASK));
+    }
+    const roots=[target,...sites.map(v=>v.pc)];
+    const request=this.#regionJob(origin,chunks,roots,[],"tier2");
+    request.directCalls=this.#options.directCalls;
+    request.countPasses=this.#measured;
+    request.queueTime=true;
+    const stats=this.#samples && this.#selectionStats();
+    if(stats)++stats.passCallsRequested;
+    const received=result=>{
+      if(!stats || !result)return;
+      ++stats.passCallsResponses;
+      if(!result.cache)stats.passCallsWorkerMs+=result.compileMs ?? result.elapsed ?? 0;
+      stats.passCallsQueueMs+=result.queueMs ?? 0;
+    };
+    const width=this.#longMode?64:32;
+    const relative=pc=>BigInt.asIntN(width,pc-origin);
+    this.#compileRegion(origin,chunks,request,result=>{
+      received(result);
+      const {module,starts,wasmBytes}=result;
+      // Do not trust a reordered result or a module compiled under a
+      // different policy. Recheck the return sites against real decode.
+      if (sites.some(({pc,site},i)=>starts[1+2*i]!==relative(pc) ||
+          starts[2+2*i]!==relative(site))) return;
+      if (stats) ++stats.passCallsPrepared;
+      const now=current(target);
+      if (now!==body && now?.proposal?.selection?.applied!=="function") return;
+      const live=new Map();
+      for(const [i,row] of sites.entries()) {
+        const {pc,source}=row;
+        if (source!==current(pc) || source.joining || source.rejectedPeer!==undefined ||
+            source.run===now.run) continue;
+        live.set(pc,{...row,index:i});
+      }
+      if(!live.size)return;
+      const start=performance.now();
+      const head=live.values().next().value;
+      if (this.#installJoin(head.pc,target,head.source,body,chunks,[...live.keys()],
+          module,wasmBytes,origin,[],true,undefined,undefined,live) && stats) {
+        stats.passCallsLinked+=live.size;
+        stats.passCallsLinkMs+=performance.now()-start;
+        stats.passCallsBytes+=wasmBytes;
+      }
+    },received);
+  }
+
   #callTarget(site, direct = false) {
     const at = BigInt.asUintN(32, site - 5n);
     const bytes = this.#regions.get(at & MASK)?.code, offset = Number(at & 4095n);
@@ -2079,14 +2179,17 @@ export class PagedCpu {
     this.#installJoin(a, b, one, two, chunks, blocks, mod, bytes.length);
   }
 
-  #installJoin(a, b, one, two, chunks, blocks, mod, size, origin, edges, path = false, layout, proposal) {
+  #installJoin(a, b, one, two, chunks, blocks, mod, size, origin, edges, path = false, layout, proposal, callers) {
     const tier = path ? 2 : one.tier;
     const installed = this.#options.onInstall && performance.now();
     const entry = path ? {tier, rank:tier, path:true, baselines:new Map()} : {tier, rank:tier, blocks, origin};
     if (proposal) entry.proposal = proposal;
+    if (callers && this.#measured) entry.callGroups=callers;
     const profile = tier === 1 && (this.#options.pages?.hotPaths ||
       (chunks.size > 1 && chunks.get(a & MASK).channel?.promote));
     const run = this.#instantiate(mod, origin !== undefined, entry, profile);
+    // Retain no live observation owners in the installed group.
+    if(callers)delete entry.callGroups;
     if (!run) return false;
     entry.run = run;
     layout ??= entryLayout(mod);
@@ -2114,7 +2217,7 @@ export class PagedCpu {
       const base = pc & MASK, region = chunks.get(base);
       const old = proposal ? pathSource(region.entries.get(pc)) : region.entries.get(pc);
       // Another module may own a borrowed continuation or a repair.
-      if (old !== one && old !== two) continue;
+      if (callers ? callers.get(pc)?.source!==old : old !== one && old !== two) continue;
       if (previous) {
         const row = previous.get(pc);
         if (row?.owner === old) {
@@ -2158,6 +2261,11 @@ export class PagedCpu {
       region.entries.set(pc, entry, false);
       const sample = this.#note(pc, tier, path ? "path" : "joined", run, size, layout);
       if (sample?.body && entry.completions) sample.body.completions = entry.completions;
+      if (sample && callers) {
+        const {visits,site,size}=callers.get(pc);
+        sample.callGroup={policy:this.#options.directCalls,target:String(b),site:String(site),size,visits};
+        sample.crossings=entry.crossings?.get(pc);
+      }
       if (sample && layout?.traceShape) {
         const {traceShape} = layout;
         // Distinguish different paths published at the same head. Keep
@@ -2311,6 +2419,8 @@ export class PagedCpu {
       passRequested:0,passPreferred:0,passResponses:0,passWorkerMs:0,passQueueMs:0,
       passUnsupported:0,passLate:0,passLinked:0,passLinkMs:0,passLinkedWorkerMs:0,
       passFunctionRequested:0,passFunctionResponses:0,passFunctionPrepared:0,passFunctionLinked:0,
+      passCallsRequested:0,passCallsResponses:0,passCallsPrepared:0,passCallsLinked:0,
+      passCallsWorkerMs:0,passCallsQueueMs:0,passCallsLinkMs:0,passCallsBytes:0,
       passFunctionLate:0,passFunctionSuperseded:0,passFunctionWorkerMs:0,passFunctionQueueMs:0,
       passPaid:0,passLosses:0,passReused:0,passReusedLosses:0,passWatched:0,passReviewed:0,
       passOtherEdge:0,passOtherPages:0,passOtherLabels:0,passOtherBias:0};
@@ -2400,7 +2510,9 @@ export class PagedCpu {
         if (!selection) { release({unsupported:true}); return; }
         result={...result,selection};
       }
-      if (!result?.module || (message.callLoop || message.hotPath
+      if (!result?.module || (message.directCalls
+        ? !validPulmuCallResult(message,result.module,starts)
+        : message.callLoop || message.hotPath
         ? starts?.length !== 1 || (starts[0] !== message.entries[0] &&
           (!message.callLoop || starts[0] !== message.entries[1]))
         : !coversRegion(message.entries, starts))) {
@@ -2824,15 +2936,20 @@ export class PagedCpu {
       // Avoid a second request even if a worker rejects the first inline.
       const pairs = count > 1 ? new Map() : undefined;
       const ready = pairs && this.#options.pages?.hotPaths ? [] : undefined;
+      const direct=count && this.#autoPasses && pulmuCallPolicies.includes(this.#options.directCalls)
+        && this.#options.directCalls!=="dispatch" ? new Map() : undefined;
       let borrowed;
       for (let i = count; i; --i) {
         const to = unsigned(this.#engine.takePair());
         const from = unsigned(this.#engine.takePair());
+        if (direct) this.#caller(from,to,this.#regions.get(from&MASK)?.entries.get(from),
+          this.#regions.get(to&MASK)?.entries.get(to),direct);
         if (pairs?.get(to) === from) continue;
         pairs?.set(from, to);
         const later = this.#join(from, to, ready);
         if (later) (borrowed ??= []).push(later);
       }
+      if (direct) for (const [target,calls] of direct) this.#connect(target,calls);
       if (ready) for (const submit of ready) submit();
       if (this.#candidates?.changed) this.#candidates.refresh(
         pc => this.#regions.get(pc & MASK)?.entries.get(pc),

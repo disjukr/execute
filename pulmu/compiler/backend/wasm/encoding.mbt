@@ -661,7 +661,12 @@ fn Code::finish(
   } else {
     2 + self.arm_steps.length() + TRIP_ABORTS
   }
-  let private_globals = routes + trip_counter.to_int() + arm_count
+  let crossings = if call_group is Some({ count: true, members, .. }) {
+    members.length()
+  } else {
+    0
+  }
+  let private_globals = routes + trip_counter.to_int() + arm_count + crossings
   if private_globals > 0 {
     let globals = Code::new()
     globals.uint(private_globals)
@@ -674,6 +679,7 @@ fn Code::finish(
   let exported = 1 +
     trip_counter.to_int() +
     arm_count +
+    crossings +
     (indexed is Some(_)).to_int() +
     (routes > 0).to_int() +
     polls.to_int()
@@ -700,6 +706,13 @@ fn Code::finish(
     m.raw(b"\x01q\x03")
     m.op(globals_count)
     m.export_arms(self.arm_steps, globals_count)
+  }
+  // Direct groups have no path profile or per-trip arm counters.
+  for i in 0..<crossings {
+    m.op(1)
+    m.op(65 + i)
+    m.op(3)
+    m.op(globals_count + i)
   }
   let (function, inputs) = self.entry_body(
     indexed is Some(_),
@@ -792,6 +805,15 @@ fn Code::finish(
         }
       }
     }
+  }
+  if call_group is Some(group) {
+    m.op(0)
+    m.uint(16)
+    m.raw(b"\x0bpulmu:calls")
+    m.op(1)
+    m.op(group.mode)
+    m.op(group.members.length() / 2)
+    m.op(crossings)
   }
   if selection is Some((budget, facts, attempt, actual)) {
     // Link the decision to the emitted code. No input addresses or

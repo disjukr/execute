@@ -614,8 +614,10 @@ pub fn compile(
       prune_stores=private_path && (path_kind & 2048) != 0,
       array_walks=(path_kind & 4096) != 0,
       byte_fills=(experiments & 1) != 0,
-      count_passes=(experiments & 16) != 0,
-      call_group=members.map(sites => @wasm.CallGroup::new(transfer, sites)),
+      count_passes=members is None && (experiments & 16) != 0,
+      call_group=members.map(sites => {
+        @wasm.CallGroup::new(transfer, sites, count=(experiments & 16) != 0)
+      }),
       pass_budget=if members is Some(_) && !session.image.long_mode {
         5
       } else if tier == 2 &&

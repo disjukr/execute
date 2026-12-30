@@ -7,6 +7,7 @@
 /// connect the caller to its callee and to its own continuation.
 pub struct CallGroup {
   priv mode : Int32
+  priv count : Bool
   priv members : Array[@cfg.Block]
   priv pieces : Array[Code]
   priv links : Array[(Int32, Int32, Int32)]
@@ -14,8 +15,12 @@ pub struct CallGroup {
 }
 
 ///|
-pub fn CallGroup::new(mode : Int32, members : Array[@cfg.Block]) -> CallGroup {
-  { mode, members, pieces: [], links: [], current: -1, }
+pub fn CallGroup::new(
+  mode : Int32,
+  members : Array[@cfg.Block],
+  count~ : Bool = false,
+) -> CallGroup {
+  { mode, count, members, pieces: [], links: [], current: -1, }
 }
 
 ///|
@@ -42,6 +47,17 @@ fn Code::group_edge(
   c.raw(b"\x23\x00\xfe\x11\x03\x00")
   c.get(EPOCH)
   c.raw(b"\x52\x0d\x00")
+  if group.count {
+    // One pair of counters per caller. A validated crossing is a
+    // dispatch avoided, even if the next entry exhausts its budget.
+    let index = c.imported_globals() +
+      group.current +
+      (destination >= 0).to_int()
+    c.with_index(0x23, index)
+    c.lit(1UL)
+    c.op(0x7c)
+    c.with_index(0x24, index)
+  }
   c.get(FRAME)
   c.lit(0UL)
   c.mem(0x37, 3, @ir.SLOTS * 8)

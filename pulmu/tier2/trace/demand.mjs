@@ -1,4 +1,26 @@
 // SPDX-License-Identifier: MIT
+// The pair sampler has already seen separate dispatcher entries. Bound
+// nomination to one Tier 1 basic block. The only accepted site is the
+// end of a direct relative call to this peer. The worker decodes every
+// instruction and must independently report the exact continuation.
+// Refuse ambiguous bytes (e.g. E8 inside an immediate) before enqueueing.
+export function directReturnSite(code,pc,size,target,wide) {
+  if (!size || size>64) return;
+  const begin=Number(pc&4095n);
+  const end=Math.min(begin+15*size,code.length);
+  const data=new DataView(code.buffer,code.byteOffset,code.length);
+  const width=wide?64:32;
+  let site;
+  for(let at=begin+size-1; at+5<=end; ++at) {
+    if (code[at]!==0xe8) continue;
+    const next=BigInt.asUintN(width,pc+BigInt(at+5-begin));
+    if (BigInt.asUintN(width,next+BigInt(data.getInt32(at+1,true)))!==target) continue;
+    if (site!==undefined) return;
+    site=next;
+  }
+  return site;
+}
+
 // A direct call can disappear from the dispatcher's crossing samples
 // when a baseline already includes its continuation. Look for a real
 // return vote inside that region. Its target names the continuation,
