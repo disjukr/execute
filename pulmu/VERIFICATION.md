@@ -548,6 +548,20 @@ node dev/bench-pulmu-cycle.mjs --runtime DIR --call-groups --nested-entry 0x569a
 node dev/profile-pulmu-cycle.mjs NEW_DIR --targets groupCall_caller,groupReturn_caller,groupValues_caller --ms 1500 -- --runtime DIR --memory shared --site 0x9c079d,0x569980,0x9c07af A01-030.json
 ```
 
+### 실제 공개 진입에서 시작하는 함수 비교
+
+- [호출 재생](../dev/bench-pulmu-calls.mjs)에서 `--via`를 쓸 때 첫 PC는 T1이 실제로 시작한 블록이고 인자는 내부의 CALL 블록이다. 두 PC는 같은 페이지에 있어야 한다. 연속된 입력에서 원래 피호출자와 복귀 위치, 후속 명령 수를 확인하고 겹친 창은 거부한다. 워커는 [관측 자료](tier2/specialize/function-options.mjs)를 확인하고 각 명령을 다시 디코딩한다. 직접 호출은 해당 CALL의 커밋으로만 활성화한다.
+- [재생용 계산](bench/calculation.mjs)의 `overlap`은 두 상자의 겹침, `sweep`은 두 이동 경로에서 시작하는 벡터 시험, `field`는 짧은 비트 필드 읽기와 결과 분기를 검증한다. `field`의 바깥 진입은 그 앞의 두 채널 덧셈과 스택 저장도 포함한다. 각 녹화의 접근 페이지와 권한, 수치 범위와 제어 흐름을 먼저 확인한다. 측정 본문에는 증명된 물리 주소 변환과 계산만 남긴다. 임의 입력, 동시 변경, 중간 이탈 검증에는 사용하지 않는다.
+- `node --test --test-name-pattern 'direct calls keep|code write during|field control|box overlap control|vector call control|recorded CALLs' lib/tests/pulmu-moonbit.mjs lib/tests/pulmu-replay.mjs`에서 다른 분기의 JMP, 두 ISA에서 피호출자 실행 중 코드 별칭 쓰기, 현행 프레임 복구와 재개, 죽은 EAX가 다른 선행 경로, 4 GiB보다 높은 입력을 검사한다. 실주행의 네 모드는 같은 `auto` 기준 해시와 순서 균형을 [비교기](../dev/compare-trackmania.mjs)로 대조한다.
+
+```sh
+node dev/bench-pulmu-calls.mjs --runtime DIR --site 0x9c079d,0x569980,0x9c07af --calculation overlap --memory shared --rounds 56 --warmup 48 --repeats 96 A01-030.json
+node dev/bench-pulmu-calls.mjs --runtime DIR --site 0x9cec64,0x9b73d0,0x9cec60 --via 0x9cec52 --calculation sweep --memory shared --check-cuts A01-022.json
+node dev/bench-pulmu-calls.mjs --runtime DIR --site 0xeeb77a,0xee7830,0xeeb7ba --via 0xeeb790 --calculation field --memory shared --rounds 48 --warmup 48 --repeats 96 HT-016.json
+node dev/profile-pulmu-cycle.mjs NEW_DIR --targets field,groupValues_caller,groupValues_callee --ms 1400 -- --runtime DIR --memory shared --site 0xeeb77a,0xee7830,0xeeb7ba --via 0xeeb790 --calculation field HT-016.json
+node dev/compare-trackmania.mjs --direct-calls A1/tm.json B1/tm.json D1/tm.json C1/tm.json B2/tm.json C2/tm.json A2/tm.json D2/tm.json C3/tm.json D3/tm.json B3/tm.json A3/tm.json D4/tm.json A4/tm.json C4/tm.json B4/tm.json
+```
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
