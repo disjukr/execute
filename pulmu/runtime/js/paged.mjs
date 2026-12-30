@@ -388,6 +388,7 @@ export class PagedCpu {
   #measured = false;
   #trials = 0;
   #reverted = 0;
+  #prefixRestored = 0;
   #joinedReaders;
   #joinsRequested = 0;
   #joinsInstalled = 0;
@@ -675,7 +676,7 @@ export class PagedCpu {
       systemState:read(20), carriedSlots:read(47),
       leaseAttempts:Number(this.#engine.leaseAttempts.value), leaseRetired:Number(this.#engine.leaseRetired.value),
       leaseContended:Number(this.#engine.leaseContended.value),
-      trials:this.#trials, reverted:this.#reverted,
+      trials:this.#trials, reverted:this.#reverted, prefixRestored:this.#prefixRestored,
       redundant:this.#redundant, linkFailures:this.#linkFailures,
       joinsRequested:this.#joinsRequested, joinsInstalled:this.#joinsInstalled, joinCompileMs:this.#joinCompileMs,
       ...this.#paths};
@@ -1817,6 +1818,19 @@ export class PagedCpu {
   #join(a, b, ready) {
     const one = this.#regions.get(a & MASK)?.entries.get(a);
     const two = this.#regions.get(b & MASK)?.entries.get(b);
+    // The same early exit can become dominant after installation.
+    // Only reconnect an edge that the *same live Tier 1 body* already
+    // covered. A borrowed label or a recompiled peer is not evidence.
+    if (this.#autoPasses && one?.proposal && one.retry &&
+        this.#engine.prefixExit(a & MASK, a, b)) {
+      const {shape,source} = one.proposal;
+      if (two === source && !shape.closed && !shape.labels.has(b) &&
+          source.blocks.includes(b) && this.#restoreBaseline(a & MASK, this.#regions.get(a & MASK), a, one)) {
+        ++this.#prefixRestored;
+        this.#candidates?.observed(a);
+      }
+      return;
+    }
     if (one?.proposal || two?.proposal) {
       const left = pathSource(one), right = pathSource(two);
       if (!left?.observer || !right?.observer || left===right || left.run===right.run ||
@@ -2037,6 +2051,11 @@ export class PagedCpu {
         region.failures?.delete(pc);
         if ((region.offers.get(pc)?.tier ?? 0) <= tier) region.offers.delete(pc);
         this.#engine.markRegion(base, pc, run, origin, label, !!entry.polls);
+        // Watch only open one-entry paths with a real baseline to
+        // restore. Closed loops count many trips per dispatch.
+        if (this.#autoPasses && entry.retry && proposal && !proposal.shape.closed &&
+            proposal.shape.spine > 1 && proposal.shape.head === pc && old.blocks.length > 1)
+          this.#engine.watchPrefix(base, pc, proposal.shape.blocks[0].steps);
       } else {
         const baseline = old.baselines?.get(pc);
         if (baseline) (entry.baselines ??= new Map()).set(pc, baseline);
@@ -2615,6 +2634,7 @@ export class PagedCpu {
     // measured version. Small timing differences are inconclusive.
     if (this.#timed) for (let i = this.#engine.trialCount(); i; --i) {
       const before = this.#engine.trialCost(1), after = this.#engine.trialCost(0);
+      const work = this.#autoPasses ? Number(this.#engine.trialWork()) : 0;
       const pc = unsigned(this.#engine.takeTrial()), base = pc & MASK;
       const region = this.#regions.get(base), entry = region?.entries.get(pc);
       if (entry?.tier !== 2 || !entry.baselines?.has(pc)) continue;
@@ -2625,7 +2645,7 @@ export class PagedCpu {
         if (entry.path) this.#pathDemand?.recover();
       }
       const sample = this.#samples?.findLast(e => e.pc === pc && e.tier === 2);
-      if (sample) sample.trial = {before, after, reverted};
+      if (sample) sample.trial = {before, after, reverted, ...(work && {work})};
       region.channel?.feedback?.({pc:Number(pc-base),before,after,reason:reverted?"slower":"trial"});
       this.#options.onTrial?.({pc, before, after, reverted});
     }

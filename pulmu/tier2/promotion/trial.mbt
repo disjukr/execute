@@ -11,7 +11,8 @@ pub struct Trial {
   priv mut first : Double
   priv mut goal : UInt64
   priv rates : Array[Double]
-  priv mut transfers : (UInt64, Array[Double])?
+  priv mut transfers : (UInt64, Array[Double], Array[Double])?
+  mut measured : UInt64
   priv mut skip : Int32
   mut left : Int32
   priv mut retired : UInt64
@@ -35,6 +36,7 @@ pub fn Trial::new(
     goal: 0UL,
     rates: [],
     transfers: None,
+    measured: 0UL,
     skip: if !windows {
       2
     } else if baseline > 0.0 {
@@ -61,6 +63,7 @@ pub fn Trial::record(t : Trial, count : UInt64, elapsed : Double) -> Unit {
   t.retired += count
   t.ms += elapsed
   if t.retired >= 65536UL && t.ms > 0.0 {
+    t.measured += t.retired
     t.rates.push(t.ms * 1000000.0 / t.retired.to_double())
     t.retired = 0UL
     t.ms = 0.0
@@ -93,12 +96,23 @@ pub fn Trial::window(
   guard t.windows &&
     t.left > 0 &&
     count >= MIN_TIMED &&
-    own >= count >> 3 &&
+    own > 0UL &&
     own <= count &&
     elapsed > 0.0 &&
     elapsed < 50.0 else {
     return
   }
+  // An individual CALL or RET can be tiny inside a long closed
+  // cycle. Accept it separately only if the interval has a dense
+  // recurrence of the very same edge. Its per-instruction reference
+  // cannot migrate to another peer or to an ordinary page trial.
+  let substantial = own >= count >> 3
+  let recurrent = t.baseline == 0.0 &&
+    crossing is Some((_, visits)) &&
+    visits >= 8 &&
+    visits.to_uint64() <= own &&
+    count <= visits.to_uint64() << 8
+  guard substantial || recurrent else { return }
   if t.skip > 0 {
     t.skip -= 1
     return
@@ -107,16 +121,23 @@ pub fn Trial::window(
   // callee. Require multiple occurrences and charge that missing
   // tail conservatively. Mixed destinations supply no path price.
   if t.baseline == 0.0 && crossing is Some((peer, visits)) && visits >= 8 {
-    let samples = match t.transfers {
-      Some((pc, values)) if pc == peer => values
+    let (samples, rates) = match t.transfers {
+      Some((pc, values, rates)) if pc == peer => (values, rates)
       _ => {
         let fresh = []
-        t.transfers = Some((peer, fresh))
-        fresh
+        let rates = []
+        t.transfers = Some((peer, fresh, rates))
+        (fresh, rates)
       }
     }
     samples.push(elapsed * 1000000.0 / visits.to_double())
+    rates.push(elapsed * 1000000.0 / count.to_double())
+    if samples.length() == 5 {
+      t.left = 0
+    }
   }
+  guard substantial else { return }
+  t.measured += count
   t.rates.push(elapsed * 1000000.0 / count.to_double())
   if t.rates.length() == 5 {
     if t.baseline > 0.0 && t.first == 0.0 {
@@ -134,13 +155,24 @@ pub fn Trial::window(
 /// Median nanoseconds per visit, including intervening linked calls.
 /// This prices a whole interval, not the time saved by one dispatch.
 pub fn Trial::interval(t : Trial, peer : UInt64) -> Double {
-  guard t.transfers is Some((pc, samples)) &&
+  guard t.transfers is Some((pc, samples, _)) &&
     pc == peer &&
     samples.length() >= 3 else {
     return 0.0
   }
   samples.sort()
   samples[samples.length() / 2]
+}
+
+///|
+/// A small recurring head can stand in for a larger loop only with
+/// the original transfer still active at handoff.
+pub fn Trial::edge_rate(t : Trial, peer : UInt64) -> Double {
+  guard t.transfers is Some((pc, _, rates)) && pc == peer && rates.length() >= 3 else {
+    return 0.0
+  }
+  rates.sort()
+  rates[rates.length() / 2]
 }
 
 ///|

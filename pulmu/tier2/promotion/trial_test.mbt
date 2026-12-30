@@ -75,6 +75,28 @@ test "a recurring transfer gets a price only from its own valid windows" {
 }
 
 ///|
+test "short loop heads require a frequent recurring transfer to the same destination" {
+  let t = @promotion.Trial::new(0.0, windows=true)
+  for _ in 0..<5 {
+    t.window(8192UL, 32UL, 0.25, crossing=Some((8UL, 31)))
+    t.window(8192UL, 31UL, 0.25, crossing=Some((8UL, 32)))
+    t.window(8192UL, 96UL, 0.25)
+  }
+  assert_eq(t.edge_rate(8UL), 0.0)
+  for _ in 0..<2 {
+    t.window(8192UL, 96UL, 0.512, crossing=Some((8UL, 32)))
+  }
+  for _ in 0..<5 {
+    t.window(8192UL, 96UL, 0.064, crossing=Some((12UL, 32)))
+  }
+  assert_eq(t.rate(), 0.0)
+  assert_eq(t.edge_rate(8UL), 0.0)
+  assert_eq(t.edge_rate(12UL), 7.8125)
+  assert_eq(t.interval(12UL), 2000.0)
+  assert_eq(t.left, 0)
+}
+
+///|
 test "a cold optimized body must still be slow on a second interval" {
   let t = @promotion.Trial::new(15.625, windows=true)
   for _ in 0..<9 {
@@ -87,5 +109,6 @@ test "a cold optimized body must still be slow on a second interval" {
     t.window(65536UL, 65536UL, 0.512)
   }
   assert_eq(t.rate(), 7.8125)
+  assert_eq(t.measured, 655360UL)
   assert_eq(t.left, 0)
 }

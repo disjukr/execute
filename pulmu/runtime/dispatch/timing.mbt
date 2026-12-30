@@ -84,8 +84,15 @@ fn next_trial(old : Entry?, joined : Bool, tier : Int32) -> @promotion.Trial? {
     t.baseline > 0.0 {
     return Some(@promotion.Trial::new(t.baseline, windows=true))
   }
-  if tier == 2 && old is Some({ tier: 1, trial: Some(t), .. }) {
-    let rate = t.rate()
+  if tier == 2 && old is Some({ tier: 1, trial: Some(t), .. } as e) {
+    let matched = if timing.price_paths &&
+      e.samples_left == 0 &&
+      e.stable == Some(e.candidate) {
+      t.edge_rate(e.candidate)
+    } else {
+      0.0
+    }
+    let rate = if matched > 0.0 { matched } else { t.rate() }
     if rate > 0.0 {
       return Some(@promotion.Trial::new(rate, windows=t.windows))
     }
@@ -230,6 +237,12 @@ fn Entry::measure(entry : Entry, slot : Int32, n : UInt64) -> Unit {
 #export_name("trialCount")
 pub fn trial_count() -> Int32 {
   assessed.length()
+}
+
+///|
+#export_name("trialWork")
+pub fn trial_work() -> UInt64 {
+  assessed[assessed.length() - 1].1.measured
 }
 
 ///|

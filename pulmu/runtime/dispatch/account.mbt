@@ -89,6 +89,36 @@ pub fn retry_pair(base : UInt64, pc : UInt64, peer : UInt64) -> Unit {
 }
 
 ///|
+/// A private open path can stop immediately if a different branch
+/// becomes hot. Observe only these entries on the existing edge clock.
+/// The caller arms the new binding before the first dispatch refill.
+#export_name("watchPrefix")
+pub fn watch_prefix(base : UInt64, pc : UInt64, steps : Int32) -> Unit {
+  guard steps > 0 &&
+    pages.get(base) is Some(page) &&
+    page.entries.get(pc) is Some(e) &&
+    e.tier == 2 else {
+    return
+  }
+  e.prefix_steps = steps
+  e.samples_left = STABLE_SAMPLES
+  e.stable = None
+}
+
+///|
+/// A queued pair can outlive the binding which supplied it. Check the
+/// active entry and the final vote again at the next slice boundary.
+#export_name("prefixExit")
+pub fn prefix_exit(base : UInt64, pc : UInt64, peer : UInt64) -> Bool {
+  pages.get(base) is Some(page) &&
+  page.entries.get(pc) is Some(e) &&
+  e.tier == 2 &&
+  e.prefix_steps > 0 &&
+  e.samples_left == 0 &&
+  e.stable == Some(peer)
+}
+
+///|
 #export_name("sampleEdge")
 pub fn sample_edge(
   slot : Int32,
@@ -107,6 +137,19 @@ pub fn sample_edge(
     }
   }
   guard targets[slot] is Some(e) && links[slot * LINE] == from else { return }
+  if e.prefix_steps != 0 {
+    // Require consecutive votes. A queue entry is only a hint: a
+    // full traversal or another first-block target can revoke it.
+    if from == to || retired != e.prefix_steps.to_uint64() {
+      e.samples_left = STABLE_SAMPLES
+      e.stable = None
+      return
+    }
+    if e.samples_left == 0 && e.candidate != to {
+      e.samples_left = STABLE_SAMPLES
+      e.stable = None
+    }
+  }
   if e.samples_left < 0 || (e.samples_left == 0 && e.candidate == to) {
     return
   }

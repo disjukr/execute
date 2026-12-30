@@ -13,6 +13,7 @@ priv struct Entry {
   mut remaining : UInt64
   mut trial : @promotion.Trial?
   mut samples_left : Int32
+  mut prefix_steps : Int32
   mut candidate : UInt64
   mut stable : UInt64?
   sample : FixedArray[UInt64]?
@@ -111,6 +112,7 @@ pub fn register_page(
       remaining: 0UL,
       trial: None,
       samples_left: -1,
+      prefix_steps: 0,
       candidate: 0UL,
       stable: None,
       sample: None,
@@ -199,6 +201,7 @@ pub fn register_entry(
       remaining
     },
     trial: next_trial(old, joined, tier),
+    prefix_steps: 0,
     samples_left: if observe {
       STABLE_SAMPLES
     } else {
