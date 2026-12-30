@@ -351,6 +351,12 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [입력 검사](compiler/backend/wasm/float_leaf.mbt)는 `--cycle-pass ranges`에서 이 분석을 쓴다. ±0을 따로 허용하고 비정규·무한·NaN은 거른다. 배정밀도 원본은 정확한 왕복이 가능한지 검사한다. 결과 검사로 안전성을 확보하던 곱과 나눗셈은 입력 크기를 완화해도 결과의 0·최소 정상값·범위 밖 반올림을 계속 구분한다.
 - [IR 검사](compiler/optimize/float_cycle_wbtest.mbt)의 `binary32 proof`는 같은 값의 여러 용도와 미지원 값의 전파를 검사한다. [실행 검사](../lib/tests/pulmu-replay.mjs)의 `x87 input bounds`는 두 메모리 방식에서 제곱과 나눗셈의 경계 안팎을 바꾸고 이탈 이유, 완료량, 저장 전 상태와 Tier 0 재개 뒤의 프레임·메모리를 참조 실행기와 대조한다. [실제 입력 비교](PROGRESS.md#input-bounds-293)는 같은 컴파일러의 `--cycle-baseline feasible`을 쓴다.
 
+### CALL 진입과 RET 확정 시점 분리
+
+- [순환 선택](compiler/optimize/float_cycle.mbt)의 `--cycle-pass continuation`은 공개 CALL 블록에서 진입해 중첩 깊이가 0으로 돌아오는 RET와 실제 반환 PC를 검사한다. 반환 후의 호출자 분기는 다음 판정의 입력이다. 관측 경로들이 같은 반환 지점을 공유하고 [호출자 준비 코드](compiler/optimize/float_prefix.mbt)를 합칠 수 있는 경우만 적용한다. 다른 경로에서는 `ranges`와 같은 분석을 쓴다.
+- 첫 진입은 이미 준비된 레지스터를 사용한다. 두 번째부터는 호출자 쪽 경로를 선택한 뒤 해당 경로의 실행량을 더한다. [진단용 계수](compiler/backend/wasm/arm_counts.mbt)는 첫 회·후속 회와 분기별로 실제 완료한 명령 수를 사용한다. 가능한 길이를 20개 이내로 표현할 수 없으면 길이별 계수만 생략한다.
+- [IR 검사](compiler/optimize/float_cycle_wbtest.mbt)는 분기 합류와 길이가 다른 두 호출자 경로를 검사한다. [실행 검사](../lib/tests/pulmu-replay.mjs)의 `a weighted CALL leaves`와 `a weighted two-page caller`는 바로 종료하는 경우, 여러 번 돈 뒤 종료하는 경우, 짧은 예산과 계수의 합을 확인한다. [A01 재생](PROGRESS.md#commit-at-ret-294)은 동일한 CALL 진입점과 메모리 입력으로 `--cycle-baseline ranges`와 `--cycle-baseline retry`를 따로 비교한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
