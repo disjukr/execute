@@ -4,7 +4,7 @@ import test from "node:test";
 import {assemble} from "../pulmu/bench/cycle.mjs";
 import {nameEntry} from "./sample-pulmu-v8.mjs";
 import {countedOperations} from "./pulmu-cycle-ops.mjs";
-import {disassembly,attachTicks,classify} from "./report-pulmu-v8.mjs";
+import {disassembly,attachTicks,classify,directSites} from "./report-pulmu-v8.mjs";
 
 test("diagnostic names preserve module behavior and follow the exported function index",()=>{
   const bytes=assemble('(module (func $aux) (func (export "f") (result i32) i32.const 5))');
@@ -49,6 +49,44 @@ test("private role counts follow the call receipt through helpers and a public w
   bytes[bytes.length-1]=0;
   bytes[bytes.length-2]=2;
   assert.throws(()=>nameEntry(bytes,"x","consumer"),/one uninstrumented/);
+});
+
+test("Memory64 probes distinguish a frame slot from a guest access at the same displacement",()=>{
+  const bytes=assemble(`(module (memory i64 1)
+    (func (export "f") (param i64) (result i64)
+      local.get 0 i64.const 91 i64.store offset=32
+      local.get 0 i64.load offset=32))`);
+  const probe=countedOperations(bytes,0,true);
+  const instance=new WebAssembly.Instance(probe.module);
+  for(const base of [0n,4096n])assert.equal(instance.exports.f(base),91n);
+  const {loads,stores,frameLoads,frameStores}=probe.sample(instance).entry;
+  assert.deepEqual([loads,stores,frameLoads,frameStores],[2,2,1,1]);
+  assert.throws(()=>instance.exports.f(-16n),WebAssembly.RuntimeError);
+  assert.equal(probe.sample(instance).entry.frameStores,0);
+});
+
+test("a private call requires a local target and an internal relocation at the same source",()=>{
+  const wasm=assemble('(module (func $leaf) (func (export "f") call $leaf))');
+  const code=`--- WebAssembly code ---
+name: pulmuCycle_site
+index: 1
+compiler: TurboFan
+Instructions (size = 8)
+0000000000012000     0  50            push rax
+0000000000012001     1  e800000000    call 0000000000013000
+0000000000012006     6  c3            retl
+
+Source positions:
+ pc offset position
+ 0 1
+
+RelocInfo (size = 1)
+0000000000012002  internal wasm call
+--- End code ---`;
+  const read=src=>directSites(wasm,1,disassembly(src,"pulmuCycle_site",1)[0]);
+  assert.deepEqual(read(code),[{source:1,target:0,offset:1,stackReads:0,stackWrites:0,pushes:1,setup:1}]);
+  assert.deepEqual(read(code.replace("internal wasm call","wasm stub call")),[]);
+  assert.deepEqual(read(code.replace(" 0 1"," 0 1\n 1 0")),[]);
 });
 
 test("a paired baseline can keep its second export and count only the selected branch",()=>{

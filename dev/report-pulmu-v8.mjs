@@ -84,7 +84,17 @@ export function disassembly(text,label,index) {
       const at=/^\s*([a-f0-9]+)\s+(\d+)(?:\s+statement)?\s*$/i.exec(line);
       if (at) sources.set(parseInt(at[1],16),Number(at[2]));
     }
-    for (const row of rows) row.wasm=sources.get(row.offset);
+    // On x64 V8 records the displacement byte of a near call.
+    // Ignore stub calls and unrelated numeric targets.
+    const localCalls=new Set();
+    for(const line of body.split("RelocInfo")[1]?.split("\n")??[]) {
+      const at=/^\s*(?:0x)?([a-f0-9]+)\s+internal wasm call\s*$/i.exec(line);
+      if(at)localCalls.add(parseInt(at[1],16)-origin-1);
+    }
+    for (const row of rows) {
+      row.wasm=sources.get(row.offset);
+      if (row.op==="call" && row.size===5 && localCalls.has(row.offset)) row.internal=true;
+    }
     tiers.push({label,compiler,bytes,slots,origin,rows,blocks:blocks(rows,bytes,protectedOffsets)});
   }
   check(tiers.length,"No V8 disassembly for "+label);
@@ -162,6 +172,58 @@ export async function attachTicks(tiers,lines) {
   return [...samples.values()];
 }
 
+// V8 source positions are relative to the beginning of the Wasm
+// body (including its local declarations). A call position can point
+// at the first argument move. Require one internal relocation before
+// the next source position or branch in that same basic block.
+export function directSites(bytes,index,tier) {
+  const first=WebAssembly.Module.imports(new WebAssembly.Module(bytes)).filter(t=>t.kind==="function").length;
+  let pos=8;
+  function word() {
+    let value=0;
+    for(let shift=0;shift<35 && pos<bytes.length;shift+=7) {
+      const c=bytes[pos++];
+      value+=(c&127)*2**shift;
+      if(c<128)return value;
+    }
+    throw Error("Invalid Wasm word");
+  }
+  function body() {
+    while(pos<bytes.length) {
+      const section=bytes[pos++],length=word(),end=pos+length;
+      if(section===10) {
+        const count=word();
+        for(let i=0;i<count;i++) {
+          const size=word();
+          if(i+first===index)return {start:pos,end:pos+size};
+          pos+=size;
+        }
+      }
+      pos=end;
+    }
+    throw Error("Unknown Wasm function index");
+  }
+  const {start,end}=body(),sites=[];
+  for(const {ops} of tier.blocks) {
+    for(let i=0;i<ops.length;i++) {
+      const source=ops[i].wasm;
+      if(source===undefined || start+source>=end || bytes[start+source]!==0x10)continue;
+      pos=start+source+1;
+      const target=word();
+      if(target<first || pos>end)continue;
+      let j=i;
+      while(j+1<ops.length && ops[j+1].wasm===undefined)++j;
+      const sequence=ops.slice(i,j+1),calls=sequence.filter(r=>r.op==="call");
+      if(calls.length!==1 || !calls[0].internal)continue;
+      const before=sequence.slice(0,sequence.indexOf(calls[0]));
+      const {stackReads,stackWrites}=classify(before);
+      sites.push({source,target,offset:calls[0].offset,stackReads,stackWrites,
+        pushes:before.filter(r=>r.op==="push").length,setup:before.length});
+    }
+  }
+  return sites;
+}
+
 export async function reportV8(dir,proof) {
   const path=file=>join(dir,file);
   const text=readFileSync(path("v8.txt"),"utf8");
@@ -169,7 +231,10 @@ export async function reportV8(dir,proof) {
     check(/^pulmuCycle_\w+$/.test(label),"Unexpected V8 function name");
     const wasm=readFileSync(path("wasm/"+label.slice("pulmuCycle_".length)+".wasm"));
     check(createHash("sha256").update(wasm).digest("hex")===sha256,"Wasm identity mismatch");
-    return {label,index,sha256,done,tiers:disassembly(text,label,index)};
+    const tiers=disassembly(text,label,index);
+    const optimized=tiers.findLast(t=>t.compiler==="TurboFan");
+    const calls=optimized && directSites(wasm,index,optimized);
+    return {label,index,sha256,done,tiers,...(calls?.length && {directSites:calls})};
   });
   const lines=createInterface({input:createReadStream(path("profile.log")),crlfDelay:Infinity});
   const helpers=await attachTicks(functions.flatMap(fn=>fn.tiers),lines);

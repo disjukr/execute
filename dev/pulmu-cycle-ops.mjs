@@ -4,6 +4,7 @@
 // defined here and imports executed in the adapter are separate costs.
 import {assemble,directMemory} from "../pulmu/bench/cycle.mjs";
 import {disassemble} from "../pulmu/bench/costs.mjs";
+import {FRAME_BYTES} from "../pulmu/runtime/js/flat.mjs";
 import {sameState} from "../pulmu/bench/replay.mjs";
 
 function classify(op,line) {
@@ -27,7 +28,7 @@ function classify(op,line) {
 // Use extra mutable globals, not the guest arena or an extra import.
 // Even a branch with its condition and results on the operand stack
 // can be counted before it runs. The probe leaves that stack intact.
-export function countedOperations(bytes,ordinal) {
+export function countedOperations(bytes,ordinal,frame=false) {
   const fields=new Map(),declared={entry:{},helpers:{}},locals={};
   let group,index=0;
   const code=disassemble(bytes).map(line=>{
@@ -46,10 +47,28 @@ export function countedOperations(bytes,ordinal) {
     declared[group][key]=(declared[group][key]??0)+1;
     const name="measured_"+group+"_"+key;
     fields.set(name,[group,key]);
-    return "global.get $"+name+"\ni64.const 1\ni64.add\nglobal.set $"+name+"\n"+line;
+    const tally="global.get $"+name+"\ni64.const 1\ni64.add\nglobal.set $"+name+"\n";
+    // The replay frame starts at zero. Classify an actual full-width
+    // Memory64 access by its entire effective range. Preserve operands
+    // and the original, potentially trapping, load or store.
+    if (frame && (op==="i64.load" || op==="i64.store")) {
+      const offset=Number(/\boffset=(\d+)/.exec(line)?.[1]??0);
+      if (offset<=FRAME_BYTES-8) {
+        const store=op==="i64.store",field=store?"frameStores":"frameLoads";
+        const counter="measured_"+group+"_"+field;
+        fields.set(counter,[group,field]);
+        return tally+(store?"global.set $savedValue\n":"")+"global.set $savedAddress\n"+
+          "global.get $"+counter+"\nglobal.get $savedAddress\ni64.const "+(FRAME_BYTES-8-offset)+
+          "\ni64.le_u\ni64.extend_i32_u\ni64.add\nglobal.set $"+counter+
+          "\nglobal.get $savedAddress\n"+(store?"global.get $savedValue\n":"")+line;
+      }
+    }
+    return tally+line;
   });
   const globals=[...fields.keys()].map(name=>
     '(global $'+name+' (export "'+name+'") (mut i64) (i64.const 0))');
+  if(frame)globals.push("(global $savedAddress (mut i64) (i64.const 0))",
+    "(global $savedValue (mut i64) (i64.const 0))");
   const body=assemble(code.join("\n").slice(0,-1)+"\n"+globals.join("\n")+")");
   function sample(instance) {
     const result={entry:{},helpers:{}};
@@ -64,7 +83,7 @@ export function countedOperations(bytes,ordinal) {
 }
 
 export function countBody({module,part,wide,mode,windows,head,callGroup},bytes,bind,ordinal) {
-  const probe=countedOperations(bytes,ordinal);
+  const probe=countedOperations(bytes,ordinal,!!callGroup);
   const cpu=directMemory(module,part,wide,mode,undefined,{dispatch:!!callGroup});
   const instance=new WebAssembly.Instance(probe.module,{env:cpu.env});
   const f=bind(cpu,instance);
