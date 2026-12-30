@@ -17,3 +17,14 @@ and the runtime compares the full fetch window before installation.
 Memory64 frame as the other tiers. If a page is missing, has changed or is
 still loading, [Tier 0](../tier0/README.md) and [the JIT](../tier1/README.md)
 can continue. A page key alone never authorizes a translation.
+
+**Selection profiles.** With `tier2: "auto"`, [selection history](profile/selection.mjs)
+uses a separate namespace in the existing IndexedDB profile store. It
+records both successful and failed Tier 2 trials, their costs and the
+relative code locations. The [registry](../runtime/js/pages.mjs) checks
+the image, compiler, memory configuration and executable windows.
+A later CPU can prioritize a paid trial or postpone a losing one when
+the observed path matches. A changed branch distribution can trigger
+a new evaluation. These records contain no compiled modules, absolute
+addresses or CPU frames. Normal installation and runtime checks still
+apply. The same policy works when storage is unavailable.

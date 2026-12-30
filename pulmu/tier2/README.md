@@ -77,7 +77,23 @@ groups of slower windows. Without enough matched windows it makes
 no timing decision. After restoring a baseline, the dispatcher
 can nominate the same entry once more if a different destination
 meets the stability and cost thresholds. It cannot nominate the
-losing transfer again. This history stays local to the running CPU.
+losing transfer again. The `paths` policy keeps this history on the CPU.
+
+The experimental `auto` policy (`tier2: "auto"`) first [prices a
+promotion](promotion/budget.mjs) against the live code and remaining
+visits. A worker uses the [lifted blocks](specialize/selection.mbt)
+to decide which additional proof to attempt within that budget. It can
+choose a PE32 call cycle, a return boundary, an AMD64 loop window or
+the ordinary path. If the expected savings fall short, Tier 1 keeps
+running. The CPU checks the worker's `pulmu:passes` result, code pages
+and entry owners before replacing a link.
+
+[Execution feedback](promotion/feedback.mjs) can restore a lost Tier 1
+link when an open prefix repeatedly takes a different first edge. It
+also informs the next nomination and the [file profile](../tier3/README.md).
+An isolated guard exit resumes at the committed PC. All modes retain
+the common frame and use the same instruction budget. The product
+default remains `tier2: true` (`promote`).
 
 The narrower `loop` policy uses sampled Tier 1 crossings
 without per-page promotion counters. The [call loop planner](trace/call_loop.mbt)

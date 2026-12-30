@@ -229,12 +229,23 @@ experiment because tracing changes the dispatch path.
 Available modes include `tier0`, `sync`, `module`, `worker`,
 `loop` (experimental promotion of sampled PE32 call loops only),
 `paths` (experimental private paths on i386 and AMD64),
+`auto` (experimental per-path selection and feedback),
 `promote` (normal automatic Tier 2), `aot` (packs with Tier 1)
 and `full` (packs and automatic Tier 2). For replay comparisons, `profile`
 and `profile-aot` keep automatic promotion and learned profiles enabled.
 Both disable the persistent cache of compiled pages. Only `profile-aot`
 enables packs after the first launch. Pass `--repeat 2` to compare the
-second launches separately from the first.
+second launches separately from the first. For `auto`, the second launch
+can reuse [selection history](tier3/README.md) while the ordinary compiler
+revalidates each new nomination. The four-arm startup comparison uses
+fresh browser profiles and a different launch order in each round.
+
+```sh
+node dev/bench-helltaker.mjs --engine a=worker=build/pulmu-process \
+  --engine b=promote=build/pulmu-process --engine c=paths=build/pulmu-process \
+  --engine d=auto=build/pulmu-process --rounds 4 --out build/puzzle-selection
+```
+
 For compiler contention experiments, append a worker cap to a background
 mode, for example `--engine one=worker@1=build/pulmu-process` and
 `--engine two=worker@2=build/pulmu-process`. Guest CPU pressure and the
@@ -475,6 +486,23 @@ build supports call loops. Each entry contains the public head in hex,
 the Wasm size in bytes, and the page time in milliseconds when the notice
 arrived. A missing promotion stays in the results with an empty array.
 Use a separate trace to check how much code actually ran in that loop.
+
+For a four-way comparison use the same build with `worker`, `promote`,
+`paths` and `auto`, labeled A through D. Launch in the orders ABDC, BCAD,
+CDBA and DACB with a new profile each time. Pass the 16 `tm.json` paths
+in that order to `node dev/compare-trackmania.mjs --selection`. The first
+comparison is the default `promote` versus `auto`. To check reuse separately,
+add `--tm-reuse-choices` to a fixed-step `--tm-engine auto` round trip.
+The driver verifies a training run and another launch on the same origin
+with selection profiles and no cached modules or packs.
+
+On a [recorded cycle](../dev/bench-pulmu-cycle.mjs), use `--auto-passes`
+to hold the path fixed and let the worker select its transformations.
+Add `--compare-runtime DIR --auto-baseline` to send the same request to
+two compilers. Run `--count-auto --rounds 0 --warmup 0 --check-cuts`
+separately to check completed fast iterations and precise recovery.
+During a detailed game run, `functionCommits` counts completed fast
+iterations even when the same body also handles precise execution.
 
 To measure an earlier competing path, add `--early-body ID`. Choose
 the earlier callee's Tier 1 `bodyId` on the same thread in the profile.
