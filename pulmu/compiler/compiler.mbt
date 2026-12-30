@@ -247,6 +247,7 @@ pub fn compile(
   plan_region : Bool,
   split_repair : Bool,
   path_kind : Int32,
+  experiments : Int32,
 ) -> Int32 {
   template_cache.variants.clear()
   let measure = observe_compile.val
@@ -551,6 +552,7 @@ pub fn compile(
       fold_region=private_path && (path_kind & 1024) != 0,
       prune_stores=private_path && (path_kind & 2048) != 0,
       array_walks=(path_kind & 4096) != 0,
+      byte_fills=(experiments & 1) != 0,
       loop_bodies=if tier == 2 { (path_kind >> 17) & 127 } else { 0 },
       // Older cycle passes require a verified primary chain.
       // Region mode can reconstruct its own from a closed weighted CFG.

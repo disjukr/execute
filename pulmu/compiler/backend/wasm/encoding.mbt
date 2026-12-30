@@ -15,6 +15,7 @@ priv struct Code {
   mut sparse : FixedArray[Int32]?
   shared : Bool
   versioned : Bool
+  byte_fills : Bool
   paged : Bool
   epoch_global : Bool
   mut leased : Bool
@@ -83,6 +84,7 @@ fn Code::new(
   compact~ : Bool = false,
   shared~ : Bool = false,
   versioned~ : Bool = false,
+  byte_fills~ : Bool = false,
   paged~ : Bool = false,
   epoch_global~ : Bool = false,
   leased~ : Bool = false,
@@ -98,6 +100,7 @@ fn Code::new(
     sparse: None,
     shared,
     versioned,
+    byte_fills,
     paged,
     epoch_global,
     leased,

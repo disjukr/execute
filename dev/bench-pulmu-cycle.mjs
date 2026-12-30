@@ -18,7 +18,7 @@ import {countCycleMappings} from "../pulmu/bench/mapping-probes.mjs";
 const {values,positionals}=parseArgs({allowPositionals:true,options:{
   ...Object.fromEntries(["runtime","compare-runtime","loop-baseline","loop-pass","loop-profile","call-loop","page-loop","page-call","leaf-site","caller-entry","callee-entry","nested-entry","lengths","fixed-lengths","limit","memory","rounds",
     "repeats","warmup","out","save-wasm","calculation","native","profile-v8","v8-ms"].map(key=>[key,{type:"string"}])),costs:{type:"boolean"},
-  widths:{type:"boolean"},boundaries:{type:"boolean"},"array-walks":{type:"boolean"},"loop-bodies":{type:"boolean"},"shared-loop":{type:"boolean"},"loop-window":{type:"boolean"},"count-loops":{type:"boolean"},"frame-cells":{type:"boolean"},
+  widths:{type:"boolean"},boundaries:{type:"boolean"},"byte-fills":{type:"boolean"},"array-walks":{type:"boolean"},"loop-bodies":{type:"boolean"},"shared-loop":{type:"boolean"},"loop-window":{type:"boolean"},"count-loops":{type:"boolean"},"frame-cells":{type:"boolean"},
   "defer-tags":{type:"boolean"},"check-cuts":{type:"boolean"},"float-arms":{type:"boolean"},
   "float-functions":{type:"boolean"},"count-functions":{type:"boolean"},"inline-functions":{type:"boolean"},
   "local-functions":{type:"boolean"},"retry-functions":{type:"boolean"},"spine-functions":{type:"boolean"},
@@ -26,7 +26,7 @@ const {values,positionals}=parseArgs({allowPositionals:true,options:{
   "inline-baseline":{type:"boolean"},"local-baseline":{type:"boolean"},slots:{type:"boolean"},"count-mappings":{type:"boolean"},help:{type:"boolean"},
 }});
 if (values.help) {
-  console.log("node dev/bench-pulmu-cycle.mjs --runtime DIR [--compare-runtime DIR] [--array-walks | --loop-bodies | --count-loops] [--shared-loop | --loop-window] [--loop-pass fields|carry|slp|slp-carry] [--loop-baseline private|shared|window|fields|carry|slp|slp-carry] [--float-arms | --float-functions | --inline-functions | --local-functions | --retry-functions | --spine-functions | --cycle-pass "+pulmuCyclePasses.join("|")+"] [--inline-baseline | --local-baseline | --cycle-baseline MODE] [--count-functions] [--frame-cells] [--defer-tags] [--check-cuts] --lengths N[,N...] [--fixed-lengths N[,N...]] "+
+  console.log("node dev/bench-pulmu-cycle.mjs --runtime DIR [--compare-runtime DIR] [--byte-fills | --array-walks | --loop-bodies | --count-loops] [--shared-loop | --loop-window] [--loop-pass fields|carry|slp|slp-carry] [--loop-baseline private|shared|window|fields|carry|slp|slp-carry] [--float-arms | --float-functions | --inline-functions | --local-functions | --retry-functions | --spine-functions | --cycle-pass "+pulmuCyclePasses.join("|")+"] [--inline-baseline | --local-baseline | --cycle-baseline MODE] [--count-functions] [--frame-cells] [--defer-tags] [--check-cuts] --lengths N[,N...] [--fixed-lengths N[,N...]] "+
     "[--loop-profile FILE --call-loop HEAD,SITE | --caller-entry BLOCK,CALLEE,RETURN | --callee-entry CALLEE,RETURN | --nested-entry HEAD,INNER,RETURN,LATCH|LATCH,HEAD,INNER,RETURN | --page-loop HEAD [--loop-profile FILE] | --page-call HEAD,RET[,RET...] [--loop-profile FILE --leaf-site PC]] [--calculation plane|triangle|vector|sweep|bounds|scan|stereo|fill] [--native EXE] [--costs | --boundaries | --widths] [--limit TRIPS] [--memory exclusive|shared|checked] "+
     "[--rounds N] [--warmup N] [--repeats N] [--out FILE] [--slots] [--count-mappings] [--save-wasm NEW_DIR] RECORDING\n"+
     "Use --cycle-baseline retry with a weighted caller or match --cycle-pass when comparing two runtimes.\n"+
@@ -51,7 +51,7 @@ if (values.help) {
     groups=recordedLoop(read(values["loop-profile"]),...pcs.map(BigInt));
   }
   const candidate=values["compare-runtime"] ? recordingCompiler(values["compare-runtime"]) :
-    values["float-functions"] || values["inline-functions"] || values["local-functions"] || values["retry-functions"] || values["spine-functions"] || values["cycle-pass"] || values["count-functions"] || values["loop-pass"] || values["loop-window"] || values["shared-loop"] || values["count-loops"] || values["loop-bodies"] || values["array-walks"] || values["frame-cells"] || values["float-arms"] || values["defer-tags"] ? {module,sha256} : undefined;
+    values["float-functions"] || values["inline-functions"] || values["local-functions"] || values["retry-functions"] || values["spine-functions"] || values["cycle-pass"] || values["count-functions"] || values["loop-pass"] || values["loop-window"] || values["shared-loop"] || values["count-loops"] || values["loop-bodies"] || values["byte-fills"] || values["array-walks"] || values["frame-cells"] || values["float-arms"] || values["defer-tags"] ? {module,sha256} : undefined;
   const options={groups,pageProfile,leafProfile,leafSite,compare:candidate?.module,lengths:values.lengths?.split(",").map(Number),mode:values.memory};
   if (values["fixed-lengths"]!==undefined) options.fixedLengths=values["fixed-lengths"].split(",").map(Number);
   if (values["loop-baseline"]!==undefined)
@@ -82,6 +82,7 @@ if (values.help) {
     if (!["fields","carry","slp","slp-carry"].includes(values["loop-pass"])) throw Error("Unknown loop pass");
     options.loopBodies=(values["count-loops"]?"count-":"")+values["loop-pass"];
   }
+  if (values["byte-fills"]) options.byteFills=true;
   if (values["array-walks"]) options.arrayWalks=true;
   if (values["frame-cells"]) options.frameCells=true;
   if (values["float-arms"]) options.floatArms=true;

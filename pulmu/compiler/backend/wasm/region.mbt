@@ -414,6 +414,27 @@ fn Code::step(
       self.release()
     }
   }
+  let fill = if self.byte_fills &&
+    count == 1 &&
+    step.branches &&
+    self.paged &&
+    !field_access &&
+    !grouped_stores &&
+    saved < 0 &&
+    move_to is None &&
+    cycle is None &&
+    flags is None &&
+    deferred is None &&
+    !private_group &&
+    !owned &&
+    !self.held &&
+    (!self.shared || self.versioned) &&
+    byte_fill_width(step) is Some(bits) &&
+    !(self.aliases is Some(ids) && ids[step.stores[0].address - @ir.SLOTS] != 0) {
+    Some(bits)
+  } else {
+    None
+  }
   if remember_store && !step.stores.is_empty() {
     self.value(step.stores[0].address)
     self.set(SAVED_PTR)
@@ -480,7 +501,8 @@ fn Code::step(
         self.store(store)
       }
     }
-    if !private_group &&
+    if fill is None &&
+      !private_group &&
       self.shared &&
       !step.stores.is_empty() &&
       (!self.batch || step.barrier) {
@@ -560,6 +582,14 @@ fn Code::step(
     !grouped_stores &&
     saved < 0 &&
     !step.stores.is_empty() {
+    // Keep the original writer stripe until all bytes are visible.
+    // A code alias ends the batch at the first ordinary byte.
+    if fill is Some(bits) {
+      self.fill_tail(step, bits)
+      if self.shared && !self.batch {
+        self.release()
+      }
+    }
     self.check_alias(depth)
   }
 }
@@ -752,6 +782,7 @@ pub fn emit(
   fold_region~ : Bool = false,
   prune_stores~ : Bool = false,
   array_walks~ : Bool = false,
+  byte_fills~ : Bool = false,
   loop_bodies~ : Int32 = 0,
   float_functions~ : Int32 = 0,
   function_pages~ : Map[UInt64, @ir.Image]? = None,
@@ -1066,6 +1097,7 @@ pub fn emit(
       ),
     shared~,
     versioned~,
+    byte_fills~,
     paged~,
     relocate~,
     short_access~,

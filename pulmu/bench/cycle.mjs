@@ -539,7 +539,7 @@ export function compareCycles(rows,windows,{rounds,repeats,warmup}) {
 }
 
 export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode="exclusive",limit=128,rounds=12,repeats=32,warmup=16,
-  extra,costs,save,inspect,probe,compare,arrayWalks=false,frameCells=false,deferTags=false,loopBodies=false,loopBaseline=false,fixedLengths,pageProfile,leafProfile,leafSite,floatArms=false,fpFunctions=false,inlineBaseline=false,callerEntry,calleeEntry,nestedEntry,checkpoints=false}={}) {
+  extra,costs,save,inspect,probe,compare,arrayWalks=false,byteFills=false,frameCells=false,deferTags=false,loopBodies=false,loopBaseline=false,fixedLengths,pageProfile,leafProfile,leafSite,floatArms=false,fpFunctions=false,inlineBaseline=false,callerEntry,calleeEntry,nestedEntry,checkpoints=false}={}) {
   check(fixedLengths===undefined || (groups && Array.isArray(fixedLengths) && fixedLengths.length>0 &&
     fixedLengths.every(n=>Number.isSafeInteger(n) && n>=1 && n<=512)),"Expected fixed lengths on a call loop");
   check(!(frameCells || deferTags) || (compare && pageLoop===undefined && (!pageCall || leafProfile)),
@@ -567,6 +567,7 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
   check(!String(loopBodies).startsWith("count") || (!rounds && !warmup),"Count loop commits separately from timing");
   check(!loopBaseline || (loopBodies && [true,"shared","window","fields","carry","slp","slp-carry"].includes(loopBaseline)),"Unknown baseline loop body");
   check(!loopBodies || (compare && pageLoop!==undefined && !arrayWalks),"Compare loop bodies on a single page loop");
+  check(!byteFills || (compare && pageLoop!==undefined),"Compare byte fills on a single page loop");
   check(!arrayWalks || (compare && pageLoop!==undefined),"Compare array walks on a single page loop");
   // A diagnostic pass comparison can use the same materialized
   // compiler, execution module and snapshots. Its saved modules are
@@ -630,6 +631,7 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
   // For state comparisons use the same measured arms on both sides.
   // With both switches, isolate the tag proof on top of fixed cells.
   const passes=candidate=>({
+    byteFills:candidate && byteFills,
     loopBodies:candidate ? loopBodies : loopBaseline,
     fpFunctions:candidate ? fpFunctions : inlineBaseline,
     floatArms:floatArms && (candidate || frameCells || deferTags),
