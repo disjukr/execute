@@ -690,6 +690,11 @@ node dev/bench-pulmu-calls.mjs --runtime DIR --abi live --prepared --leaf-only -
 - `auto-lazy`와 `auto-lazy-share`, 재생의 `--abi adaptive,lazy --check-cuts`로 비교한다. 실험 규약과 기존 adaptive의 변형 선택·설치·복원 기준은 같다. `flagRecipes`와 `recoveryOps`는 생성한 피호출자 복원식 개수와 상수·매개변수를 제외한 식 내부 노드 수다. 정상 경로의 동적 연산 수는 V8 진단과 별도로 구분한다.
 - `private body flag`는 i386·AMD64 양쪽에서 두 호출자의 양 갈래와 합류, 역방향 분기, 반환 직전 새 정의, 부분 쓰기, 0회 시프트와 중간 페이지 오류를 검사한다. 공개 진입과 호출 전후 예산을 잘라서 CPU 전체·메모리·재개 결과를 확인한다. `region_ssa_wbtest`는 외부로 열린 분기와 가드가 읽는 비트를 대조한다.
 
+### 정상 실행에서 분리한 플래그 복구 함수
+
+- `auto-cold`, `auto-cold-share`, 재생 `--abi lazy,cold --check-cuts`. [복구 함수](compiler/backend/wasm/call_recovery.mbt)가 같은 본문에서 나온 복원식을 모은다. 지연 상태가 원래 프레임 또는 즉시 계산에 해당하거나 호출자가 복원할 번호면 헬퍼로 들어가지 않는다. 본문 내부의 복원식이면 프레임·번호·필요한 피연산자만 보낸다.
+- 내부 서명을 통해 넘어가는 플래그, 코드 주소 의존성이 있는 식은 기존 복구 경로에 남긴다. `flagHelpers`는 모듈에서 분리한 함수 수다. 외부 진입 형식과 CALL·RET의 상태 이전은 같다. `private body flag`는 두 출력에서 같은 중단·재개를 비교하고 실제 분리 여부를 검사한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
