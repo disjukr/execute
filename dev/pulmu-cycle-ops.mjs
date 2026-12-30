@@ -3,7 +3,7 @@
 // Instrumented modules run only on the checked replay snapshots. Helpers
 // defined here and imports executed in the adapter are separate costs.
 import {assemble,directMemory} from "../pulmu/bench/cycle.mjs";
-import {disassemble} from "../pulmu/bench/costs.mjs";
+import {binary32Check,disassemble} from "../pulmu/bench/costs.mjs";
 import {FRAME_BYTES} from "../pulmu/runtime/js/flat.mjs";
 import {sameState} from "../pulmu/bench/replay.mjs";
 
@@ -31,7 +31,7 @@ function classify(op,line) {
 export function countedOperations(bytes,ordinal,frame=false) {
   const fields=new Map(),declared={entry:{},helpers:{}},locals={};
   let group,index=0;
-  const code=disassemble(bytes).map(line=>{
+  const code=disassemble(bytes).map((line,i,source)=>{
     if (line.startsWith("(func ")) {
       const chosen=ordinal===undefined ? line.startsWith("(func $f ") : index===ordinal;
       group=chosen?"entry":"helpers";
@@ -42,7 +42,7 @@ export function countedOperations(bytes,ordinal,frame=false) {
       for (const [,t] of line.matchAll(/\(local \$\S+ (\w+)\)/g)) locals[t]=(locals[t]??0)+1;
     }
     const op=line.split(/[ )]/,1)[0];
-    const key=classify(op,line);
+    const key=classify(op,line)??binary32Check(source,i);
     if (!key) return line;
     declared[group][key]=(declared[group][key]??0)+1;
     const name="measured_"+group+"_"+key;

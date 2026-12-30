@@ -87,9 +87,30 @@ function movesLikeSlowAccess(code,i) {
   return /^call \$f\d+$/.test(code[i+4]);
 }
 
+// Match fp_normal and the inclusive leaf_inputs interval. The lower bound is
+// exclusive of the smallest normal for products and quotients. The
+// range variant narrows one or both ends for downstream operations.
+// A stack span or a 64-bit exponent check must not count as binary32.
+export function binary32Check(code,i) {
+  if (code[i]!=="i64.ge_u" && code[i]!=="i64.gt_u" || code[i-2]!=="i64.sub" ||
+      code[i-5]!=="i64.and" || code[i-6]!=="i64.const 2147483647" ||
+      !/^local\.tee /.test(code[i-4]) ||
+      !/^i64\.const \d+$/.test(code[i-3]) || !/^i64\.const \d+$/.test(code[i-1])) return;
+  const lower=Number(code[i-3].slice(10));
+  const inclusive=code[i]==="i64.gt_u";
+  const width=Number(code[i-1].slice(10))+Number(inclusive);
+  if (lower<0x800000 || !width || lower+width>0x7f800000) return;
+  if (inclusive) return "f32LeafInputs";
+  if (lower===0x800001 && width===0x7effffff) return "f32ProductChecks";
+  if (lower===0x800000 && width===0x7f000000) return "f32NormalChecks";
+  return "f32RangeChecks";
+}
+
 function controlGroup(code,i) {
   const before=code.slice(Math.max(i-6,0),i).join(" ");
-  if (/213070643[12] i64.ge_u/.test(before)) return "normal";
+  if (binary32Check(code,i-1) ||
+      code[i-1]==="i32.and" && code[i-2]==="i32.eqz" &&
+      code[i-3]==="i64.eqz" && binary32Check(code,i-5)) return "normal";
   if (/i64.const 32 i64.and i64.eqz i32.or$/.test(before) ||
       /i64.const (\d+) i64.and i64.const \1 i64.ne$/.test(before)) return "numeric";
   if (/^br_if \$B\d+$/.test(code[i]) && code[i-1]==="i64.eqz" &&
