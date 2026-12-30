@@ -646,6 +646,11 @@ node dev/bench-pulmu-calls.mjs --runtime DIR --abi live --prepared --leaf-only -
 - `auto-exit`, `auto-exit-share`, `--abi budget,exit --check-cuts`로 검증한다. 피호출자가 돌려준 PC와 정지 사유를 발신자가 검사한다. 정상 호출 사슬에서는 제어 상태의 프레임 왕복을 줄이고 독립 진입, 잘못된 복귀지, 짧은 예산, 세대 불일치와 오류에서는 실제 이탈 상태를 확정한다. 메모리·부동소수점 가드가 관측하는 후속 진입 PC는 프레임에 남긴다.
 - `private exits`는 일반 소비자와 메모리 소비자가 같은 함수를 공유할 때의 PC 전달, 오류, 지연 플래그와 중단을 대조한다. `live senders`, `live call groups`는 양쪽 게스트 폭에서 워커 설치와 무효화를 포함한다. `--share-with`와 `--abi dispatch,call,return,budget,exit`를 함께 주면 같은 인스턴스 안에서 두 호출자를 교대로 검사한다. 디스패처를 경유해야 하는 준비된 실행도 각자의 반환지와 후속 PC를 확인한다.
 
+### V8 CALL 직전 저장과 복귀 직후 재읽기
+
+- `dev/report-pulmu-v8.mjs`의 `directSites`는 TurboFan x64에서 같은 Wasm call 소스와 V8 내부 재배치가 만나는 위치를 찾는다. `registerMoves`와 `savedReloads`에서 준비 구간 GPR 이동 수와 확인된 저장·재읽기 쌍의 오프셋·슬롯·레지스터를 볼 수 있다. 슬롯 수는 동적 비용이 아니다.
+- `node --test dev/report-pulmu-v8.test.mjs`로 이전 소스에서 저장한 값, 중첩 쓰기, 분기, 너비 변경, 반복 읽기, 스택을 읽는 push와 다른 호출 위치를 검사한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
