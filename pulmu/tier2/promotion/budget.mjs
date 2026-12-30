@@ -2,6 +2,27 @@
 import { pulmuPassRequest } from "../specialize/function-options.mjs";
 import { transferCredit } from "../trace/demand.mjs";
 
+// A shared callee can return to many callers. Its RET counter can
+// have no winner even when a specific caller, destination and next
+// block are all hot. Price the work conservatively using the weakest
+// of the three. No target or successor is added to the worker input.
+function continuationShare(roots,rows,visits,callee) {
+  const [head,to]=roots;
+  const first=rows.get(head);
+  if (!callee || roots.length<3 || !(first?.word & (1<<28)) || !first.size ||
+      first.visits<visits || !(rows.get(to)?.visits>=visits)) return 0;
+  for (const site of roots) {
+    if (site===head || site===to) continue;
+    // A near CALL consumes at least five bytes. Reject unrelated
+    // labels before touching the code window. PE32 wraps after EIP.
+    const distance=Number(site-head)>>>0;
+    if (distance<first.size+4 || distance>first.size*15) continue;
+    const count=rows.get(site)?.visits;
+    if (count*4>=visits && callee(site)===to) return Math.min(1,count/visits);
+  }
+  return 0;
+}
+
 // All rates below are ns per completed crossing (per iteration for
 // a single-entry loop). Only the worker can prove a transformation.
 // These priors rank a bounded set of jobs, never relax a guard.
@@ -32,7 +53,7 @@ export class PassDemand {
   // unrelated function in the same module. A RET vote is a clue about
   // useful work inside an existing Tier 1 graph, not a free dispatch.
   choose({longMode,callLoop,internal,path,loop,visits,interval=0,depth=0,
-          rows,roots,incumbent=0,prior}) {
+          rows,roots,incumbent=0,prior,callee}) {
     const request=pulmuPassRequest({longMode,callLoop,hotPath:!!path,loopBody:!!loop,visits});
     if (!request || !roots.length) return;
     const blocks=Math.min(32,roots.length);
@@ -75,13 +96,15 @@ export class PassDemand {
     };
     // Compare one compatible dependency chain against the cheapest
     // region. Do not pay for exploring x87 cycles on ordinary edges.
+    const share=!loop && !longMode && !callLoop && !returns && path ?
+      continuationShare(roots,rows,visits,callee) : 0;
     let chosen;
     if (loop) chosen=additional("loop",4*checks+Math.min(32,weight));
-    else if (!longMode && (callLoop || returns)) {
+    else if (!longMode && (callLoop || returns || share)) {
       const extended=returns>1 || roots.length>16 || !callLoop;
       const work=4*Math.min(24,Math.max(0,checks-(path?.checks ?? 0)))+
         Math.min(64,weight)+23*Math.min(3,returns);
-      chosen=additional(extended?"extended":"bounded",work);
+      chosen=additional(extended?"extended":"bounded",share ? work*share : work);
     }
     if (!chosen && (loop || internal || (adverse && prior.applied==="path"))) return;
     const {price,extra,budget}=chosen ?? {price:ordinary,extra:0,budget:"path"};
@@ -90,7 +113,7 @@ export class PassDemand {
     const savedMs=price.left*(base+extra-incumbent)*1e-6;
     if (!(savedMs>price.costMs)) return;
     const reason=loop ? "repeated-backedge" : internal ? "retained-call" :
-      chosen ? "weighted-return" : "transfer-only";
+      !chosen ? "transfer-only" : share ? "direct-continuation" : "weighted-return";
     const paid=prior?.budget===budget && prior.reason==="trial" &&
       prior.work>=8192 && prior.before>prior.after && prior.after>0 &&
       prior.netMs>0 && (prior.wins ?? 1)>(prior.losses ?? 0);

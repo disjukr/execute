@@ -1656,7 +1656,7 @@ export class PagedCpu {
       bid=(this.#passDemand ??= new PassDemand()).choose({
         longMode:this.#longMode,callLoop,internal,path,visits:crosses,interval,
         roots,rows:evidence,depth:this.#baseline.depth?.() ?? 0,incumbent,
-        prior:this.#prior(chunks.get(origin),site)});
+        callee:site=>this.#callTarget(site,true),prior:this.#prior(chunks.get(origin),site)});
       if (!bid) return;
     }
     const returns = path ? returnLinks(path.selected) : [];
