@@ -689,7 +689,18 @@ fn Code::finish(
   } else {
     0
   }
-  let private_globals = routes + trip_counter.to_int() + arm_count + crossings
+  // The public receipt counts only decoded CALL and RET crossings.
+  // Diagnostic word counters are separate and never enter timed code.
+  let forwards = if crossings > 0 && call_group is Some(g) && g.passes_words() {
+    2
+  } else {
+    0
+  }
+  let private_globals = routes +
+    trip_counter.to_int() +
+    arm_count +
+    crossings +
+    forwards
   if private_globals > 0 {
     let globals = Code::new()
     globals.uint(private_globals)
@@ -703,6 +714,7 @@ fn Code::finish(
     trip_counter.to_int() +
     arm_count +
     crossings +
+    forwards +
     (indexed is Some(_)).to_int() +
     (routes > 0).to_int() +
     polls.to_int()
@@ -736,6 +748,12 @@ fn Code::finish(
     m.op(65 + i)
     m.op(3)
     m.op(globals_count + i)
+  }
+  for i in 0..<forwards {
+    m.op(1)
+    m.op(109 + i)
+    m.op(3)
+    m.op(globals_count + crossings + i)
   }
   let (function, inputs) = self.entry_body(
     indexed is Some(_),

@@ -138,6 +138,9 @@ priv struct CallSignature {
   args : Array[CallLane]
   returns : Array[CallLane]
   kept : Array[Int32]
+  sources : Array[StackWrite]
+  outputs : Array[StackWrite]
+  mut word : StackRead?
   mut delayed : ReturnedFlags?
   mut overwrite : Int32
 }
@@ -161,6 +164,9 @@ fn CallSignature::new(incoming : Int32, outgoing : Int32) -> CallSignature {
     args: [],
     returns: [],
     kept: [],
+    sources: [],
+    outputs: [],
+    word: None,
     delayed: None,
     overwrite: 0,
   }

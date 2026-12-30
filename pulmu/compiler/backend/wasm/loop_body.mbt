@@ -129,7 +129,10 @@ fn Code::loop_spans(
         c.value(reg)
       } else if anchors is Some(inputs) && inputs.get(reg) is Some((parent, d)) {
         c.get(c.slot(@ir.SLOTS + parent))
-        c.mem(0x35, 0, d - spans[parent].low)
+        let offset = d - spans[parent].low
+        if !c.stack_anchor(spans[parent], d, offset, 4) {
+          c.mem(0x35, 0, offset)
+        }
       } else {
         c.value(reg)
       }

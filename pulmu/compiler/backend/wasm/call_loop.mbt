@@ -1,20 +1,43 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-/// Recognize only ESP plus a small signed constant, modulo 2^32. A
+/// Recognize ESP modulo 2^32 or a full RSP plus a small displacement. A
 /// register move, alignment mask or scaled index ends this proof.
-fn stack_delta(nodes : Array[@ir.Node], value : Int32) -> Int32? {
+fn stack_delta(
+  nodes : Array[@ir.Node],
+  value : Int32,
+  wide~ : Bool = false,
+  address~ : Bool = false,
+) -> Int32? {
   let mut id = value
   let mut delta = 0
   while id >= @ir.SLOTS {
     match nodes[id - @ir.SLOTS] {
-      Bin(And, a, b) if b >= @ir.SLOTS &&
+      Bin(And, a, b) if !wide &&
+        b >= @ir.SLOTS &&
         nodes[b - @ir.SLOTS] is Literal(0xffffffffUL) => id = a
       Bin(Add, a, b) if b >= @ir.SLOTS && nodes[b - @ir.SLOTS] is Literal(d) => {
+        if wide && d > 512UL && d < 0xfffffffffffffe00UL {
+          return None
+        }
         delta += d.to_int()
         id = a
       }
+      // A decoded memory displacement precedes its base, while the
+      // lifter puts the SP change from PUSH or RET on the right.
+      Bin(Add, a, b) if address &&
+        a >= @ir.SLOTS &&
+        nodes[a - @ir.SLOTS] is Literal(d) => {
+        if wide && d > 512UL && d < 0xfffffffffffffe00UL {
+          return None
+        }
+        delta += d.to_int()
+        id = b
+      }
       Bin(Sub, a, b) if b >= @ir.SLOTS && nodes[b - @ir.SLOTS] is Literal(d) => {
+        if wide && d > 512UL && d < 0xfffffffffffffe00UL {
+          return None
+        }
         delta -= d.to_int()
         id = a
       }

@@ -7,7 +7,8 @@
 fn CallRole::parameters(role : CallRole) -> Int32 {
   match role {
     Recipient(_) | Consumer => 6
-    Private(sig) => 4 + sig.inputs.length().max(1) + sig.args.length()
+    Private(sig) =>
+      4 + sig.inputs.length().max(1) + sig.args.length() + sig.extra_args()
     _ => 5
   }
 }
@@ -21,6 +22,9 @@ fn Code::call_type(c : Code, sig : CallSignature) -> Unit {
   }
   for lane in sig.args {
     c.op(lane.kind)
+  }
+  for _ in 0..<sig.extra_args() {
+    c.op(0x7e)
   }
   c.uint(1 + sig.scalar_returns() + sig.returns.length())
   for _ in 0..<(1 + sig.scalar_returns()) {
@@ -41,6 +45,12 @@ fn Code::live_inputs(c : Code, sig : CallSignature) -> Unit {
   for i, lane in sig.args {
     c.with_index(0x20, base + i)
     c.unpack_lane(lane, slot => c.set(VALUE + slot))
+  }
+  if sig.word is Some(_) {
+    c.with_index(0x20, base + sig.args.length())
+    c.set(WORD_IN)
+    c.with_index(0x20, base + sig.args.length() + 1)
+    c.set(WORD_VALUE)
   }
   // A short slice or segment guard can precede the first write.
   // This old value is a recovery input only. Initialize it *before*
@@ -70,6 +80,10 @@ fn Code::live_results(c : Code, sig : CallSignature) -> Unit {
     for i in 0..<flags.captures {
       c.get(FLAG_COPY + i)
     }
+  }
+  if !sig.outputs.is_empty() {
+    c.get(WORD_HOST)
+    c.get(WORD_BITS)
   }
   for lane in sig.returns {
     c.pack_lane(lane, slot => c.get(VALUE + slot))
@@ -111,6 +125,7 @@ fn Code::call_arguments(
   sig : CallSignature,
   budget : Int32,
   push : (Int32) -> Unit,
+  word~ : Int32? = None,
 ) -> Unit {
   if sig.inputs.is_empty() {
     c.lit(0UL)
@@ -123,6 +138,22 @@ fn Code::call_arguments(
   }
   for lane in sig.args {
     c.pack_lane(lane, push)
+  }
+  if sig.word is Some(_) {
+    match word {
+      None => {
+        c.lit(0UL)
+        c.lit(0UL)
+      }
+      Some(index) if index < 0 => {
+        c.get(WORD_HOST)
+        c.get(WORD_BITS)
+      }
+      Some(index) => {
+        c.with_index(0x20, index)
+        c.with_index(0x20, index + 1)
+      }
+    }
   }
 }
 
@@ -148,19 +179,24 @@ fn Code::transfer_arguments(
 ) -> Unit {
   let sig = group.signature(destination)
   if destination < 0 {
-    c.call_arguments(sig, FUEL, slot => c.get(VALUE + slot))
+    c.call_arguments(sig, FUEL, slot => c.get(VALUE + slot), word=Some(-1))
   } else {
     let callee = group.signature(-1)
     // An unconsumed result still belongs to the architectural frame.
     c.publish_results(callee, base, Some(sig))
     c.publish_kept(callee, Some(sig))
-    c.call_arguments(sig, FUEL, slot => {
-      if callee.kept.contains(slot) {
-        c.get(VALUE + slot)
-      } else {
-        c.with_index(0x20, base + callee.result_offset(slot))
-      }
-    })
+    c.call_arguments(
+      sig,
+      FUEL,
+      slot => {
+        if callee.kept.contains(slot) {
+          c.get(VALUE + slot)
+        } else {
+          c.with_index(0x20, base + callee.result_offset(slot))
+        }
+      },
+      word=Some(base + callee.scalar_returns() - 2),
+    )
   }
 }
 
@@ -199,14 +235,20 @@ fn Code::call_contract(m : Code, group : CallGroup) -> Unit {
       size += 2 + 2 * (sig.args.length() + sig.returns.length())
     }
   }
+  let words = group.passes_words()
+  if words {
+    size += group.signatures.length() * 2
+  }
   let kept = group.signature(-1).kept
-  if !kept.is_empty() {
+  if words || !kept.is_empty() {
     size += 1 + kept.length()
   }
   m.uint(size)
   m.raw(b"\x09pulmu:abi")
   m.op(
-    if !kept.is_empty() {
+    if words {
+      5
+    } else if !kept.is_empty() {
       4
     } else if typed {
       3
@@ -233,8 +275,17 @@ fn Code::call_contract(m : Code, group : CallGroup) -> Unit {
         }
       }
     }
+    if words {
+      m.op(
+        match sig.word {
+          Some(w) => w.size
+          None => 0
+        },
+      )
+      m.op(if sig.outputs.is_empty() { 0 } else { sig.outputs[0].size })
+    }
   }
-  if !kept.is_empty() {
+  if words || !kept.is_empty() {
     m.op(kept.length())
     for slot in kept {
       m.op(slot)

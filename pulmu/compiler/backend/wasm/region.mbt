@@ -320,7 +320,9 @@ fn Code::step(
         } else {
           None
         }
-        self.move_call(a, bytes, None, ptr + 1, depth, from_stack~)
+        if !self.pop_word(step.pc, a, bytes, ptr + 1, depth) {
+          self.move_call(a, bytes, None, ptr + 1, depth, from_stack~)
+        }
         i = next
         continue
       }
@@ -474,7 +476,7 @@ fn Code::step(
       self.lit(0UL)
       self.set(ALIAS)
       self.op(0x0b)
-    } else {
+    } else if !self.push_word(step.pc, a, store, depth) {
       self.move_call(a, store.bytes, Some(store.value), ALIAS, depth)
     }
   } else if self.shared &&
@@ -817,6 +819,9 @@ pub fn emit(
   if call_group is Some(group) && group.current < 0 {
     if group.mode >= 5 {
       group.plan_values(blocks)
+      if group.mode >= 10 {
+        group.plan_words(blocks, relocate is Some((_, true)))
+      }
     } else if group.mode == 4 {
       group.pick_argument(blocks)
     }
@@ -936,7 +941,11 @@ pub fn emit(
       source,
       cache,
       flat_data=!source.long_mode &&
-        (blocks.length() > 1 || blocks.any(b => b.steps.length() >= 4)),
+        (
+          blocks.length() > 1 ||
+          blocks.any(b => b.steps.length() >= 4) ||
+          (call_group is Some(g) && g.passes_words())
+        ),
     )
   } else {
     (blocks, 0, None)
@@ -1176,13 +1185,15 @@ pub fn emit(
     (!pe32 || !shared || (c.leased && !batch && series is None))
   let group_stores = group_reads && !mapped && series is None
   fn plan_parts() {
-    @specialize.specialize(
+    let result = @specialize.specialize(
       blocks,
       reuse~,
       grouped=short_access,
       group_reads~,
       group_stores~,
     )
+    c.role.separate_words(blocks, result)
+    result
   }
   // A private signature must cover every result before either
   // endpoint is emitted, including a zero-work guard exit.

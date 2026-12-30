@@ -145,7 +145,22 @@ const RANGE_ADDRESS : Int32 = RANGE_ROOM + 1
 const RANGE_FAILED : Int32 = RANGE_ADDRESS + 1
 
 ///|
-const VALUE : Int32 = RANGE_FAILED + 1
+const WORD_HOST : Int32 = RANGE_FAILED + 1
+
+///|
+const WORD_BITS : Int32 = WORD_HOST + 1
+
+///|
+const WORD_IN : Int32 = WORD_BITS + 1
+
+///|
+const WORD_VALUE : Int32 = WORD_IN + 1
+
+///|
+const WORD_PTR : Int32 = WORD_VALUE + 1
+
+///|
+const VALUE : Int32 = WORD_PTR + 1
 
 ///|
 fn Code::value(self : Code, id : Int32) -> Unit {

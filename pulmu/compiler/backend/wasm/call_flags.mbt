@@ -105,7 +105,7 @@ fn CallSignature::scalar_returns(sig : CallSignature) -> Int32 {
     Some(flags) => 1 + flags.captures
     None => 0
   }
-  sig.results.length() + extra
+  sig.results.length() + extra + (if sig.outputs.is_empty() { 0 } else { 2 })
 }
 
 ///|

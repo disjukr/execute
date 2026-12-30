@@ -61,9 +61,12 @@ function link(ctx,baseline,body,origin,trace) {
   const data=directMemory(module,part,wide,mode,undefined,{trace,dispatch:true});
   const {frame,env,engine,epoch}=data;
   const active=new Set(),labels=[];
+  let forwarded;
   const now=performance.now();
   function install({module},pcs,base,opt) {
-    const {f,j}=new WebAssembly.Instance(module,{env}).exports;
+    const {f,j,m,n}=new WebAssembly.Instance(module,{env}).exports;
+    if(opt && m instanceof WebAssembly.Global && n instanceof WebAssembly.Global)
+      forwarded=()=>({arguments:Number(m.value),results:Number(n.value)});
     for(const pc of pcs) {
       if(active.has(pc) && !opt)continue;
       const entry=j??f;
@@ -86,7 +89,7 @@ function link(ctx,baseline,body,origin,trace) {
     return {entries,calls:count("calls"),retired:count("retired"),
       misses:count("misses"),shortBudget:count("shortBudget")};
   }
-  return {...data,scope:undefined,installMs,metrics,
+  return {...data,scope:undefined,installMs,metrics,forwarded,
     run:budget=>engine.runChain(0n,budget,epoch,frame[PC])};
 }
 
@@ -189,7 +192,10 @@ export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,p
   const variants=abi===undefined?[]:abi.split(",");
   check(variants.every(name=>pulmuCallPolicies.indexOf(name)>=4) &&
     new Set(variants).size===variants.length,"Unknown or duplicate private ABI");
-  const groups=[...modes,...variants].map(directCalls=>[directCalls,compile({...job,directCalls})]);
+  const groups=[...modes,...variants].map(directCalls=>{
+    const request={...job,directCalls};
+    return [directCalls,compile(request),request];
+  });
   for(const [name,body] of groups)
     check(body.module && body.starts.length===1+2*callers.length,"Unproved group "+name);
   const entries=groups[0][1].starts;
@@ -208,15 +214,27 @@ export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,p
     check(sharedPcs.length===shared.expected.length && sharedPcs.every((pc,i)=>pc===shared.expected[i]),
       "Different shared call or decoded continuation");
     const suffix=directCalls==="values"?"":directCalls[0].toUpperCase()+directCalls.slice(1);
-    groups.push(["shared"+suffix,body]);
+    groups.push(["shared"+suffix,body,requestShared]);
   }
   const items=[...controls,...groups];
   const rows=[],results=[],checks=[],ready=[];
   const slow=cuts && bind(module,part,wide,0,desc,false,mode);
   const retired=windows.reduce((n,w)=>n+Number(w.budget),0);
-  for(const [name,body] of items) {
+  for(const [name,body,request] of items) {
     const key="group"+name[0].toUpperCase()+name.slice(1);
     const measured=link(ctx,baseline,body,origin,false);
+    // Only the differential run compiles counters. Keep the measured
+    // body and the cuts on the exact same uninstrumented module.
+    let counters;
+    if(cuts && request && pulmuCallPolicies.indexOf(request.directCalls)>=pulmuCallPolicies.indexOf("stack")) {
+      const counted={...request,countPasses:true};
+      const observed=compile(counted);
+      check(observed.module && validPulmuCallResult(counted,observed.module,observed.starts) &&
+        observed.starts.every((pc,i)=>pc===body.starts[i]),"Different audit entries");
+      // The dispatcher deliberately suppresses leaseTags when tracing.
+      // Execute the counted code separately with the real lease policy.
+      counters=link(ctx,baseline,observed,origin,false);
+    }
     const audit=link(ctx,baseline,body,origin,true);
     measured.name=audit.name=key;
     for(const window of windows) {
@@ -225,8 +243,14 @@ export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,p
       check(n===window.budget,key+" @"+window.entry+" stopped after "+n+"/"+window.budget+
         " at "+hex(audit.frame[PC])+" reason "+audit.frame[STOP]);
       sameState({retired:n,frame:audit.frame,pages:audit.pages},window.expected,key+" @"+window.entry);
+      if(counters?.forwarded) {
+        counters.reset(window);
+        const retired=counters.run(window.budget);
+        sameState({retired,frame:counters.frame,pages:counters.pages},window.expected,key+" counters @"+window.entry);
+      }
     }
     const metrics=audit.metrics();
+    if(counters?.forwarded)metrics.stackHits=counters.forwarded();
     check(metrics.retired===retired && !metrics.misses && !metrics.shortBudget,"Unexpected dispatch "+key);
     rows.push(measured);
     const compiled=body?[body]:baseline.map(b=>b.body);
@@ -244,7 +268,9 @@ export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,p
       if(row)ready.push(row);
     }
     results.push(report);
-    if(cuts)checks.push({name:key,cpu:resumable(audit,reference,slow)});
+    // The timed module itself must survive every forced exit, including
+    // private mappings that the detailed dispatch trace cannot exercise.
+    if(cuts)checks.push({name:key,cpu:resumable(measured,reference,slow)});
     if(body)save?.(key,body.wasm);
   }
   if(cuts){
