@@ -695,14 +695,21 @@ fn Code::float_leaf(
   // Do not materialize the cold arm's frame inputs or save unchanged
   // registers in its common epilogue. The return target is already in
   // PC. Budget exhaustion takes precedence over the external transfer.
-  c.get(FRAME)
+  if !c.returning_stop() {
+    c.get(FRAME)
+  }
   c.get(BUDGET)
   c.get(homes.count)
   c.raw(b"\x52\xad")
-  c.mem(0x37, 3, @ir.SLOTS * 8)
-  c.get(FRAME)
-  c.lit(0UL)
-  c.mem(0x37, 3, (@ir.SLOTS + 1) * 8)
+  if c.returning_stop() {
+    c.set(STOP)
+    c.save_boundary()
+  } else {
+    c.mem(0x37, 3, @ir.SLOTS * 8)
+    c.get(FRAME)
+    c.lit(0UL)
+    c.mem(0x37, 3, (@ir.SLOTS + 1) * 8)
+  }
   c.get(homes.count)
   c.private_results()
   c.raw(b"\x0f\x0b")

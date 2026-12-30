@@ -124,8 +124,17 @@ fn Code::group_edge(
       c.raw(b"\x0d\x00")
     }
   }
-  c.get(FRAME)
-  c.mem(0x29, 3, @ir.SLOTS * 8)
+  let split = group.mode >= 13
+  if split {
+    if destination < 0 {
+      c.get(STOP)
+    } else {
+      c.with_index(0x20, results + group.signature(-1).results.length())
+    }
+  } else {
+    c.get(FRAME)
+    c.mem(0x29, 3, @ir.SLOTS * 8)
+  }
   c.lit(1UL)
   c.op(0x52)
   if !fused {
@@ -133,8 +142,16 @@ fn Code::group_edge(
   } else if group.slice == 0 {
     c.op(0x72)
   }
-  c.get(FRAME)
-  c.mem(0x29, 3, @ir.PC * 8)
+  if split {
+    if destination < 0 {
+      c.value(@ir.PC)
+    } else {
+      c.with_index(0x20, results + group.signature(-1).result_offset(@ir.PC))
+    }
+  } else {
+    c.get(FRAME)
+    c.mem(0x29, 3, @ir.PC * 8)
+  }
   c.address(target)
   c.op(0x52)
   if fused {
@@ -144,9 +161,14 @@ fn Code::group_edge(
   c.get(EPOCH)
   if destination < 0 && group.late_epoch {
     c.raw(b"\x52\x04\x40")
-    c.get(FRAME)
-    c.lit(9UL)
-    c.mem(0x37, 3, @ir.SLOTS * 8)
+    if split {
+      c.lit(9UL)
+      c.set(STOP)
+    } else {
+      c.get(FRAME)
+      c.lit(9UL)
+      c.mem(0x37, 3, @ir.SLOTS * 8)
+    }
     c.raw(b"\x0c\x01\x0b")
   } else {
     c.raw(b"\x52\x0d\x00")
@@ -173,9 +195,11 @@ fn Code::group_edge(
       }
     }
   }
-  c.get(FRAME)
-  c.lit(0UL)
-  c.mem(0x37, 3, @ir.SLOTS * 8)
+  if !split {
+    c.get(FRAME)
+    c.lit(0UL)
+    c.mem(0x37, 3, @ir.SLOTS * 8)
+  }
   c.get(FUEL)
   c.get(FRAME)
   c.get(ORIGIN)
@@ -240,6 +264,7 @@ fn Code::group_call(c : Code, group : CallGroup) -> Unit {
     // its generation. Publish the state returned by the callee.
     if group.mode >= 5 {
       c.publish_results(group.signature(-1), results, None)
+      c.publish_status(group.signature(-1), results)
       c.publish_kept(group.signature(-1), None)
       c.restore_return_flags(group.signature(-1), results)
     } else {
@@ -253,6 +278,10 @@ fn Code::group_call(c : Code, group : CallGroup) -> Unit {
     // The call edge itself failed. The caller still owns its values.
     if group.mode >= 5 {
       let leaf = group.signature(-1)
+      if leaf.returns_stop() {
+        c.save(@ir.SLOTS, STOP)
+        c.save(@ir.SLOTS + 1, FAULT)
+      }
       leaf.each_argument(slot => c.save(slot, VALUE + slot))
       c.publish_kept(leaf, Some(leaf))
     } else {

@@ -1276,9 +1276,15 @@ pub fn emit(
     c.raw(b"\x04\x40")
     c.get(BUDGET)
     c.raw(b"\x50\x45\x04\x40")
-    c.get(FRAME)
-    c.lit(25UL)
-    c.mem(0x37, 3, @ir.SLOTS * 8)
+    if c.returning_stop() {
+      c.lit(25UL)
+      c.set(STOP)
+      c.save_boundary()
+    } else {
+      c.get(FRAME)
+      c.lit(25UL)
+      c.mem(0x37, 3, @ir.SLOTS * 8)
+    }
     c.raw(b"\x0b\x42\x00")
     c.private_results()
     c.raw(b"\x0f\x0b")
@@ -2936,8 +2942,7 @@ pub fn emit(
       }
     }
   }
-  c.save(@ir.SLOTS, STOP)
-  c.save(@ir.SLOTS + 1, FAULT)
+  c.save_boundary()
   if call_group is Some(group) {
     c.group_call(group)
   }

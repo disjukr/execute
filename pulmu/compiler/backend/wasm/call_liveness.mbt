@@ -251,11 +251,17 @@ fn CallSignature::retain(
 ///|
 fn CallGroup::plan_values(group : CallGroup, body : Array[@cfg.Block]) -> Unit {
   let (incoming, outgoing, uses, kept) = group.value_flow(body, 0)
-  let leaf = CallSignature::new(incoming, outgoing)
+  let pc = if group.mode >= 13 { 1 << @ir.PC } else { 0 }
+  let leaf = CallSignature::new(incoming, outgoing | pc)
   leaf.retain(0, kept)
   group.signatures.push(leaf)
-  for consumed in uses {
-    group.signatures.push(CallSignature::new(consumed, 0))
+  for i, consumed in uses {
+    let control = if pc != 0 && local_resume_pc(group.members[i * 2 + 1]) {
+      pc
+    } else {
+      0
+    }
+    group.signatures.push(CallSignature::new(consumed | control, 0))
   }
   if group.mode >= 7 {
     group.plan_vectors(body)

@@ -83,6 +83,9 @@ fn Code::live_results(c : Code, sig : CallSignature) -> Unit {
   for slot in sig.results {
     c.get(VALUE + slot)
   }
+  if sig.returns_stop() {
+    c.get(STOP)
+  }
   if sig.delayed is Some(flags) {
     c.get(FLAG_TAG)
     for i in 0..<flags.captures {
@@ -243,6 +246,7 @@ fn Code::invoke_private(c : Code, sig : CallSignature, index : Int32) -> Unit {
   let base = sig.wrapper_base()
   c.take_results(sig, base)
   c.publish_results(sig, base, None)
+  c.publish_status(sig, base)
   c.restore_return_flags(sig, base)
 }
 
@@ -297,7 +301,9 @@ fn Code::call_contract(m : Code, group : CallGroup) -> Unit {
       m.op(mask & 255)
       m.op((mask >> 8) & 255)
       if flags {
-        m.op(mask >> @ir.CF)
+        // Bits 0..5 describe flags. Bit 6 identifies the internal
+        // PC word and, for results, the associated stop code.
+        m.op((mask >> @ir.CF) | (((mask >> @ir.PC) & 1) << 6))
       }
     }
     if typed {

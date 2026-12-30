@@ -106,6 +106,7 @@ fn CallSignature::scalar_returns(sig : CallSignature) -> Int32 {
     None => 0
   }
   sig.results.length() +
+  sig.returns_stop().to_int() +
   extra +
   (if sig.outputs.is_empty() { 0 } else { 2 }) +
   (!sig.rets.is_empty()).to_int()
@@ -122,7 +123,7 @@ fn Code::restore_return_flags(
   base : Int32,
 ) -> Unit {
   guard sig.delayed is Some(flags) else { return }
-  let tag = base + sig.results.length()
+  let tag = base + sig.results.length() + sig.returns_stop().to_int()
   let repair = Code::new(compact=true)
   repair.next_local = c.next_local
   for i, program in flags.programs {
