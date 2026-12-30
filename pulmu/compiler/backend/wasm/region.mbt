@@ -1243,7 +1243,6 @@ pub fn emit(
   if short_access && call_group is Some(group) && group.requested >= 17 {
     c.typed = Some({
       words: [],
-      layout: [],
       active: None,
       word_ops: 0,
       folded_words: 0,
@@ -1762,7 +1761,7 @@ pub fn emit(
   let mut single_steps = 0
   let mut single_reads = 0
   let check_counts = if optimize && measure is Some(_) {
-    Some(FixedArray::make(4, 0))
+    Some(FixedArray::make(5, 0))
   } else {
     None
   }

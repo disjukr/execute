@@ -9,6 +9,7 @@ pub(all) enum SingleCheck {
   NonzeroDivisor(Int32)
   NonnegativeRoot(Int32)
   ProvenNormal
+  FloatProduct
 }
 
 ///|
@@ -17,6 +18,65 @@ pub(all) enum SingleCheck {
 /// A rounded division result can need another 23 fractional bits.
 fn Binary32::reciprocal_bounds(r : Binary32) -> Binary32 {
   { unit: -r.top, top: -r.unit, }
+}
+
+///|
+/// Try one product per expression. Keep the intermediate as f32 only
+/// for add/sub consumers. Inspect every stage, including physical cells
+/// popped at a store and snapshots needed by a later fault.
+fn SingleExpression::keep_product(
+  plan : SingleExpression,
+  checks : FixedArray[SingleCheck],
+) -> Unit {
+  guard plan.values.any(v => v is Calculate(@fp.MUL, _, _)) else { return }
+  // 0 = unavailable or exposed, 1 = defined, 2 = consumed as f32.
+  let uses = FixedArray::make(plan.values.length(), 0)
+  for i, v in plan.values {
+    match v {
+      Calculate(op, a, b) => {
+        if op == @fp.ADD || op == @fp.SUB {
+          if uses[a] == 1 {
+            uses[a] = 2
+          }
+          if uses[b] == 1 {
+            uses[b] = 2
+          }
+        } else {
+          uses[a] = 0
+          if op != @fp.SQRT {
+            uses[b] = 0
+          }
+        }
+        if checks[i] is ProvenNormal && op == @fp.MUL {
+          uses[i] = 1
+        }
+      }
+      Sign(x, _) => uses[x] = 0
+      _ => ()
+    }
+  }
+  for stage in plan.stages {
+    for id in stage.slots {
+      if id >= 0 {
+        uses[id] = 0
+      }
+    }
+    match stage.exit {
+      Test(a, b, _) => {
+        uses[a] = 0
+        uses[b] = 0
+      }
+      Write(_, _, id) => uses[id] = 0
+      Rounded(id, _, _, _) => uses[id] = 0
+      _ => ()
+    }
+  }
+  for i, used in uses {
+    if used == 2 {
+      checks[i] = FloatProduct
+      return
+    }
+  }
 }
 
 ///|
@@ -156,5 +216,6 @@ pub fn SingleExpression::normal_checks(
       _ => ()
     }
   }
+  plan.keep_product(checks)
   Some(checks)
 }

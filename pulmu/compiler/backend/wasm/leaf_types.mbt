@@ -41,7 +41,7 @@ fn Code::begin_reals(
       out.values.any(id => id >= @ir.SLOTS && widths[id - @ir.SLOTS] == 32) {
       // Every path publishes exactly the low 32 bits. The mask in
       // leaf_choose still decides whether a particular store exists.
-      stores[i] = c.typed_slot(temps, 0x7d)
+      stores[i] = c.typed_slot(0x7d)
     }
   }
   temps.graph = Some({ widths, slots: FixedArray::make(n, -1), stores, })
@@ -87,7 +87,7 @@ fn Code::real_definition(
     _ => abort("invalid floating-point definition")
   }
   if graph.slots[i] < 0 {
-    graph.slots[i] = c.typed_slot(temps, if w == 32 { 0x7d } else { 0x7c })
+    graph.slots[i] = c.typed_slot(if w == 32 { 0x7d } else { 0x7c })
   }
   c.with_index(0x21, graph.slots[i])
   true

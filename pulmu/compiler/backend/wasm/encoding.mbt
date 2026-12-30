@@ -37,6 +37,8 @@ priv struct Code {
   mut constants : Array[@ir.Node]?
   mut stack : FixedArray[Int32]?
   mut typed : TypedLocals?
+  mut typed_layout : Array[(Int32, Int32)]?
+  mut product : (Int32, Int32)?
   mut single_page : Array[Int32]?
   locals : Array[Int32]
   mut next_local : Int32
@@ -123,6 +125,8 @@ fn Code::new(
     constants: None,
     stack: None,
     typed: None,
+    typed_layout: None,
+    product: None,
     single_page: None,
     locals: if compact {
       [0, 1, 2, 3, 4, -1]
@@ -358,10 +362,9 @@ fn Code::entry_body(
   fn vector_at(end : Int32) -> Unit {
     // Keep each temporary in physical allocation order. Scalar
     // and vector locals can be interleaved with integer slots.
-    if self.typed is Some(temps) {
-      while next_typed < temps.layout.length() &&
-            temps.layout[next_typed].0 < end {
-        let (id, kind) = temps.layout[next_typed]
+    if self.typed_layout is Some(layout) {
+      while next_typed < layout.length() && layout[next_typed].0 < end {
+        let (id, kind) = layout[next_typed]
         if id > first {
           function.uint(id - first)
           function.op(0x7e)

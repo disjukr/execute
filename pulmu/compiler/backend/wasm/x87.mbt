@@ -426,6 +426,10 @@ fn Code::fp_integer_status(c : Code, id : Int32) -> Unit {
 
 ///|
 fn Code::fp_number(c : Code, id : Int32) -> Unit {
+  if c.product is Some((current, home)) && current >= 0 && current == id {
+    c.with_index(0x20, home)
+    return
+  }
   c.value(FP_VALUE + id)
   c.raw(b"\xa7\xbe") // wrap i64, reinterpret f32
 }
@@ -623,7 +627,6 @@ fn Code::fp_calculation(
       },
     )
   }
-  c.raw(b"\xbc\xad")
 }
 
 ///|
@@ -645,6 +648,10 @@ fn single_checks(
       }
       let index = match check {
         InputRange(_, _) => 0
+        FloatProduct => {
+          stats[1] += 1
+          4
+        }
         ProvenNormal => 1
         NonzeroDivisor(_) | NonnegativeRoot(_) => 2
         OriginalCheck if v is Calculate(_, _, _) => 3
@@ -667,7 +674,15 @@ fn Code::fp_result(
   window : FloatWindow?,
   checks : FixedArray[@optimize.SingleCheck]?,
 ) -> Unit {
-  let slot = c.slot(FP_VALUE + i)
+  let typed = checks is Some(row) && row[i] is FloatProduct
+  let slot = if typed {
+    match c.product {
+      Some((_, home)) => home
+      None => c.typed_slot(0x7d)
+    }
+  } else {
+    c.slot(FP_VALUE + i)
+  }
   match v {
     Source(cell) => c.fp_source(cell, double)
     Number(n) => {
@@ -688,7 +703,15 @@ fn Code::fp_result(
       }
       c.fp_convert(fmt, if loaded { FP_VALUE + i } else { FP_BITS }, double)
     }
-    Calculate(op, left, right) => c.fp_calculation(op, left, right)
+    Calculate(op, left, right) => {
+      c.fp_calculation(op, left, right)
+      if typed {
+        c.product = Some((i, slot))
+        c.with_index(0x21, slot)
+        return
+      }
+      c.raw(b"\xbc\xad")
+    }
   }
   c.set(slot)
   if checks is Some(proved) {
@@ -709,7 +732,7 @@ fn Code::fp_result(
         c.raw(b"\x43\x00\x00\x00\x00\x5d\x0d\x00")
         return
       }
-      ProvenNormal => return
+      ProvenNormal | FloatProduct => return
     }
   }
   match v {
@@ -954,9 +977,19 @@ fn Code::fp_increment(
   wide(result)
   match op {
     @fp.ADD | @fp.SUB => {
-      c.fp_magnitude(left)
-      c.fp_magnitude(right)
-      c.raw(b"\x5a\x04\x7c")
+      if c.product is Some((id, _)) && (id == left || id == right) {
+        // Both operands are finite. Comparing their absolute values is
+        // equivalent to unsigned bit magnitudes, including both zeros.
+        c.fp_number(left)
+        c.op(0x8b)
+        c.fp_number(right)
+        c.raw(b"\x8b\x60")
+      } else {
+        c.fp_magnitude(left)
+        c.fp_magnitude(right)
+        c.op(0x5a)
+      }
+      c.raw(b"\x04\x7c")
       wide(result)
       wide(left)
       c.op(0xa1)
@@ -1444,6 +1477,11 @@ fn Code::fp_expression(
   // enough bits to restore every cell, including popped values.
   c.remember_float(final_stage, double)
   c.fp_commit(final_stage, memory, double)
+  // A typed value is private to a single expression. Later expressions
+  // reuse the physical local but have unrelated SSA numbers.
+  if c.product is Some((id, slot)) && id >= 0 {
+    c.product = Some((-1, slot))
+  }
   if final_stage.exit is (Write(_, _, _) | WriteConstant(_, _, _)) {
     c.check_alias(depth + last + 2)
   }

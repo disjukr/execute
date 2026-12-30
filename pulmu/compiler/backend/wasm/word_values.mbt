@@ -6,7 +6,6 @@
 /// Reuse the same bank even when node numbers vary between instructions.
 priv struct TypedLocals {
   words : Array[Int32]
-  layout : Array[(Int32, Int32)]
   mut active : WordStep?
   mut word_ops : Int32
   mut folded_words : Int32
@@ -22,9 +21,12 @@ priv struct TypedLocals {
 }
 
 ///|
-fn Code::typed_slot(c : Code, temps : TypedLocals, kind : Int32) -> Int32 {
+fn Code::typed_slot(c : Code, kind : Int32) -> Int32 {
   let id = c.next_local
-  temps.layout.push((id, kind))
+  match c.typed_layout {
+    Some(layout) => layout.push((id, kind))
+    None => c.typed_layout = Some([(id, kind)])
+  }
   c.next_local += 1
   id
 }
@@ -76,7 +78,7 @@ fn Code::save_word(c : Code, i : Int32) -> Bool {
   }
   c.word_node(temps, s, i)
   if s.count == temps.words.length() {
-    temps.words.push(c.typed_slot(temps, 0x7f))
+    temps.words.push(c.typed_slot(0x7f))
   }
   let slot = temps.words[s.count]
   s.count += 1
