@@ -414,6 +414,14 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [생성 결과](compiler/backend/wasm/region.mbt)에서 실제 재합류를 증명해야 `applied: continuation`을 기록한다. `tried`와 달라도 `feasible`이나 일반 경로만 설치할 수 있다. 관측한 복귀 주소를 정적 증명에 사용하지 않는다.
 - [재생 도구](../dev/bench-pulmu-cycle.mjs)에 `--compare-runtime DIR --auto-passes --auto-baseline --caller-entry BLOCK,CALLEE,RETURN`을 주면 두 컴파일러에 동일한 승급과 구성 요청을 보낸다. `--check-cuts --rounds 0 --warmup 0`에서 각 명령 경계와 재개를 검증하고 시간은 별도로 잰다. [독립 검사](../lib/tests/pulmu-replay.mjs)의 `automatic pass selection`은 같은 입력의 CALL 및 복귀 위치와 AMD64 루프를 비교한다.
 
+<a id="pass-commits"></a>
+
+### 승급된 본문과 특수화한 계산의 완료 횟수
+
+- [재생](../dev/bench-pulmu-cycle.mjs)에서는 `--auto-passes --count-auto --rounds 0 --warmup 0`으로 판정·보간의 완료를 센다. 게임은 `--trace-pulmu`의 자동 정책에서만 요청한다. [브로커](tier1/baseline/broker.mjs)가 카운터가 있는 요청을 일반 실행과 분리하고 [생성기](compiler/backend/wasm/region.mbt)가 성공 시점의 기존 카운터를 연결한다. 시간 비교에서는 두 옵션 중 `--auto-passes`만 사용한다.
+- [실행 결과](runtime/js/paged.mjs)의 `functionCommits`는 본문이 빠른 경로로 끝낸 반복 수다. 0과 카운터가 없는 경우를 구분한다. 여러 진입점이 본문을 공유하면 스레드와 본문 번호마다 한 번만 센다. x87에서 `functionPaths`가 있으면 시작·준비·분기별 완료와 각 가드의 이탈도 보존한다. 계측을 켜면 생성된 코드와 실행 시점이 달라진다.
+- [권한 정보가 있는 경우와 없는 경우](../lib/tests/pulmu-moonbit.mjs)의 `a private self loop`는 같은 루프에서 권한 태그 제공 전·후·해제 뒤의 완료 수, 명령 수, 프레임과 쓰기를 각각 대조한다. [고정 재생](../lib/tests/pulmu-replay.mjs)의 `automatic pass selection`은 계측 전후의 구성·중단 위치, [워커 검사](../lib/tests/pulmu-workers.mjs)의 `automatic budgets`은 서로 다른 요청의 공유 방지를 확인한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
