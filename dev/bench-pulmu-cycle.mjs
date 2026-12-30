@@ -14,12 +14,13 @@ import {physicalWidths} from "../pulmu/bench/widths.mjs";
 import {decompose} from "../pulmu/bench/costs.mjs";
 import {probeSlots} from "../pulmu/bench/slots.mjs";
 import {countCycleMappings} from "../pulmu/bench/mapping-probes.mjs";
+import {prepareCalls,callGaps} from "../pulmu/bench/direct-calls.mjs";
 
 const {values,positionals}=parseArgs({allowPositionals:true,options:{
   ...Object.fromEntries(["runtime","compare-runtime","loop-baseline","loop-pass","loop-profile","call-loop","page-loop","page-call","leaf-site","caller-entry","callee-entry","nested-entry","lengths","fixed-lengths","limit","memory","rounds",
     "repeats","warmup","out","save-wasm","calculation","native","profile-v8","v8-ms"].map(key=>[key,{type:"string"}])),costs:{type:"boolean"},
   widths:{type:"boolean"},boundaries:{type:"boolean"},"auto-passes":{type:"boolean"},"auto-baseline":{type:"boolean"},"count-auto":{type:"boolean"},"byte-fills":{type:"boolean"},"array-walks":{type:"boolean"},"loop-bodies":{type:"boolean"},"shared-loop":{type:"boolean"},"loop-window":{type:"boolean"},"count-loops":{type:"boolean"},"frame-cells":{type:"boolean"},
-  "defer-tags":{type:"boolean"},"check-cuts":{type:"boolean"},"float-arms":{type:"boolean"},
+  "call-groups":{type:"boolean"},"defer-tags":{type:"boolean"},"check-cuts":{type:"boolean"},"float-arms":{type:"boolean"},
   "function-baseline":{type:"boolean"},"float-functions":{type:"boolean"},"count-functions":{type:"boolean"},"inline-functions":{type:"boolean"},
   "local-functions":{type:"boolean"},"retry-functions":{type:"boolean"},"spine-functions":{type:"boolean"},
   "cycle-pass":{type:"string"},"cycle-baseline":{type:"string"},
@@ -27,7 +28,7 @@ const {values,positionals}=parseArgs({allowPositionals:true,options:{
 }});
 if (values.help) {
   console.log("node dev/bench-pulmu-cycle.mjs --runtime DIR [--compare-runtime DIR] [--auto-passes [--auto-baseline | --function-baseline] [--count-auto] | --byte-fills | --array-walks | --loop-bodies | --count-loops] [--shared-loop | --loop-window] [--loop-pass fields|carry|slp|slp-carry] [--loop-baseline private|shared|window|fields|carry|slp|slp-carry] [--float-arms | --float-functions | --inline-functions | --local-functions | --retry-functions | --spine-functions | --cycle-pass "+pulmuCyclePasses.join("|")+"] [--inline-baseline | --local-baseline | --cycle-baseline MODE] [--count-functions] [--frame-cells] [--defer-tags] [--check-cuts] --lengths N[,N...] [--fixed-lengths N[,N...]] "+
-    "[--loop-profile FILE --call-loop HEAD,SITE | --caller-entry BLOCK,CALLEE,RETURN | --callee-entry CALLEE,RETURN | --nested-entry HEAD,INNER,RETURN,LATCH|LATCH,HEAD,INNER,RETURN | --page-loop HEAD [--loop-profile FILE] | --page-call HEAD,RET[,RET...] [--loop-profile FILE --leaf-site PC]] [--calculation plane|triangle|vector|sweep|bounds|scan|stereo|fill] [--native EXE] [--costs | --boundaries | --widths] [--limit TRIPS] [--memory exclusive|shared|checked] "+
+    "[--loop-profile FILE --call-loop HEAD,SITE | --caller-entry BLOCK,CALLEE,RETURN | --callee-entry CALLEE,RETURN | --nested-entry HEAD,INNER,RETURN,LATCH|LATCH,HEAD,INNER,RETURN | --page-loop HEAD [--loop-profile FILE] | --page-call HEAD,RET[,RET...] [--loop-profile FILE --leaf-site PC]] [--calculation plane|triangle|vector|sweep|bounds|scan|stereo|fill] [--native EXE] [--costs | --boundaries | --widths | --call-groups] [--limit TRIPS] [--memory exclusive|shared|checked] "+
     "[--rounds N] [--warmup N] [--repeats N] [--out FILE] [--slots] [--count-mappings] [--save-wasm NEW_DIR] RECORDING\n"+
     "Use --cycle-baseline retry with a weighted caller or match --cycle-pass when comparing two runtimes.\n"+
     "With neither loop option, train the path on one Tier 1 pass. Times are ns per complete cycle or leaf call.\n"+
@@ -167,10 +168,27 @@ if (values.help) {
     };
     options.inspect=context=>sampleV8(context,artifacts,values["profile-v8"].split(","),Number(values["v8-ms"]));
   }
+  let calls;
+  if(values["call-groups"]){
+    if(!(options.callerEntry || options.nestedEntry) || !values.calculation ||
+        values.boundaries || values.costs || values.widths || values["count-auto"] ||
+        values["count-functions"] || values["count-mappings"])
+      throw Error("Compare calls using a caller or nested entry and its direct calculation");
+    const extra=options.extra;
+    options.extra=ctx=>{
+      const {caller,nested}=ctx;
+      const target=nested?.inner??caller.site;
+      const callers=[nested?.head??caller.head];
+      calls=prepareCalls(ctx,{target,callers,extra:nested?[nested.latch]:[],
+        cuts:options.checkpoints,save:(key,bytes)=>options.save?.({[key]:bytes})});
+      return [...extra(ctx),...calls.rows];
+    };
+  }
   const recording=readFileSync(positionals[0]);
   const inputSha256=createHash("sha256").update(recording).digest("hex");
   const groupsSha256=groups && createHash("sha256").update(JSON.stringify(groups.map(g=>g.map(String)))).digest("hex");
   const result=benchCycles(module,JSON.parse(recording.toString("utf8")),options);
+  if(calls)result.callGroups={pcs:calls.pcs,results:callGaps(result.timings,calls.results,result.gap.reference)};
   const json=JSON.stringify({sha256,candidateSha256:candidate?.sha256,inputSha256,groupsSha256,
     engine:process.versions.v8,arch:process.arch,
     options:{...options,pageProfile:undefined,leafProfile:undefined,leafSite:values["leaf-site"],compare:undefined,costs:values.costs,boundaries:values.boundaries,widths:values.widths,groups:undefined,pageLoop:values["page-loop"],pageCall:values["page-call"],callerEntry:values["caller-entry"],calleeEntry:values["callee-entry"],nestedEntry:values["nested-entry"],calculation:values.calculation},...result},null,2)+"\n";

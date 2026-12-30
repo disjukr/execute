@@ -421,14 +421,15 @@ function leaseScope(engine,space) {
   };
 }
 
-export function directMemory(module,part,wide,mode,variant) {
+export function directMemory(module,part,wide,mode,variant,{trace=false,dispatch=false}={}) {
   const {config,pages}=memoryFor(module,part,wide,mode,false,variant);
   const {maximum,space,lock,lockMask}=config;
   const {memory,epochAddress,tagOffset,codeVersion:version,page,codeCurrent,mappingEpoch}=space;
   const env={memory,version,page,tagOffset,epochAddress,codeCurrent,mappingEpoch,
     lowPages:wide?0n:space.lowPages?.()??0n};
-  const engine=bindEngine(variant?.execution??Compiler.execution(module),env,{frame:0n,shared:VERSIONED_LOCKS});
-  const scope=mode==="exclusive"?leaseScope(engine,space):undefined;
+  const engine=bindEngine(variant?.execution??Compiler.execution(module),env,{frame:0n,shared:VERSIONED_LOCKS,trace});
+  if(dispatch)space.bindCpuLease?.(engine.useMappingLease,engine.releaseMappingLease);
+  const scope=!dispatch && mode==="exclusive"?leaseScope(engine,space):undefined;
   const frame=new BigUint64Array(memory.buffer,0,FRAME_BYTES/8);
   frame[LOCK]=lock;
   frame[LOCK+1]=lockMask;
@@ -436,7 +437,7 @@ export function directMemory(module,part,wide,mode,variant) {
     frame.set(snapshot.before);
     for (let i=0;i<pages.length;i++) pages[i].set(snapshot.pages[i].initial);
   }
-  return {env,frame,pages,reset,scope,maximum,space,epoch:space.epoch()};
+  return {env,frame,pages,reset,scope,maximum,space,engine,epoch:space.epoch()};
 }
 
 // Profiling and timing must drive exactly the same baseline bindings.

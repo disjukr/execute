@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: MIT
+// Drive the same complete caller, return and result consumer with
+// prepared links. Keep timing independent of counters and exit cuts.
+import {createHash} from "node:crypto";
+import {PC,STOP,FAULT,LOCK} from "../runtime/js/flat.mjs";
+import {VERSIONED_LOCKS} from "../runtime/js/compiler.mjs";
+import {createPulmuOptimizer} from "../runtime/js/optimize.mjs";
+import {pulmuPassRequest} from "../tier2/specialize/function-options.mjs";
+import {directMemory,checkedCuts,compareCycles,snapshots} from "./cycle.mjs";
+import {decodeRecording,describePart,fetchWindow} from "./interval.mjs";
+import {bind,sameState} from "./replay.mjs";
+import {summary} from "./gap.mjs";
+
+const page=pc=>pc&-4096n;
+const hex=n=>n.toString(16);
+const sha=bytes=>createHash("sha256").update(bytes).digest("hex");
+function check(ok,reason) { if (!ok) throw Error(reason); }
+
+function request(part,wide,maximum,pcs) {
+  const origin=page(pcs[0]),pages=new Map();
+  for(const pc of pcs) {
+    const base=page(pc);
+    if(pages.has(base))continue;
+    const code=fetchWindow(part,base);
+    check(code && part.map.get(base).immutable &&
+      (code.length===4096 || part.map.get(base+4096n).immutable),"Expected immutable function code");
+    pages.set(base,code);
+  }
+  return {tier:"tier2",longMode:wide,maximum,atomicEpoch:true,shared:VERSIONED_LOCKS,
+    windows:[...pages].map(([base,bytes])=>({delta:base-origin,length:bytes.length})),
+    entries:pcs.map(pc=>pc-origin),edges:[],bytes:Buffer.concat([...pages.values()]),measure:true};
+}
+
+// The original caller can have a loop trace spanning several pages.
+// Its unrelated public entries always remain bound to the baseline.
+function baselines(ctx,maximum,sites) {
+  const {module,part,wide,plan}=ctx;
+  const records=[];
+  if(plan) {
+    const source=plan.variants[0].prepare(part,maximum);
+    for(const base of new Set(sites.map(page))) {
+      source.observe(fetchWindow(part,base),wide,maximum,body=>{
+        records.push({base,body,pcs:body.starts.map(pc=>base+BigInt(pc))});
+      },VERSIONED_LOCKS,base);
+    }
+  } else {
+    const compile=createPulmuOptimizer(module);
+    for(const base of new Set(sites.map(page))) {
+      const labels=sites.filter(pc=>page(pc)===base);
+      const body=compile({tier:"tier1",longMode:wide,maximum,shared:VERSIONED_LOCKS,
+        bytes:fetchWindow(part,base),entries:labels.map(pc=>Number(pc-base)),measure:true});
+      check(body.module,"Missing Tier 1 caller at "+hex(base));
+      records.push({base,body,pcs:body.starts.map(pc=>base+BigInt(pc))});
+    }
+  }
+  return records;
+}
+
+function link(ctx,baseline,body,origin,trace) {
+  const {module,part,wide,mode}=ctx;
+  const data=directMemory(module,part,wide,mode,undefined,{trace,dispatch:true});
+  const {frame,env,engine,epoch}=data;
+  const active=new Set(),labels=[];
+  const now=performance.now();
+  function install({module},pcs,base,opt) {
+    const {f,j}=new WebAssembly.Instance(module,{env}).exports;
+    for(const pc of pcs) {
+      if(active.has(pc) && !opt)continue;
+      const entry=j??f;
+      engine.linkPage(page(pc),epoch,entry,false,false);
+      if(opt)engine.markRegion(page(pc),pc,entry,base,0,false);
+      else engine.markJit(page(pc),pc,entry,0n,1,false,false,0);
+      active.add(pc);
+      labels.push([hex(pc),opt?2:1]);
+    }
+  }
+  const chosen=body ? body.starts.map(delta=>BigInt.asUintN(wide?64:32,origin+delta)) : [];
+  for(const b of baseline)install(b.body,b.pcs.filter(pc=>!chosen.includes(pc)),b.base,false);
+  if(body)install(body,chosen,origin,true);
+  const installMs=performance.now()-now;
+  function metrics() {
+    const read=(i,k)=>Number(engine.jitMetric(i,k));
+    const entries=labels.map(([pc,tier],i)=>({pc,tier,calls:read(i,0),retired:read(i,1),
+      misses:read(i,3),shortBudget:read(i,4)})).filter(e=>e.calls);
+    const count=k=>entries.reduce((sum,e)=>sum+e[k],0);
+    return {entries,calls:count("calls"),retired:count("retired"),
+      misses:count("misses"),shortBudget:count("shortBudget")};
+  }
+  return {...data,scope:undefined,installMs,metrics,
+    run:budget=>engine.runChain(0n,budget,epoch,frame[PC])};
+}
+
+// A cut can end inside a prepaid block, or resume at an unbound
+// interior label. Check the exact committed prefix before continuing
+// through the generated Tier 0. This path is never used for timing.
+function resumable(row,reference,slow) {
+  let exits=0,steps=0;
+  const {frame,pages}=row;
+  function cursor(snapshot,entry) {
+    row.reset(snapshot);
+    let pos=entry;
+    const state=()=>({frame,pages,retired:BigInt(pos)});
+    return end=>{
+      const budget=BigInt(end-pos);
+      const n=row.run(budget);
+      check(n>=0n && n<=budget,"Invalid chain budget");
+      pos+=Number(n);
+      if(pos<end) {
+        const stop=frame[STOP];
+        check([0n,1n,24n,26n,27n].includes(stop),"Unexpected precise exit "+stop);
+        if(stop===26n || stop===27n)frame[FAULT]=0n;
+        frame[STOP]=0n;
+        const advance=reference.cursor(snapshot,entry);
+        const expected=advance(pos);
+        sameState(state(),expected,row.name+" prefix "+pos);
+        const next={before:frame.slice(0,LOCK),pages:pages.map(initial=>({initial}))};
+        const result=slow.cursor(next,pos)(end);
+        frame.set(result.frame.subarray(0,LOCK));
+        for(const [i,page] of pages.entries())page.set(result.pages[i]);
+        ++exits;
+        steps+=end-pos;
+        pos=end;
+      }
+      return state();
+    };
+  }
+  return {cursor,counts:()=>({exits,steps})};
+}
+
+export function prepareCalls(ctx,{target,callers,extra=[],modes=["dispatch","call","return"],cuts=false,save}={}) {
+  const {module,part,wide,mode,desc,windows}=ctx;
+  const origin=page(target);
+  const reference=bind(module,part,wide,-1,desc,false,mode);
+  const {maximum}=reference;
+  const compile=createPulmuOptimizer(module);
+  const job=request(part,wide,maximum,[target,...callers]);
+  const controls=ctx.plan ? [] : [["tier1",undefined]];
+  if(!wide) {
+    const passPlan=pulmuPassRequest({longMode:false,independent:true,visits:4096});
+    const entry=compile({...request(part,wide,maximum,[target]),passPlan});
+    if(entry.module)controls.push(["current",entry]);
+  }
+  const groups=modes.map(directCalls=>[directCalls,compile({...job,directCalls})]);
+  for(const [name,body] of groups)
+    check(body.module && body.starts.length===1+2*callers.length,"Unproved group "+name);
+  const entries=groups[0][1].starts;
+  check(groups.every(([,body])=>body.starts.every((pc,i)=>pc===entries[i])),"Different call sites");
+  const pcs=entries.map(delta=>BigInt.asUintN(wide?64:32,origin+delta));
+  const baseline=baselines(ctx,maximum,[...new Set([...pcs,...extra])]);
+  const items=[...controls,...groups];
+  const rows=[],results=[],checks=[];
+  const slow=cuts && bind(module,part,wide,0,desc,false,mode);
+  const retired=windows.reduce((n,w)=>n+Number(w.budget),0);
+  for(const [name,body] of items) {
+    const key="group"+name[0].toUpperCase()+name.slice(1);
+    const measured=link(ctx,baseline,body,origin,false);
+    const audit=link(ctx,baseline,body,origin,true);
+    measured.name=audit.name=key;
+    for(const window of windows) {
+      audit.reset(window);
+      const n=audit.run(window.budget);
+      check(n===window.budget,key+" @"+window.entry+" stopped after "+n+"/"+window.budget+
+        " at "+hex(audit.frame[PC])+" reason "+audit.frame[STOP]);
+      sameState({retired:n,frame:audit.frame,pages:audit.pages},window.expected,key+" @"+window.entry);
+    }
+    const metrics=audit.metrics();
+    check(metrics.retired===retired && !metrics.misses && !metrics.shortBudget,"Unexpected dispatch "+key);
+    rows.push(measured);
+    const compiled=body?[body]:baseline.map(b=>b.body);
+    const sum=read=>compiled.reduce((total,b)=>total+read(b),0);
+    const report={name:key,hash:sha(Buffer.concat(compiled.map(b=>b.wasm))),
+      bytes:sum(b=>b.wasmBytes),compileMs:sum(b=>b.compileMs),
+      emitMs:sum(b=>b.metrics.emitMs),wasmMs:sum(b=>b.metrics.browserMs),
+      installMs:measured.installMs,metrics};
+    results.push(report);
+    if(cuts)checks.push({name:key,cpu:resumable(audit,reference,slow)});
+    if(body)save?.(key,body.wasm);
+  }
+  if(cuts){
+    const count=checkedCuts(bind(module,part,wide,-1,desc,false,mode),checks,windows);
+    for(const [i,check] of checks.entries())results[i].cuts={count,...check.cpu.counts()};
+  }
+  return {rows,results,pcs:pcs.map(hex)};
+}
+
+export function callGaps(timings,results,reference) {
+  const times=name=>timings.find(t=>t.mode===name)?.ns;
+  return results.map((r,i)=>{
+    const ns=times(r.name),direct=times(reference),prior=times(results[i-1]?.name);
+    return {...r,...(ns?.length && {ns:summary(ns),
+      ...(direct && {ratio:summary(ns.map((n,k)=>n/direct[k])),gap:summary(ns.map((n,k)=>n-direct[k]))}),
+      ...(prior && {change:summary(ns.map((n,k)=>n-prior[k])),faster:ns.filter((n,k)=>n<prior[k]).length})})};
+  });
+}
+
+// A recorded CALL and its matching RET must both be present. The
+// consumer length is supplied separately so an adjacent unrelated
+// call cannot be counted as part of this callee.
+export function benchCalls(module,sample,{caller,target,consumer,tail=2,mode="shared",rounds=0,warmup=0,repeats=1,...options}) {
+  const {parts,wide}=decodeRecording(sample);
+  check(parts.length===1 && Number.isSafeInteger(tail) && tail>0 && tail<=64,"Invalid call interval");
+  const [part]=parts,desc=describePart(part,wide);
+  const ranges=[];
+  let entry=-1,inside=false;
+  const events=new Map(desc.events);
+  for(let i=0;i<part.retired;++i) {
+    const pc=part.pcs[i],type=events.get(i);
+    if(pc===caller) { entry=i;inside=false; }
+    if(entry<0)continue;
+    if(type==="call" || type==="indirectCall") {
+      if(inside || type!=="call" || part.pcs[i+1]!==target)entry=-1;
+      else inside=true;
+    } else if(type==="return" && inside) {
+      const end=i+1+tail;
+      if(part.pcs[i+1]===consumer && end<=part.retired &&
+          ![...part.inputs.keys()].some(at=>entry<at && at<=end))
+        ranges.push({entry,end,lengths:[end-entry]});
+      entry=-1;
+    }
+  }
+  check(ranges.length,"No complete recorded call and continuation");
+  const reference=bind(module,part,wide,-1,desc,false,mode);
+  check(ranges.every((range,i)=>!i || range.entry>=ranges[i-1].end),"Overlapping call intervals");
+  const windows=snapshots(reference,part,ranges,true);
+  const groups=prepareCalls({module,part,wide,mode,desc,windows},{...options,target,callers:[caller]});
+  const timing=compareCycles(groups.rows,windows,{rounds,warmup,repeats});
+  return {trips:timing.trips,pcs:groups.pcs,orders:timing.orders,
+    lengths:ranges.map(w=>w.end-w.entry),timings:timing.timings,
+    results:callGaps(timing.timings,groups.results)};
+}
