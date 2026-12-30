@@ -6,7 +6,7 @@ import {recordSlice} from "../pulmu/bench/record.mjs";
 
 // Inlined only into the selected test server's in-memory runner. A recording
 // consumes part of the existing instruction budget. Never run the prefix twice.
-function recordProcess(name, image, compiler, execution, space, maximum, images, tid, control, spacing, pages) {
+function recordProcess(name, image, compiler, execution, space, maximum, images, tid, control, spacing, pages, stride) {
   if (!control) throw Error("Missing recording control");
   const stages = ["","unity","loading","driving"];
   // A shared cap bounds both work and memory, even with many guest
@@ -20,7 +20,11 @@ function recordProcess(name, image, compiler, execution, space, maximum, images,
       postMessage({kind:name,sample});
   }
   const session = {};
-  let current = 0, position = 0n, due = 0n, next = 0, range, pending;
+  let current = 0, position = 0n, due = 0n, next = 0, ranges = [], pending;
+  function selected(pc) {
+    return ranges.find(row => pc >= row.base && pc < row.end &&
+      (!pages.length || pages.includes(Number((pc-row.base)>>12n))));
+  }
   function charge(retired) {
     position += retired;
     return retired;
@@ -30,6 +34,7 @@ function recordProcess(name, image, compiler, execution, space, maximum, images,
     if (current !== stage) {
       current = stage;
       position = due = 0n;
+      ranges = [];
       next = 0;
     }
     const state = machine.frame;
@@ -40,25 +45,35 @@ function recordProcess(name, image, compiler, execution, space, maximum, images,
     // only if the same thread resumes on the same frame and in the same ISA.
     const resumed = previous && previous.stage === stage && ready && previous.frame === frame && previous.compat === compat;
     if (previous && !resumed) submit(previous.stage,previous.sample);
-    let sample;
+    let sample, prefix = 0n;
     if (resumed) {
       sample = previous.sample;
     } else if (stage && ready && budget >= 256n && position >= due && performance.now() >= next &&
         Atomics.load(control,stage * 3 - 2) < 128 &&
         (Atomics.load(control,stage * 3 - 1) < 16 || Atomics.load(control,stage * 3) < 4)) {
-      if (!range) {
-        range = images().find(row => row.name.toLowerCase() === image);
-        if (!range) next = performance.now() + 100;
+      if (!ranges.length) {
+        ranges = images().filter(row => row.name.toLowerCase() === image);
+        if (!ranges.length) next = performance.now() + 100;
       }
-      const pc = state[PC];
-      if (range && pc >= range.base && pc < range.end &&
-          (!pages.length || pages.includes(Number((pc-range.base)>>12n))) &&
-          Atomics.add(control,stage * 3 - 2,1) < 128) {
+      // A short DLL call can fit entirely inside a scheduler slice.
+      // Look again after a bounded prefix, without returning to the
+      // guest scheduler or crossing a fault or a service boundary.
+      let pc = state[PC], range = selected(pc);
+      while (!range && ranges.length && stride && budget >= stride + 256n) {
+        const n = machine.run(stride);
+        prefix += charge(n);
+        if (n !== stride || state[STOP]) return prefix;
+        budget -= n;
+        if (Atomics.load(control,0) !== stage) break;
+        pc = state[PC];
+        range = selected(pc);
+      }
+      if (range && Atomics.add(control,stage * 3 - 2,1) < 128) {
         sample = {version:1, abi:ABI, image, rva:Number(pc - range.base),
           stage:stages[stage], thread:String(tid), retiredBefore:String(position), wide:!compat, parts:[]};
       }
     }
-    if (!sample) return charge(machine.run(budget, advanced, epoch));
+    if (!sample) return prefix + charge(machine.run(budget, advanced, epoch));
     const {retired, stop, slice} = recordSlice(compiler, {
       space, frame, maximum, execution, longMode:!compat, session,
       lock:state[LOCK], lockMask:state[LOCK_MASK], versionedLocks:true,
@@ -79,8 +94,8 @@ function recordProcess(name, image, compiler, execution, space, maximum, images,
     } else {
       next = performance.now() + (slice && slice.retired >= 256 ? 450 : 170);
     }
-    if (stop || retired === budget) return charge(retired);
-    return charge(retired + machine.run(budget - retired));
+    if (stop || retired === budget) return prefix + charge(retired);
+    return prefix + charge(retired + machine.run(budget - retired));
   };
 }
 
@@ -108,6 +123,8 @@ function receive(name, game) {
     if (op === "done") {
       if (!control) throw Error("No recording worker");
       Atomics.store(control,0,0);
+      if (!saved.length) throw Error("No CPU recording, attempts by stage " +
+        [1,4,7].map(i=>Atomics.load(control,i)).join(", "));
       return saved.length;
     }
     if (game === "tm") {
@@ -130,9 +147,11 @@ export function recordingPages(values=[]) {
 }
 
 export function instrumentRecording(runtime, assets, game, {
-  loading = 500_000_000, driving = 100_000_000, entries, imageName,
+  loading = 500_000_000, driving = 100_000_000, entries, imageName, stride,
 } = {}) {
   const pages = recordingPages(entries);
+  if (stride !== undefined && (!Number.isSafeInteger(stride) || stride < 256))
+    throw RangeError("Expected at least 256 instructions for --record-stride");
   const spacing = [loading,driving];
   if (spacing.some(n => !Number.isSafeInteger(n) || n <= 0))
     throw new RangeError("Expected a positive instruction interval");
@@ -152,7 +171,7 @@ export function instrumentRecording(runtime, assets, game, {
   const anchor = "const instances = new Map();";
   edit(anchor,anchor+"\n"+recordSlice+"\nconst record=("+recordProcess+")("+
     JSON.stringify(name)+","+JSON.stringify(image)+",compiler,execution,space,maximum,traceImages,options.tid,options.recordControl,"+
-    JSON.stringify(spacing)+","+JSON.stringify(pages)+");");
+    JSON.stringify(spacing)+","+JSON.stringify(pages)+","+(stride ?? 0)+"n);");
   // Let all initial slice entries reach the sampler, even on warm pages.
   edit("if (!trace && machine.warmChain) {","if (false) {");
   edit("try { retired = machine.run(budget, advanced, epoch); }",
