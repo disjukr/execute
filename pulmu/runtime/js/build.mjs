@@ -98,7 +98,8 @@ export function addPulmuCpu(assets, target = "wasm-gc") {
 // workers receive a classic script so they need no extra network requests.
 export const pulmuWorkerModules = [
   "runtime/memory/page-key.mjs", "runtime/memory/page-cache.mjs", "runtime/profile/history.mjs",
-  "tier2/promotion/profile.mjs", "tier3/pack/lookup.mjs", "runtime/js/pages.mjs",
+  "tier2/promotion/profile.mjs", "tier2/promotion/feedback.mjs",
+  "tier3/profile/selection.mjs", "tier3/pack/lookup.mjs", "runtime/js/pages.mjs",
   "tier2/specialize/function-options.mjs", "tier1/baseline/broker.mjs", "runtime/js/scheduler.mjs",
 ];
 

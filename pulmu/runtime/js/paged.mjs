@@ -1656,7 +1656,7 @@ export class PagedCpu {
       bid=(this.#passDemand ??= new PassDemand()).choose({
         longMode:this.#longMode,callLoop,internal,path,visits:crosses,interval,
         roots,rows:evidence,depth:this.#baseline.depth?.() ?? 0,incumbent,
-        prior:priorPass(chunks.get(origin),site)});
+        prior:this.#prior(chunks.get(origin),site)});
       if (!bid) return;
     }
     const returns = path ? returnLinks(path.selected) : [];
@@ -2145,7 +2145,7 @@ export class PagedCpu {
           site=passSite(pc,pc,chunks,roots,loop);
           bid=(this.#passDemand ??= new PassDemand()).choose({
             longMode:this.#longMode,loop,visits:loop.taken,roots,depth:this.#baseline.depth?.() ?? 0,
-            prior:priorPass(owner,site)});
+            prior:this.#prior(owner,site)});
           if (!bid) return;
           forecast=bid.forecast;
           message.passPlan=bid.passPlan;
@@ -2222,6 +2222,25 @@ export class PagedCpu {
     });
   }
 
+  #selectionStats() {
+    return this.#passStats ??= {
+      passRequested:0,passPreferred:0,passResponses:0,passWorkerMs:0,passQueueMs:0,
+      passUnsupported:0,passLate:0,passLinked:0,passLinkMs:0,passLinkedWorkerMs:0,
+      passPaid:0,passLosses:0,passReused:0,passReusedLosses:0};
+  }
+
+  #prior(owner,site) {
+    const row=priorPass(owner,site);
+    // A live vote has no file timestamp. Count exact profile matches
+    // at admission, including the cases that generate no worker job.
+    if (this.#samples && row?.at!==undefined) {
+      const stats=this.#selectionStats();
+      ++stats.passReused;
+      if (row.reason!=="trial") ++stats.passReusedLosses;
+    }
+    return row;
+  }
+
   #installedPass(entry,origin,site,bid,result,delivery,linkMs) {
     this.#passDemand.installed(linkMs);
     entry.receipt=passReceipt(origin,site,bid,result,delivery,linkMs);
@@ -2249,10 +2268,7 @@ export class PagedCpu {
   #compileRegion(origin, chunks, message, install, settled) {
     // The scheduler already timestamps queued jobs. Ask for the
     // duration only when it can inform the next private nomination.
-    const stats=message.passPlan && this.#samples && (this.#passStats ??= {
-      passRequested:0,passPreferred:0,passResponses:0,passWorkerMs:0,passQueueMs:0,
-      passUnsupported:0,passLate:0,passLinked:0,passLinkMs:0,passLinkedWorkerMs:0,
-      passPaid:0,passLosses:0});
+    const stats=message.passPlan && this.#samples && this.#selectionStats();
     if (stats) {
       ++stats.passRequested;
       if (message.forecast?.paid) ++stats.passPreferred;

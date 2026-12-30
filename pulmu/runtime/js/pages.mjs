@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
 import { createPulmuPageCache, pulmuExecutableSections, pulmuExecutableWindow } from "../memory/page-cache.mjs";
 import { createPulmuHistory } from "../profile/history.mjs";
+import { createPulmuSelections } from "../../tier3/profile/selection.mjs";
 import { pulmuPageKey, samePulmuPage } from "../memory/page-key.mjs";
 import { validPulmuHints, promotionProfile, promotionWeights } from "../../tier2/promotion/profile.mjs";
 
 // One registry per process group. The bit set is only a hint to avoid
 // asking for uncompiled pages. Collisions cost a lookup and cannot select
 // code. A worker receives only modules for pages that it actually visits.
-export function createPulmuPageRegistry({notify, onEvent, compile, aot, version, startupBaselines=128}={}) {
+export function createPulmuPageRegistry({notify, onEvent, compile, aot, version, autoPasses=false, startupBaselines=128}={}) {
   const index = new Int32Array(new SharedArrayBuffer(8192));
   // A bounded hint table shared by CPU workers. Each word pairs a tag
   // with a saturating count. Collisions only affect the time at which
@@ -20,6 +21,13 @@ export function createPulmuPageRegistry({notify, onEvent, compile, aot, version,
   const buckets = new Map();
   const clients = new WeakMap();
   const history=createPulmuHistory(version);
+  const selections=autoPasses && !compile && typeof version==="string" && version &&
+    createPulmuSelections(version,key=>{
+      // A CPU may have subscribed during the asynchronous cache read.
+      for (const page of buckets.get(key) ?? [])
+        for (const sub of page.subscribers) offerSelections(sub);
+      advertise(Number(key.split("/").at(-1)));
+    });
   let app, storage;
   const send = notify ?? ((worker,message) => {
     Atomics.add(worker.jitNotifications,0,1);
@@ -29,13 +37,13 @@ export function createPulmuPageRegistry({notify, onEvent, compile, aot, version,
   // Threads share an address space. Sibling processes may map unrelated
   // images at the same VA. Do not retain a DLL beyond its last section.
   const mappings=new WeakMap(), profiles=new WeakMap();
-  function locate(owner,base,bytes) {
+  function locate(owner,base,bytes,selection=false) {
     if (typeof base!=="bigint") return;
     for (const [start,{end,profile}] of mappings.get(owner) ?? []) {
       if (base<start || base>=end) continue;
       const {file,sections,image,scope,cache}=profile, rva=Number(base-start);
       const disk=pulmuExecutableWindow(file,sections,rva,bytes.length);
-      if (samePulmuPage(bytes,disk)) return {image,rva,scope,cache};
+      if (samePulmuPage(bytes,disk)) return selection ? {rva,profile,size:Number(end-start)} : {image,rva,scope,cache};
     }
   }
   function identify({bytes,longMode,maximum,shared=true,base},owner) {
@@ -47,8 +55,16 @@ export function createPulmuPageRegistry({notify, onEvent, compile, aot, version,
       page={bytes,longMode,maximum,shared,hash,key,entries:new Map(),subscribers:new Set(),hot:new Map()};
       bucket.push(page);
     }
-    page.disk ??= locate(owner,base,bytes);
+    if (compile) page.disk ??= locate(owner,base,bytes);
     return page;
+  }
+
+  function offerSelections({page,owner,base,id,worker}) {
+    // Identical executable pages can occur at unrelated locations.
+    // Consult this subscription's mapping, never the shared page.
+    const source=locate(owner,base,page.bytes,true);
+    const choices=source && selections.query(source,page.key);
+    if (choices?.length) send(worker,{kind:"pulmuPages",id,bytes:page.bytes,modules:[],choices});
   }
 
   function bind(worker,id,source,owner) {
@@ -59,6 +75,11 @@ export function createPulmuPageRegistry({notify, onEvent, compile, aot, version,
     const subscription={worker,id,page};
     page.subscribers.add(subscription);
     client.set(id,subscription);
+    if (selections) {
+      subscription.owner=owner;
+      subscription.base=source.base;
+      if (selections.available.has(page.key)) offerSelections(subscription);
+    }
     if (page.entries.size) {
       const modules=[...new Set(page.entries.values())].map(item=>allowed(page,item)).filter(item=>item.starts.length);
       if (modules.length) send(worker,{kind:"pulmuPages",id,bytes:page.bytes,modules});
@@ -185,13 +206,17 @@ export function createPulmuPageRegistry({notify, onEvent, compile, aot, version,
     });
   }
 
-  function handle(worker,{id,source,artifact,hot,hints,forecast,header,observed,feedback,release:retire},owner) {
+  function handle(worker,{id,source,artifact,hot,hints,forecast,header,observed,feedback,selection,release:retire},owner) {
     let subscription=clients.get(worker)?.get(id);
     if (retire || source) release(subscription);
     if (retire) return;
     if (source) subscription=bind(worker,id,source,owner);
     const page=subscription?.page;
     if (!page) return;
+    if (selection && selections) {
+      const source=locate(subscription.owner,subscription.base,page.bytes,true);
+      if (source) selections.note(source,page.key,selection);
+    }
     if (feedback) {
       const {pc,reason}=feedback;
       if ((reason==="guard" || reason==="split") && Number.isInteger(pc) && pc>=0 && pc<4096)
@@ -228,14 +253,16 @@ export function createPulmuPageRegistry({notify, onEvent, compile, aot, version,
   // Read only profile keys at launch. Reconstruct file-backed candidates
   // for workers to validate or rebuild. Never wait for them to run the PE.
   function prepare(file,image,cache) {
-    if (!file || !image || !compile) return;
+    if (!file || !image || (!compile && !selections)) return;
     let profile=profiles.get(file);
     if (!profile) {
       app ??= image;
       profile={file,image,scope:app+"@"+image,sections:pulmuExecutableSections(file),
         cache:cache ?? (storage ??= createPulmuPageCache())};
       profiles.set(file,profile);
-      profile.ready=prefetch(profile).catch(()=>onEvent?.("failed",1));
+      if (selections) profile.choices=new Map();
+      profile.ready=(selections ? selections.load(profile) : prefetch(profile))
+        .catch(()=>onEvent?.("failed",1));
     }
     return profile.ready;
   }
@@ -350,7 +377,8 @@ export function createPulmuPageRegistry({notify, onEvent, compile, aot, version,
     if (page && page.longMode===longMode && page.maximum===maximum && page.shared===shared)
       return page.bytes;
   }
-  return {index,heat,handle,source,close,prepare,map,unmap,flush:history.flush};
+  const flush=selections ? ()=>Promise.all([history.flush(),selections.flush()]) : history.flush;
+  return {index,heat,handle,source,close,prepare,map,unmap,flush};
 }
 
 // Installation is deliberately lazy. Most threads visit only a few
@@ -417,6 +445,10 @@ export function createPulmuPageClient(index,send,promotions=true,heat) {
       charge: heat ? charge : undefined,
       warmed(offset) { return reported?.has(offset); },
       publish(artifact) { post(artifact); },
+      prior: autoPasses ? ()=>subscribed.get(id)?.choices : undefined,
+      report: autoPasses ? selection=>{
+        if (id!==undefined) send({kind:"pulmuPage",id,selection});
+      } : undefined,
       // A Tier 1-only client may still share modules and consume DLL
       // packs. Do not arm the per-entry counter without an optimizer.
       promote: promotions ? (hot,hints,forecast,header,observed)=>post(undefined,hot,hints,forecast,header,observed) : undefined,
@@ -432,9 +464,10 @@ export function createPulmuPageClient(index,send,promotions=true,heat) {
     };
   }
 
-  function receive({id,bytes,modules}) {
+  function receive({id,bytes,modules,choices}) {
     const channel=subscribed.get(id);
     if (!channel || !samePulmuPage(bytes,channel.bytes)) return;
+    if (autoPasses && Array.isArray(choices)) channel.choices=choices;
     for (const artifact of modules) channel.offer(artifact);
   }
   return {observe,receive,image,promotions,callLoops,hotPaths,autoPasses,sharedHeat:!!heat};
