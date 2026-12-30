@@ -451,6 +451,20 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 
 [고정 주행 도구](../dev/graphics-targets.mjs)에서 `--tm-engine auto`를 지정한다. [설치 통지](../dev/trackmania-clock.mjs)는 공개 진입점, 블록 수, 닫힌 경로 여부, 실제 적용한 구성, 크기와 페이지 시각을 남긴다. `--trace-pulmu` 없이 후보별 최초 설치와 재설치를 볼 수 있다. 설치가 없던 실행도 그대로 비교한다. 같은 지점의 반복 통지, 다른 공개 위치에서 겹치는 코드, 설치 이후 복원이나 실행 횟수는 서로 구분한다. 완료 횟수와 이탈 사유가 필요하면 상세 추적을 켠 별도 주행의 [완료 계수](#pass-commits)를 사용한다.
 
+<a id="public-cycle"></a>
+
+### 하나의 폐쇄 경로를 설치한 뒤 남은 Tier 1 왕복
+
+- [후보 관리](tier2/promotion/candidates.mjs)의 `checkCoverage`는 자동 선택으로 진입점 하나를 공개한 직후, 해당 그래프에 포함된 두 라벨이 여전히 서로 다른 Tier 1에서 왕복하는지 확인한다. 공개한 진입점과 나머지 라벨을 구분한다. 이미 교체·복원한 소유자나 필요한 호출 대상이 없는 후보는 제외한다.
+- [디스패처](runtime/dispatch/account.mbt)의 `publicCycle`은 두 연결 모두 상대를 안정적인 목적지로 확인한 경우에만 한쪽의 전이 표본을 다시 받는다. 기존 4,093회 주기를 쓴다. [실행기](runtime/js/paged.mjs)는 이후 같은 방향의 새 전이 통지가 왔을 때 두 소유자와 현재 공개 버전이 모두 유효하면 이전에 시도한 크기를 한 번 더 허용한다. 대기 작업과 중복하지 않으며 기존 8회 제한, 호출 대상·비용·설치 검사를 유지한다. `passWatched`와 `passReviewed`는 각각 새 관측 시작과 재평가 허용 횟수다. 설치 건수는 별도로 센다.
+- [실행 검사](../lib/tests/pulmu-moonbit.mjs) `covered public pair`는 i386·AMD64의 실제 두 페이지를 왕복한다. 표본 7개, 충분한 표본, 한쪽을 교체한 경우와 자동 선택 해제를 대조한다. `growing handoff`는 두 요청의 워커·호출 스레드 시간을 각각 고정한다. 싼 앞부분과 분석에 100ms가 든 앞부분, 반대 순서와 일괄 응답, 페이지 무효화를 검사한다. [후보 검사](../lib/tests/pulmu-workers.mjs) `private graph can reconsider`는 소유자 변경·무효화·대기·방향 변경을 확인한다.
+
+<a id="choice-misses"></a>
+
+### 이전 실행과 조건이 달라진 후보 구분
+
+[선택 이력 조회](tier2/promotion/feedback.mjs)는 현재 실행 판정이 없고 파일 이력이 있는 페이지에서 일치하는 행을 찾지 못하면 상세 추적에만 첫 차이를 센다. 공개 후보 쌍(`passOtherEdge`), 의존 페이지 위치·키 집합(`passOtherPages`), 후보 라벨 순서의 서명(`passOtherLabels`), 분기 편중도(`passOtherBias`) 순이다. 단위는 요청 전 평가 한 번이다. 파일을 읽지 못했거나 빈 페이지는 세지 않는다. [`profile misses` 검사](../lib/tests/pulmu-workers.mjs)로 페이지 순서만 다른 일치, 여러 조건의 동시 변경과 현재 실행의 판정 우선순위를 확인한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
