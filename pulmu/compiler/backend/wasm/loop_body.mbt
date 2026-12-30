@@ -175,7 +175,24 @@ fn Code::loop_spans(
           s.pages + 2 * i
         }
         let resident = definitions is Some((leaf, _)) && leaf.resident_pages
-        c.span_probe(span, s.words[i].0, depth, cache~, resident~)
+        if anchors is Some(_) &&
+          span.narrow &&
+          span.terms is [(@ir.SP, 1UL)] &&
+          span.rights is (1 | 2 | 3) &&
+          width > 0 &&
+          width <= 4096 &&
+          cache < 0 &&
+          c.role is Private({ page: Some(site), .. }) {
+          // This is the independent, non-looping prelude. Only a
+          // pinned private mapping may skip the ordinary stripe probe.
+          c.raw(b"\x02\x7e\x02\x40")
+          c.receive_page(site, width, span.rights)
+          c.raw(b"\x0c\x01\x0b")
+          c.span_probe(span, s.words[i].0, depth + 1, cache~, resident~)
+          c.op(0x0b)
+        } else {
+          c.span_probe(span, s.words[i].0, depth, cache~, resident~)
+        }
       }
     } else {
       c.range_pointer(width, span.rights)

@@ -160,7 +160,19 @@ const WORD_VALUE : Int32 = WORD_IN + 1
 const WORD_PTR : Int32 = WORD_VALUE + 1
 
 ///|
-const VALUE : Int32 = WORD_PTR + 1
+const MAP_IN : Int32 = WORD_PTR + 1
+
+///|
+const MAP_GUEST : Int32 = MAP_IN + 1
+
+///|
+const MAP_OFFSET : Int32 = MAP_GUEST + 1
+
+///|
+const MAP_OUT : Int32 = MAP_OFFSET + 1
+
+///|
+const VALUE : Int32 = MAP_OUT + 1
 
 ///|
 fn Code::value(self : Code, id : Int32) -> Unit {

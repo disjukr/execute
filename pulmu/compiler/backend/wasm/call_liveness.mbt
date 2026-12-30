@@ -141,6 +141,9 @@ priv struct CallSignature {
   sources : Array[StackWrite]
   outputs : Array[StackWrite]
   mut word : StackRead?
+  mut page : PageUse?
+  calls : Array[PageSource]
+  rets : Array[PageSource]
   mut delayed : ReturnedFlags?
   mut overwrite : Int32
 }
@@ -167,6 +170,9 @@ fn CallSignature::new(incoming : Int32, outgoing : Int32) -> CallSignature {
     sources: [],
     outputs: [],
     word: None,
+    page: None,
+    calls: [],
+    rets: [],
     delayed: None,
     overwrite: 0,
   }

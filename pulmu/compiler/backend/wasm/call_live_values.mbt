@@ -52,6 +52,14 @@ fn Code::live_inputs(c : Code, sig : CallSignature) -> Unit {
     c.with_index(0x20, base + sig.args.length() + 1)
     c.set(WORD_VALUE)
   }
+  if sig.page is Some(_) {
+    c.with_index(0x20, c.role.parameters() - 1)
+    c.set(MAP_IN)
+    c.get(VALUE + @ir.SP)
+    c.lit(0xfffffffffffff000UL)
+    c.op(0x83)
+    c.set(MAP_GUEST)
+  }
   // A short slice or segment guard can precede the first write.
   // This old value is a recovery input only. Initialize it *before*
   // the independent arithmetic prelude, even when the hot path is
@@ -84,6 +92,9 @@ fn Code::live_results(c : Code, sig : CallSignature) -> Unit {
   if !sig.outputs.is_empty() {
     c.get(WORD_HOST)
     c.get(WORD_BITS)
+  }
+  if !sig.rets.is_empty() {
+    c.get(MAP_OUT)
   }
   for lane in sig.returns {
     c.pack_lane(lane, slot => c.get(VALUE + slot))
@@ -126,6 +137,7 @@ fn Code::call_arguments(
   budget : Int32,
   push : (Int32) -> Unit,
   word~ : Int32? = None,
+  page~ : Int32? = None,
 ) -> Unit {
   if sig.inputs.is_empty() {
     c.lit(0UL)
@@ -155,6 +167,13 @@ fn Code::call_arguments(
       }
     }
   }
+  if sig.page is Some(_) {
+    match page {
+      None => c.lit(0UL)
+      Some(index) if index < 0 => c.get(MAP_OUT)
+      Some(index) => c.with_index(0x20, index)
+    }
+  }
 }
 
 ///|
@@ -179,7 +198,13 @@ fn Code::transfer_arguments(
 ) -> Unit {
   let sig = group.signature(destination)
   if destination < 0 {
-    c.call_arguments(sig, FUEL, slot => c.get(VALUE + slot), word=Some(-1))
+    c.call_arguments(
+      sig,
+      FUEL,
+      slot => c.get(VALUE + slot),
+      word=Some(-1),
+      page=Some(-1),
+    )
   } else {
     let callee = group.signature(-1)
     // An unconsumed result still belongs to the architectural frame.
@@ -195,7 +220,10 @@ fn Code::transfer_arguments(
           c.with_index(0x20, base + callee.result_offset(slot))
         }
       },
-      word=Some(base + callee.scalar_returns() - 2),
+      word=Some(
+        base + callee.scalar_returns() - 2 - (!callee.rets.is_empty()).to_int(),
+      ),
+      page=Some(base + callee.scalar_returns() - 1),
     )
   }
 }
@@ -235,7 +263,11 @@ fn Code::call_contract(m : Code, group : CallGroup) -> Unit {
       size += 2 + 2 * (sig.args.length() + sig.returns.length())
     }
   }
-  let words = group.passes_words()
+  let pages = group.passes_pages()
+  if pages {
+    size += 2 * group.signatures.length()
+  }
+  let words = pages || group.passes_words()
   if words {
     size += group.signatures.length() * 2
   }
@@ -246,7 +278,9 @@ fn Code::call_contract(m : Code, group : CallGroup) -> Unit {
   m.uint(size)
   m.raw(b"\x09pulmu:abi")
   m.op(
-    if words {
+    if pages {
+      6
+    } else if words {
       5
     } else if !kept.is_empty() {
       4
@@ -283,6 +317,15 @@ fn Code::call_contract(m : Code, group : CallGroup) -> Unit {
         },
       )
       m.op(if sig.outputs.is_empty() { 0 } else { sig.outputs[0].size })
+      if pages {
+        m.op(
+          match sig.page {
+            Some(p) => p.rights
+            None => 0
+          },
+        )
+        m.op((!sig.rets.is_empty()).to_int())
+      }
     }
   }
   if words || !kept.is_empty() {

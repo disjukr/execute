@@ -691,7 +691,9 @@ fn Code::finish(
   }
   // The public receipt counts only decoded CALL and RET crossings.
   // Diagnostic word counters are separate and never enter timed code.
-  let forwards = if crossings > 0 && call_group is Some(g) && g.passes_words() {
+  let forwards = if crossings > 0 && call_group is Some(g) && g.passes_pages() {
+    4
+  } else if crossings > 0 && call_group is Some(g) && g.passes_words() {
     2
   } else {
     0
@@ -751,7 +753,7 @@ fn Code::finish(
   }
   for i in 0..<forwards {
     m.op(1)
-    m.op(109 + i)
+    m.op(if i < 2 { 109 + i } else { 112 + i })
     m.op(3)
     m.op(globals_count + crossings + i)
   }

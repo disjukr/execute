@@ -820,7 +820,11 @@ pub fn emit(
     if group.mode >= 5 {
       group.plan_values(blocks)
       if group.mode >= 10 {
-        group.plan_words(blocks, relocate is Some((_, true)))
+        let wide = relocate is Some((_, true))
+        group.plan_words(blocks, wide)
+        if group.mode >= 11 {
+          group.plan_pages(blocks, wide)
+        }
       }
     } else if group.mode == 4 {
       group.pick_argument(blocks)
@@ -944,7 +948,7 @@ pub fn emit(
         (
           blocks.length() > 1 ||
           blocks.any(b => b.steps.length() >= 4) ||
-          (call_group is Some(g) && g.passes_words())
+          (call_group is Some(g) && (g.passes_words() || g.passes_pages()))
         ),
     )
   } else {

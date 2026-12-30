@@ -64,9 +64,11 @@ function link(ctx,baseline,body,origin,trace) {
   let forwarded;
   const now=performance.now();
   function install({module},pcs,base,opt) {
-    const {f,j,m,n}=new WebAssembly.Instance(module,{env}).exports;
+    const {f,j,m,n,r,s}=new WebAssembly.Instance(module,{env}).exports;
     if(opt && m instanceof WebAssembly.Global && n instanceof WebAssembly.Global)
-      forwarded=()=>({arguments:Number(m.value),results:Number(n.value)});
+      forwarded=()=>({arguments:Number(m.value),results:Number(n.value),
+        ...(r instanceof WebAssembly.Global && s instanceof WebAssembly.Global &&
+          {callPages:Number(r.value),returnPages:Number(s.value)})});
     for(const pc of pcs) {
       if(active.has(pc) && !opt)continue;
       const entry=j??f;

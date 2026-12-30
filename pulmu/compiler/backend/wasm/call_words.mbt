@@ -204,10 +204,13 @@ fn CallRole::separate_words(
   blocks : Array[@cfg.Block],
   plans : Array[@specialize.Plan],
 ) -> Unit {
-  let (src, dst) = match role {
-    Sending(s) if !s.sources.is_empty() => (s.sources, None)
-    Private(s) if !s.outputs.is_empty() || s.word is Some(_) =>
-      (s.outputs, s.word)
+  let (src, dst, pages, access) = match role {
+    Sending(s) if !s.sources.is_empty() || !s.calls.is_empty() =>
+      (s.sources, None, s.calls, None)
+    Private(s) if !s.outputs.is_empty() ||
+      s.word is Some(_) ||
+      !s.rets.is_empty() ||
+      s.page is Some(_) => (s.outputs, s.word, s.rets, s.page)
     _ => return
   }
   for i, p in plans {
@@ -219,7 +222,10 @@ fn CallRole::separate_words(
       let mut split = false
       for k in part.start..<part.end {
         let pc = steps[k].pc
-        if src.any(w => w.pc == pc) || (dst is Some(r) && r.pc == pc) {
+        if src.any(w => w.pc == pc) ||
+          (dst is Some(r) && r.pc == pc) ||
+          pages.any(s => s.pc == pc) ||
+          (access is Some(p) && p.pc == pc) {
           split = true
           break
         }
@@ -251,11 +257,7 @@ fn CallRole::separate_words(
 
 ///|
 fn CallSignature::extra_args(sig : CallSignature) -> Int32 {
-  if sig.word is Some(_) {
-    2
-  } else {
-    0
-  }
+  (if sig.word is Some(_) { 2 } else { 0 }) + (sig.page is Some(_)).to_int()
 }
 
 ///|
@@ -276,20 +278,29 @@ fn Code::push_word(
   store : @ir.Store,
   depth : Int32,
 ) -> Bool {
-  let sources = match c.role {
-    Sending(sig) => sig.sources
-    Private(sig) => sig.outputs
+  let (sources, send) = match c.role {
+    Sending(sig) =>
+      (
+        sig.sources,
+        find_transfer(sig.calls, s => s.pc == pc && s.width == store.bytes),
+      )
+    Private(sig) => (sig.outputs, None)
     _ => return false
   }
-  guard !sources.is_empty() && c.leased && !c.held && !c.batch else {
+  guard c.leased && !c.held && !c.batch else { return false }
+  let page = c.role.page_use(pc, store.bytes, 2)
+  let copy = find_transfer(sources, w => w.pc == pc && w.size == store.bytes)
+  guard copy is Some(_) || page is Some(_) || send is Some(_) else {
     return false
   }
-  for w in sources {
-    guard w.pc == pc && w.size == store.bytes else { continue }
-    c.publish_word()
-    c.value(a)
-    c.set(MOVE_ADDRESS)
-    c.private_address(w.size)
+  c.publish_word()
+  c.value(a)
+  c.set(MOVE_ADDRESS)
+  c.access_stack(store.bytes, page)
+  if send is Some(src) {
+    c.offer_page(src)
+  }
+  if copy is Some(w) {
     c.tee(WORD_HOST)
     c.value(store.value)
     if w.size == 4 {
@@ -307,25 +318,29 @@ fn Code::push_word(
     c.lit(w.distance.to_uint64())
     c.raw(b"\x5a\x1b")
     c.set(WORD_HOST)
-    c.lit(0UL)
-    c.set(ALIAS)
-    c.lit(0UL)
-    c.set(STOP)
-    c.private_slow()
+  } else {
+    c.value(store.value)
+    c.mem(if store.bytes == 4 { 0x3e } else { 0x37 }, 0, 0)
+  }
+  c.lit(0UL)
+  c.set(ALIAS)
+  c.lit(0UL)
+  c.set(STOP)
+  c.end_stack(page, send)
+  if copy is Some(_) {
     c.lit(0UL)
     c.set(WORD_HOST)
-    c.move_call(
-      a,
-      w.size,
-      Some(store.value),
-      ALIAS,
-      depth + 1,
-      retry_lease=false,
-    )
-    c.op(0x0b)
-    return true
   }
-  false
+  c.move_call(
+    a,
+    store.bytes,
+    Some(store.value),
+    ALIAS,
+    depth + 1,
+    retry_lease=page is Some(_),
+  )
+  c.drop_page(page)
+  true
 }
 
 ///|
@@ -389,27 +404,35 @@ fn Code::pop_word(
   result : Int32,
   depth : Int32,
 ) -> Bool {
-  guard c.role is Private({ word: Some(read), .. }) &&
-    read.pc == pc &&
-    read.size == bytes &&
-    c.leased &&
-    !c.held &&
-    !c.batch else {
+  guard c.role is Private(sig) && c.leased && !c.held && !c.batch else {
     return false
   }
+  let page = c.role.page_use(pc, bytes, 1)
+  let send = find_transfer(sig.rets, s => s.pc == pc && s.width == bytes)
+  let copy = sig.word is Some(w) && w.pc == pc && w.size == bytes
+  guard copy || page is Some(_) || send is Some(_) else { return false }
   c.publish_word()
   c.value(a)
   c.set(MOVE_ADDRESS)
-  c.private_address(bytes)
-  c.set(WORD_PTR)
-  c.word_load(read)
+  c.access_stack(bytes, page)
+  if send is Some(src) {
+    c.offer_page(src)
+  }
+  if copy {
+    c.set(WORD_PTR)
+    c.word_load(sig.word.unwrap())
+  } else {
+    c.mem(if bytes == 4 { 0x35 } else { 0x29 }, 0, 0)
+  }
   c.set(c.slot(result))
   c.lit(0UL)
   c.set(STOP)
-  c.private_slow()
-  c.move_call(a, bytes, None, result, depth + 1, retry_lease=false)
-  c.op(0x0b)
-  c.lit(0UL)
-  c.set(WORD_IN)
+  c.end_stack(page, send)
+  c.move_call(a, bytes, None, result, depth + 1, retry_lease=page is Some(_))
+  c.drop_page(page)
+  if copy {
+    c.lit(0UL)
+    c.set(WORD_IN)
+  }
   true
 }
