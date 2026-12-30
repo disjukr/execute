@@ -47,6 +47,29 @@ test("V8 selection follows the requested call site on either side of a shared le
     assert.throws(()=>nameEntry(bytes,"x","caller",binding),/one uninstrumented/);
 });
 
+test("V8 selects one caller pair for guarded targets and rejects malformed prediction tables",()=>{
+  const body=assemble(`(module
+    (func $leaf) (func $helper) (func $sender call $leaf) (func $after)
+    (func (export "f") call $sender))`);
+  const group=(version,n,sites=1,counters=0,policy=3)=>Buffer.concat([
+    body,Buffer.from([0,16+8*n,11]),Buffer.from("pulmu:calls"),
+    Buffer.from([version,policy,sites,counters]),Buffer.alloc(8*n),
+  ]);
+  for(const [version,n] of [[5,3],[6,4]]) {
+    const bytes=group(version,n);
+    for(const [role,index] of [["callee",0],["caller",2],["consumer",3],["wrapper",4]]) {
+      const actual=nameEntry(bytes,"pulmuCycle_guarded",role);
+      assert.equal(actual.index,index);
+      assert(WebAssembly.validate(actual.wasm));
+    }
+    assert.throws(()=>nameEntry(bytes,"x","caller",1),/one uninstrumented/);
+    for(const corrupt of [group(version,0),group(version,n-1),group(version,n+1),
+      group(version,n,2),group(version,n,1,2),group(1,n),group(7,n),
+      group(version,n,1,0,6),group(6,4,1,0,2)])
+      assert.throws(()=>nameEntry(corrupt,"x","caller"),/one uninstrumented/);
+  }
+});
+
 test("private role counts follow the call receipt through helpers and a public wrapper",()=>{
   const body=assemble(`(module
     (import "env" "inc" (func $inc (param i32) (result i32)))

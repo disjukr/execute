@@ -57,10 +57,18 @@ export function nameEntry(bytes,label,role,binding) {
         const [version,mode,sites,counters]=new Uint8Array(receipt[0]);
         const aliases=version===3 && sites>=2 && sites<=4;
         const chain=version===4 && sites===2 && [1,3,5].includes(mode) && binding===undefined;
-        const pairs=version===1 || chain ? sites:aliases || (version===2 && sites===1)?1:0;
+        // Indirect calls have one sender/consumer pair. Their three
+        // signed labels (four for the second target) follow the header.
+        const indirect=version===5 || version===6;
+        const size=version===6 ? 36 : indirect ? 28 : 4;
+        const predicted=sites===1 && (version===5 ?
+          ["dispatch","call","return","values","live","adaptive"].includes(pulmuCallPolicies[mode-1]) :
+          version===6 && pulmuCallPolicies[mode-1]==="return");
+        const single=aliases || predicted || (version===2 && sites===1);
+        const pairs=version===1 || chain ? sites : single ? 1 : 0;
         const outer=role==="outer" || role==="tail";
         const slot=chain?(outer?1:0):binding??(pairs===1?0:undefined);
-        if (receipt.length!==1 || receipt[0].byteLength!==4 || !pairs || pairs>4 || !mode || mode>pulmuCallPolicies.length ||
+        if (receipt.length!==1 || receipt[0].byteLength!==size || !pairs || pairs>4 || !mode || mode>pulmuCallPolicies.length ||
             !Number.isInteger(slot) || slot<0 || slot>=pairs ||
             counters!==0 || defined<2*pairs+2 || index!==first+defined-1 ||
             !(chain && outer) && !["callee","caller","consumer","wrapper"].includes(role))
