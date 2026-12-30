@@ -345,6 +345,12 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [Wasm 생성](compiler/backend/wasm/float_leaf.mbt)은 `--cycle-pass restore`에서만 이 복원식을 시도한다. 결과 저장과 세대 검사가 끝난 뒤 입력을 확정한다. 다음 순환 준비 중 임시값이 바뀌어도 확정한 로컬은 덮어쓰지 않는다. 첫 순환이 실패하면 원래 플래그를 유지한다. 완료한 순환이 있으면 정밀 경로 합류와 무효화 양쪽에서 [공통 플래그 생성기](compiler/backend/wasm/region_flags.mbt)를 사용한다.
 - [IR 검사](compiler/optimize/float_cycle_wbtest.mbt)는 일부 경로의 이전 CF 의존성과 가드 사용을 거른다. [실행 검사](../lib/tests/pulmu-replay.mjs)의 `weighted PE32`는 실제 저장 뒤 코드 세대를 바꾸고 다음 순환의 읽기 실패도 강제한다. PC·완료량·플래그·x87·메모리와 재개 결과를 확인한다. [A01 독립 재생](PROGRESS.md#deferred-eflags-289)에서는 같은 빌드의 `feasible`을 대조군으로 쓴다.
 
+### x87 순환에서 각 입력에 허용되는 지수 범위
+
+- [역순 분석](compiler/optimize/leaf_bounds.mbt)은 정적 증명이 필요한 연산마다 0이 아닌 결과의 최소 격자와 절댓값 상한을 입력으로 거슬러 올라간다. 합·차는 한 비트의 여유를 두며 곱은 두 피연산자가 동시에 한계에 올 수 있다고 가정한다. 같은 값의 사용처가 여럿이면 모두 만족하는 교집합을 쓴다. FABS·FCHS는 크기를 유지한다. 증명할 수 없는 식에서는 기존 검사로 돌아간다.
+- [입력 검사](compiler/backend/wasm/float_leaf.mbt)는 `--cycle-pass ranges`에서 이 분석을 쓴다. ±0을 따로 허용하고 비정규·무한·NaN은 거른다. 배정밀도 원본은 정확한 왕복이 가능한지 검사한다. 결과 검사로 안전성을 확보하던 곱과 나눗셈은 입력 크기를 완화해도 결과의 0·최소 정상값·범위 밖 반올림을 계속 구분한다.
+- [IR 검사](compiler/optimize/float_cycle_wbtest.mbt)의 `binary32 proof`는 같은 값의 여러 용도와 미지원 값의 전파를 검사한다. [실행 검사](../lib/tests/pulmu-replay.mjs)의 `x87 input bounds`는 두 메모리 방식에서 제곱과 나눗셈의 경계 안팎을 바꾸고 이탈 이유, 완료량, 저장 전 상태와 Tier 0 재개 뒤의 프레임·메모리를 참조 실행기와 대조한다. [실제 입력 비교](PROGRESS.md#input-bounds-293)는 같은 컴파일러의 `--cycle-baseline feasible`을 쓴다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
