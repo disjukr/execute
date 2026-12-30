@@ -445,6 +445,12 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 
 [검사 도구](../dev/compare-trackmania.mjs)의 `--check-reference DIR/tm.json`은 내장된 첫 실행 결과까지 재귀적으로 대조한다. 같은 실행 파일·설정·CPU 빌드와 161개 시점의 속도·거리를 확인하고 표본 자체를 재사용하면 거부한다. `--selection`을 사용하는 새 프로필 비교에서는 이력 인계가 있는 결과를 받지 않는다. [자동 검사](../dev/compare-trackmania.test.mjs)에 첫 실행의 누락, 다른 모드와 빌드, 섞인 프로필·모듈·팩을 넣는다.
 
+<a id="entry-notice"></a>
+
+### 자동 승급의 실제 설치와 실행량 구분
+
+[고정 주행 도구](../dev/graphics-targets.mjs)에서 `--tm-engine auto`를 지정한다. [설치 통지](../dev/trackmania-clock.mjs)는 공개 진입점, 블록 수, 닫힌 경로 여부, 실제 적용한 구성, 크기와 페이지 시각을 남긴다. `--trace-pulmu` 없이 후보별 최초 설치와 재설치를 볼 수 있다. 설치가 없던 실행도 그대로 비교한다. 같은 지점의 반복 통지, 다른 공개 위치에서 겹치는 코드, 설치 이후 복원이나 실행 횟수는 서로 구분한다. 완료 횟수와 이탈 사유가 필요하면 상세 추적을 켠 별도 주행의 [완료 계수](#pass-commits)를 사용한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
