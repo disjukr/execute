@@ -428,6 +428,15 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 
 [헬테이커 벤치마크](../dev/bench-helltaker.mjs)에서 `--trace-pulmu`를 켜면 [화면 관측](../dev/helltaker-frames.mjs)의 `pulmu.json`에 첫 화면·입력 안내·첫 대화·첫 퍼즐의 `milestones`가 남는다. 각 장면의 표시 시각과 표본 수집 시각을 따로 기록한다. 한 번의 브라우저 평가에서 `stats.compilationByTier`의 대기열 합계, `stats.pool`의 승급과 폐기 시간, `threads`의 설치·복원 결과를 수집한다. 워커와 스레드의 병렬 시간은 서로 겹친다. 장면 차이에는 같은 출처의 누적값만 사용한다. 전체 함수 표본이 도착한 시점의 `pulmu-start.json`과 `pulmu-start-costs.json`은 별도로 본다.
 
+<a id="pass-history"></a>
+
+### Tier 3에서 선택 결과를 읽는 조건
+
+- [파일별 요약](tier3/profile/selection.mjs)은 `tier2: "auto"`에서만 기존 IndexedDB의 `profiles` 저장소를 사용한다. 앱과 모듈의 식별자, 실행 파일 기준 페이지 RVA와 코드 키, CPU 컴파일러 식별자, 실행 폭·메모리 최대 크기·공유 규약을 대조한다. 프로필 형식은 `passes/1`이다. CPU 프레임과 절대 주소, 게스트 데이터, Wasm은 저장하지 않는다.
+- 한 파일 안의 실행 창을 8개까지 확인한다. [페이지 레지스트리](runtime/js/pages.mjs)는 구독한 프로세스의 실제 매핑과 실행 파일의 최초 입력을 바이트 단위로 대조한다. 의존 페이지 키와 후보 라벨·분기 편중도는 우선순위에만 영향을 준다. 기존 설치 시점의 전체 코드 바이트·권한·세대와 실행 가드 검사를 유지한다.
+- 성공·실패·표본 수와 워커·준비·복구 비용을 보관한다. 순이익은 다시 계산한다. 7일 이내의 기록만 사용하고 페이지마다 최근 16개 후보, 기존 저장소 전체에서 최대 2,048개 페이지를 유지한다. 기록을 읽을 수 없거나 형식이 틀리면 현재 실행 관측만 사용한다. 같은 PC라도 분기 분포나 후보 구성이 달라지면 다시 학습하며 현재 실행의 판정을 우선한다.
+- [검사](../lib/tests/pulmu-moonbit.mjs) `private choices replay`와 `a new automatic CPU`는 재배치·다른 매핑·실행 창 잘림·코드 변경·컴파일러 변경·지연 응답·오류 및 i386과 AMD64에서 이익 우선 → 손실 억제 → 새 빌드 재평가를 실행한다. 상세 추적의 `passReused`는 저장한 조건과 일치한 후보 평가 횟수, `passReusedLosses`는 그중 복원·가드 실패가 있었던 평가 횟수다. `passPreferred`는 이번 실행 관측까지 포함해 이익을 인정한 실제 요청 수다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
