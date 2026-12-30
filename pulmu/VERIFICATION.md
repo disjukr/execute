@@ -626,6 +626,11 @@ node dev/bench-pulmu-calls.mjs --runtime DIR --abi live --prepared --leaf-only -
 - `auto-hold`, `auto-hold-share` 또는 `--abi x87,hold`로 비교한다. 보존 대상은 호출자가 만들고, 피호출자의 모든 경로에서 바뀌지 않으며, 복귀 후 읽히는 슬롯이다. 대상이 있으면 `pulmu:abi` v4의 형식 목록과 지연 플래그 정보 사이에 개수와 슬롯 번호가 들어간다.
 - `call_liveness_wbtest.mbt`는 합류·루프·두 RET의 사용과 변경을 검사한다. `private calls keep`와 `private calls distinguish`가 보존값의 전달과 실패 시 발행을, `live senders`와 `a code write during`이 의존 페이지 변경과 실행 중 이탈을 검사한다. 미확인 호출·장벽·서비스가 있으면 보존 집합은 비운다. 신뢰할 수 없는 간선을 통해 보존을 전파하지 않는다.
 
+### 스택 인자와 결과 전달
+
+- `auto-stack`과 `auto-stack-share`, 호출 재생의 `--abi hold,stack --check-cuts`를 사용한다. `pulmu:abi` v5에 입력과 결과 슬롯 폭이 기록된다. `metrics.stackHits`의 `arguments`와 `results`는 비추적 계수용 본문이 실제로 읽기를 대체한 횟수다. 시간 측정과 예산 검사는 계수기 없는 본문을 쓴다.
+- `private stack` 검사에서 i386·AMD64의 입력과 결과, 별칭·부분 겹침·페이지 분할·반환지 변경과 공용 진입을 대조한다. 저장과 RET은 게스트 메모리에서 수행한다. 전달 대상은 증명한 단일 슬롯으로 한정하고 공유 접근에서는 읽기를 유지한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
