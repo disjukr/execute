@@ -636,6 +636,11 @@ node dev/bench-pulmu-calls.mjs --runtime DIR --abi live --prepared --leaf-only -
 - `auto-pages`와 `auto-pages-share`를 `--abi stack,pages --check-cuts`로 대조한다. `pulmu:abi` v6은 각 진입점의 요청 권한과 RET의 검증 결과 유무를 담는다. `metrics.stackHits.callPages`와 `returnPages`가 비추적 실행에서 주소 검증을 재사용한 횟수다.
 - `private mapping` 검사는 i386·AMD64 첫 접근의 읽기와 쓰기, 권한이 부족한 태그, 임대 비활성, 알 수 없는 쓰기와 오류, 분할 접근과 인접 페이지, RET의 큰 SP 이동, 중단 후 같은 가상 주소의 재매핑을 다룬다. 독립 진입은 비어 있는 증명으로 시작한다. 공유 경로와 검증 범위 밖의 접근에는 일반 메모리 어댑터를 사용한다.
 
+### 고정 길이 호출 사슬과 정밀 예산
+
+- `auto-budget`, `auto-budget-share`, `--abi pages,budget --check-cuts`. 단일 블록 세 개의 완료량과 이탈을 증명하고 합계가 1,024명령 이내일 때 입구에서 전체 예산을 검사한다. 잔여 예산으로 완료할 수 없는 마지막 블록은 원래 PC에서 다시 시작한다. 가변 반환·반복·선행 블록은 기존의 세부 검사를 유지한다.
+- `private budget`은 짧은 예산에서 실제 피호출자·후속 블록 진입 수, 두 반환 길이, 오류, 자기 자신으로 돌아가는 RET을 확인한다. `direct calls keep`는 호스트 중단 후 레지스터·저장 반환지 변경, 코드 세대 변경과 잘린 예산이 겹칠 때의 중단을 포함한다. `a code write during`으로 실행 중 별칭 쓰기와 무효화를 검사한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
