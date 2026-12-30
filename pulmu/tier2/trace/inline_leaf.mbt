@@ -74,40 +74,80 @@ pub fn inline_leaf(
       votes[block.pc] = w.visits.min(row.visits)
     }
   }
-  let selected = Map([(target, true)])
-  let queue = [target]
-  let mut exits = 0
-  let mut returns = 0
-  let mut completed = 0
-  let mut steps = 0
-  for i = 0; i < queue.length(); i = i + 1 {
-    guard i < 12 && costs.get(queue[i]) is Some(b) else { return None }
-    steps += b.steps.length()
-    guard steps <= 44 else { return None }
-    let last = b.steps[b.steps.length() - 1]
-    if @cfg.returns(last) {
-      returns += 1
-      completed += votes[b.pc]
-      continue
-    }
-    guard !@cfg.call(last) &&
-      (@cfg.fixed_target(last) is Some(_) || @cfg.two_targets(b)) else {
-      return None
-    }
-    for to in b.successors {
-      guard costs.contains(to) else { return None }
-      if !votes.contains(to) {
-        exits += 1
-      } else if !selected.contains(to) {
-        selected[to] = true
-        queue.push(to)
+  // Keep a profitable whole leaf intact. If its copy exceeds the
+  // budget, try once more without the least visited reachable class.
+  // Counts are rounded together on the worker request. Never choose
+  // between equally hot arms by layout, and never cut the entry.
+  let mut retry = 0
+  fn select(
+    floor : Int32,
+  ) -> (Map[UInt64, Bool], Array[UInt64], Int32, Int32, Int32)? {
+    let selected = Map([(target, true)])
+    let queue = [target]
+    let omitted = []
+    let mut coldest = row.visits
+    let mut exits = 0
+    let mut returns = 0
+    let mut completed = 0
+    let mut steps = 0
+    let mut lost = 0
+    for i = 0; i < queue.length(); i = i + 1 {
+      if i >= 12 {
+        retry = coldest
+        return None
+      }
+      let b = costs[queue[i]]
+      steps += b.steps.length()
+      if steps > 44 {
+        retry = coldest
+        return None
+      }
+      let last = b.steps[b.steps.length() - 1]
+      if @cfg.returns(last) {
+        returns += 1
+        completed += votes[b.pc]
+        continue
+      }
+      guard !@cfg.call(last) &&
+        (@cfg.fixed_target(last) is Some(_) || @cfg.two_targets(b)) else {
+        return None
+      }
+      for to in b.successors {
+        guard costs.contains(to) else { return None }
+        guard votes.get(to) is Some(count) else {
+          exits += 1
+          continue
+        }
+        if count <= floor {
+          exits += 1
+          // A common RET can also count visits through the omitted
+          // arm. Charge that destination once, but price every exit.
+          if !omitted.contains(to) {
+            omitted.push(to)
+            lost += count
+          }
+        } else if !selected.contains(to) {
+          coldest = coldest.min(count)
+          selected[to] = true
+          queue.push(to)
+        }
       }
     }
+    let confidence = completed.min(row.visits - lost) * 100 / row.visits
+    guard confidence >= 75 else { return None }
+    let charge = steps + consumer.steps.length() + 2 * exits + returns
+    guard inline_call(row, row, { ..row, size: charge, }, confidence) else {
+      retry = coldest
+      return None
+    }
+    Some((selected, queue, steps, exits, confidence))
   }
-  let confidence = completed.min(row.visits) * 100 / row.visits
-  let charge = steps + consumer.steps.length() + 2 * exits + returns
-  guard confidence >= 75 &&
-    inline_call(row, row, { ..row, size: charge, }, confidence) else {
+  let plan = match select(0) {
+    Some(_) as whole => whole
+    None if !tiny && retry > 0 && retry * 4 <= row.visits => select(retry)
+    None => None
+  }
+  guard plan is Some((selected, queue, steps, exits, confidence)) else {
     return None
   }
   // A speculative transfer to any *other* label must still leave with
