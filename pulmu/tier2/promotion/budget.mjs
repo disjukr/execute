@@ -49,6 +49,35 @@ export class PassDemand {
       costMs:this.#link+workerMs*contended,linkMs:this.#link};
   }
 
+  // Only the transfer from the observed public entry is guaranteed to
+  // have crossed a dispatch boundary. Discount a prefix that can leave
+  // before CALL. A second credit needs a live continuation or a strong
+  // RET vote. Neither observation proves a target for code generation.
+  call({entries,visits,continuation=0,matching=0,blocks,depth=0,interval=0}) {
+    if (!(entries>=visits && visits>=4096 && blocks>0)) return;
+    const hit=visits/entries;
+    const resume=Math.min(1,Math.max(continuation,matching)/visits);
+    const base=transferCredit(23*(1+resume),interval);
+    const extra=hit*base-(1-hit)*23;
+    if (!(extra>0)) return;
+    const price=this.#price("call",Math.min(128,blocks),depth,interval,entries);
+    const savedMs=price.left*extra*1e-6;
+    if (!(savedMs>price.costMs)) return;
+    return {...price,call:true,visits,entries,hit,resume,interval,base,extra,
+      forecast:{savedMs,costMs:price.workerMs+price.linkMs}};
+  }
+
+  // One live root must pay for the entire module. Several dispatch
+  // labels can observe the very same CALL. Never sum their forecasts.
+  callDelivery(plan,result,spent,analysisMs=0) {
+    if (!plan?.call) return;
+    const quote=this.delivery(plan,result,spent,analysisMs);
+    if (!quote) return;
+    const savedMs=quote.left*quote.extra*1e-6;
+    const costMs=quote.setupMs+result.wasmBytes*1e-6;
+    if (savedMs>costMs) return {...quote,savedMs,costMs};
+  }
+
   // An independent return never removes a dispatch to the caller.
   // Price only computation and checks on the hot entry itself. Count
   // distinct, live returns even when their caller votes cancel.
@@ -163,8 +192,8 @@ export class PassDemand {
         spent:mix(old?.spent ?? 0,spent>=0?Math.min(spent,plan.horizon):0),
       });
     }
-    if (!selection || !(spent>=0) || spent>=plan.horizon) return;
-    const extra=selection.applied==="path" ? 0 : plan.extra;
+    if ((!plan.call && !selection) || !(spent>=0) || spent>=plan.horizon) return;
+    const extra=!plan.call && selection.applied==="path" ? 0 : plan.extra;
     const left=plan.horizon-spent, setupMs=analysisMs+plan.linkMs+workerMs*plan.contended;
     return {left,spent,extra,workerMs,setupMs,queueMs:queueMs ?? 0};
   }
