@@ -13,6 +13,7 @@ priv struct Code {
   bytes : Array[Byte]
   used : FixedArray[Bool]
   mut sparse : FixedArray[Int32]?
+  role : CallRole
   shared : Bool
   versioned : Bool
   byte_fills : Bool
@@ -82,6 +83,7 @@ fn Code::imported_globals(self : Code) -> Int32 {
 ///|
 fn Code::new(
   compact~ : Bool = false,
+  role~ : CallRole = Ordinary,
   shared~ : Bool = false,
   versioned~ : Bool = false,
   byte_fills~ : Bool = false,
@@ -98,6 +100,7 @@ fn Code::new(
     bytes: [],
     used: FixedArray::make(@ir.SLOTS, false),
     sparse: None,
+    role,
     shared,
     versioned,
     byte_fills,
@@ -123,7 +126,11 @@ fn Code::new(
     } else {
       []
     },
-    next_local: 5,
+    next_local: if role is Recipient(_) || role is Consumer {
+      6
+    } else {
+      5
+    },
     vector_ids: FixedArray::make(if compact { VECTOR_TEMPS } else { 0 }, -1),
     vector_count: 0,
     previous_set: -1,
@@ -234,7 +241,8 @@ fn Code::local_index(self : Code, id : Int32) -> Int32 {
 fn Code::in_frame(self : Code, slot : Int32) -> Bool {
   self.sparse is Some(slots) &&
   slots[slot] > 0 &&
-  slots[slot] <= FRAME_WRITE_LIMIT
+  slots[slot] <= FRAME_WRITE_LIMIT &&
+  !self.forwarded(slot)
 }
 
 ///|
@@ -338,7 +346,7 @@ fn Code::entry_body(
   // Vector temporaries receive ascending local numbers on first use.
   // The separate scratch vector can appear anywhere among them.
   let mut scratch = self.locals[VECTOR]
-  let mut first = 5
+  let mut first = if self.private_entry() { 6 } else { 5 }
   let mut groups = 0
   function.op(0)
   fn vector_at(end : Int32) -> Unit {
@@ -373,7 +381,7 @@ fn Code::entry_body(
   function.bytes[0] = groups.to_byte()
   // The background compiler can make a no-work call to the emitted
   // body before dispatch. This must precede even the first frame load.
-  if self.paged && self.relocate is Some(_) {
+  if self.paged && self.relocate is Some(_) && !self.private_entry() {
     function.get(BUDGET)
     function.raw(b"\x50\x04\x40\x42\x00\x0f\x0b")
   }
@@ -395,7 +403,7 @@ fn Code::entry_body(
   // its first write. The epilogue's local.get marks those slots too.
   let mut inputs = 0
   for slot, used in self.used {
-    if used {
+    if used && !(self.private_entry() && self.forwarded(slot)) {
       inputs += 1
       function.get(FRAME)
       function.mem(0x29, 3, slot * 8)
@@ -502,7 +510,9 @@ fn Code::finish(
   let wrap = self.leased && self.move_calls.any(m => m.1 < 8 && m.2)
   let probe = !self.lease_calls.is_empty()
   let low = self.low_index()
-  types.op(reader_type + (routes > 0).to_int())
+  let values = call_group is Some({ mode: 4, .. })
+  let private_type = reader_type + (routes > 0).to_int()
+  types.op(private_type + 2 * values.to_int())
   types.entry_type()
   let globals_count = self.imported_globals()
   imports.op(imported + 1 + globals_count)
@@ -571,6 +581,12 @@ fn Code::finish(
   if routes > 0 {
     types.raw(b"\x60\x01\x7f\x01\x7e")
   }
+  if values {
+    // (frame, origin, generation, GPR, budget, SP) -> (retired, SP, AX)
+    types.raw(b"\x60\x06\x7e\x7e\x7e\x7e\x7e\x7e\x03\x7e\x7e\x7e")
+    // A continuation consumes the two results and finishes in the frame.
+    types.raw(b"\x60\x06\x7e\x7e\x7e\x7e\x7e\x7e\x01\x7e")
+  }
   m.op(1)
   m.payload(types)
   if self.epoch_global {
@@ -627,7 +643,7 @@ fn Code::finish(
   let total = start + helpers.length() + extra
   m.op(1 + total)
   m.op(total)
-  m.op(0)
+  m.op(if values { private_type } else { 0 })
   if pair {
     m.op(move_index + 1)
   }
@@ -653,8 +669,8 @@ fn Code::finish(
   for i, _ in helpers {
     m.op(if probe && i == 0 { 0 } else { move_index + 1 })
   }
-  for _ in 0..<extra {
-    m.op(0)
+  for i in 0..<extra {
+    m.op(if values && (i & 1) == 1 { private_type + 1 } else { 0 })
   }
   let arm_count = if self.arm_steps.is_empty() {
     0

@@ -127,7 +127,7 @@ function resumable(row,reference,slow) {
   return {cursor,counts:()=>({exits,steps})};
 }
 
-export function prepareCalls(ctx,{target,callers,extra=[],modes=["dispatch","call","return"],cuts=false,save}={}) {
+export function prepareCalls(ctx,{target,callers,extra=[],modes=["dispatch","call","return","values"],cuts=false,save}={}) {
   const {module,part,wide,mode,desc,windows}=ctx;
   const origin=page(target);
   const reference=bind(module,part,wide,-1,desc,false,mode);

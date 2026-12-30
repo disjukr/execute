@@ -7,7 +7,7 @@ import {join} from "node:path";
 import {studyModes} from "./pulmu-reuse.mjs";
 import {tier1Assets} from "./pulmu-live.mjs";
 
-const callModes=new Map([["auto-call","call"],["auto-return","return"]]);
+const callModes=new Map([["auto-call","call"],["auto-return","return"],["auto-values","values"]]);
 export const cpuModes=["tier0","sync","module","worker","loop","paths","auto","promote","aot","full","desktop","profile","profile-aot",...callModes.keys(),...studyModes];
 
 // Rotate a balanced Latin square. For an odd number of engines the

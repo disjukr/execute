@@ -12,6 +12,7 @@ pub struct CallGroup {
   priv pieces : Array[Code]
   priv links : Array[(Int32, Int32, Int32)]
   priv mut current : Int32
+  priv mut argument : Int32
 }
 
 ///|
@@ -20,7 +21,7 @@ pub fn CallGroup::new(
   members : Array[@cfg.Block],
   count~ : Bool = false,
 ) -> CallGroup {
-  { mode, count, members, pieces: [], links: [], current: -1, }
+  { mode, count, members, pieces: [], links: [], current: -1, argument: -1, }
 }
 
 ///|
@@ -65,11 +66,26 @@ fn Code::group_edge(
   c.get(FRAME)
   c.get(ORIGIN)
   c.get(EPOCH)
-  c.lit(0UL)
-  c.get(FUEL)
+  if group.mode == 4 {
+    let value = if destination < 0 { group.argument } else { 0 }
+    if value >= 0 {
+      c.get(VALUE + value)
+    } else {
+      c.lit(0UL)
+    }
+    c.get(FUEL)
+    c.get(VALUE + @ir.SP)
+  } else {
+    c.lit(0UL)
+    c.get(FUEL)
+  }
   c.op(0x10)
   group.links.push((group.current, c.bytes.length(), destination))
   c.op(0)
+  if group.mode == 4 && destination < 0 {
+    c.set(VALUE)
+    c.set(VALUE + @ir.SP)
+  }
   c.op(0x7d)
   c.set(FUEL)
 }
@@ -81,12 +97,35 @@ fn Code::group_call(c : Code, group : CallGroup) -> Unit {
   let caller = group.members[i]
   let site = caller.steps[caller.steps.length() - 1]
   let target = @cfg.fixed_target(site).unwrap()
+  let values = group.mode == 4
+  if values {
+    c.raw(b"\x02\x40")
+  }
   c.group_edge(group, target, -1)
   if group.mode >= 3 {
     c.group_edge(group, site.next, i + 1)
+    if values {
+      // The continuation now owns both results.
+      c.raw(b"\x0c\x02")
+    }
     c.op(0x0b)
   }
+  if values {
+    // The callee stopped early, changed the return address or lost
+    // its generation. Publish the state returned by the callee.
+    c.save(@ir.SP, VALUE + @ir.SP)
+    c.save(0, VALUE)
+    c.raw(b"\x0c\x01")
+  }
   c.op(0x0b)
+  if values {
+    // The call edge itself failed. The caller still owns its values.
+    c.save(@ir.SP, VALUE + @ir.SP)
+    if group.argument >= 0 {
+      c.save(group.argument, VALUE + group.argument)
+    }
+    c.op(0x0b)
+  }
 }
 
 ///|
@@ -132,13 +171,40 @@ fn CallGroup::entry(
 ) -> Code {
   let code = Code::new()
   let (base, wide) = relocate
+  let values = group.mode == 4
   fn invoke(index : Int32) -> Unit {
-    for i in 0..<5 {
-      code.get(i)
+    if values && (index == callee || ((index - first) & 1) == 1) {
+      let reg = if index == callee { group.argument } else { 0 }
+      code.get(FRAME)
+      code.get(BASE)
+      code.get(DATA)
+      if reg >= 0 {
+        code.get(FRAME)
+        code.mem(0x29, 3, reg * 8)
+      } else {
+        code.lit(0UL)
+      }
+      code.get(BUDGET)
+      code.get(FRAME)
+      code.mem(0x29, 3, @ir.SP * 8)
+    } else {
+      for i in 0..<5 {
+        code.get(i)
+      }
     }
     code.with_index(0x10, index)
+    if values && index == callee {
+      code.set(5)
+      code.set(6)
+      code.save(0, 5)
+      code.save(@ir.SP, 6)
+    }
   }
-  code.raw(b"\x01\x01\x7e")
+  if values {
+    code.raw(b"\x01\x02\x7e")
+  } else {
+    code.raw(b"\x01\x01\x7e")
+  }
   // Compiler workers may probe a new entry with a zero budget.
   code.get(BUDGET)
   code.raw(b"\x50\x04\x40\x42\x00\x0f\x0b")

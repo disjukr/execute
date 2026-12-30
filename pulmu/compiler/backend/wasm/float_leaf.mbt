@@ -705,5 +705,6 @@ fn Code::float_leaf(
   c.lit(0UL)
   c.mem(0x37, 3, (@ir.SLOTS + 1) * 8)
   c.get(homes.count)
+  c.private_results()
   c.raw(b"\x0f\x0b")
 }

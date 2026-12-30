@@ -815,6 +815,9 @@ pub fn emit(
   // A member is bounded to one basic block. Only the outer invocation
   // closes the module and emits its one copy of the callee.
   if call_group is Some(group) && group.current < 0 {
+    if group.mode == 4 {
+      group.pick_argument(blocks)
+    }
     for i, block in group.members {
       group.current = i
       let _ = emit(
@@ -1157,6 +1160,10 @@ pub fn emit(
   let stripes = banks.unwrap_or(Single)
   let c = Code::new(
     compact=true,
+    role=match call_group {
+      Some(group) => group.role()
+      None => Ordinary
+    },
     epoch_global~,
     leased=call_group is Some(_) ||
       leaf is Some(_) ||
@@ -1181,6 +1188,7 @@ pub fn emit(
     stripes~,
     probe=outline && stripes is (Pair | Window),
   )
+  c.private_inputs()
   c.get(BUDGET)
   c.set(FUEL)
   if segments != 0 {
@@ -1213,7 +1221,9 @@ pub fn emit(
     c.get(FRAME)
     c.lit(25UL)
     c.mem(0x37, 3, @ir.SLOTS * 8)
-    c.raw(b"\x0b\x42\x00\x0f\x0b")
+    c.raw(b"\x0b\x42\x00")
+    c.private_results()
+    c.raw(b"\x0f\x0b")
   }
   if batch {
     c.get(BUDGET)
@@ -2834,6 +2844,7 @@ pub fn emit(
     let id = VALUE + slot
     if changed > 0 &&
       !c.in_frame(slot) &&
+      !c.forwarded(slot) &&
       id < c.locals.length() &&
       c.locals[id] >= 0 {
       c.save(slot, id)
@@ -2856,6 +2867,7 @@ pub fn emit(
   c.get(BUDGET)
   c.get(FUEL)
   c.op(0x7d)
+  c.private_results()
   c.op(0x0b)
   if measure is Some(mark) {
     mark(17, hoisted)

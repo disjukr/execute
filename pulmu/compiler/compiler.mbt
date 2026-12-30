@@ -363,7 +363,7 @@ pub fn compile(
   // entry. No observed prefix can turn an indirect CALL into one.
   let transfer = experiments >> 5
   let members = if transfer >= 1 &&
-    transfer <= 3 &&
+    transfer <= 4 &&
     !requested &&
     regional &&
     tier == 2 &&
