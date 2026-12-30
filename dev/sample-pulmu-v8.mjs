@@ -9,7 +9,7 @@ import {PC} from "../pulmu/runtime/js/flat.mjs";
 import {sameState} from "../pulmu/bench/replay.mjs";
 import {countBody} from "./pulmu-cycle-ops.mjs";
 
-export function nameEntry(bytes,label,role) {
+export function nameEntry(bytes,label,role,binding) {
   let i=8,defined=0;
   function leb(n) {
     const encoded=[];
@@ -50,18 +50,21 @@ export function nameEntry(bytes,label,role) {
       const module=new WebAssembly.Module(bytes);
       const first=WebAssembly.Module.imports(module).filter(e=>e.kind==="function").length;
       if (role) {
-        // All single-site layouts have one callee, shared helpers,
-        // a caller, its continuation and the public dispatch wrapper.
+        // Each actual CALL owns a caller/consumer pair right before
+        // the wrapper. Version 3 aliases all enter the same pair.
         const receipt=WebAssembly.Module.customSections(module,"pulmu:calls");
         const [version,mode,sites,counters]=new Uint8Array(receipt[0]);
-        const single=version===3 ? sites>=2 && sites<=4 : (version===1 || version===2) && sites===1;
-        if (receipt.length!==1 || receipt[0].byteLength!==4 || !single || !mode || mode>4 ||
-            counters!==0 || defined<4 || index!==first+defined-1 ||
+        const aliases=version===3 && sites>=2 && sites<=4;
+        const pairs=version===1?sites:aliases || (version===2 && sites===1)?1:0;
+        const slot=binding??(pairs===1?0:undefined);
+        if (receipt.length!==1 || receipt[0].byteLength!==4 || !pairs || pairs>4 || !mode || mode>4 ||
+            !Number.isInteger(slot) || slot<0 || slot>=pairs ||
+            counters!==0 || defined<2*pairs+2 || index!==first+defined-1 ||
             !["callee","caller","consumer","wrapper"].includes(role))
           throw Error("Expected one uninstrumented caller binding");
         if (role==="callee") index=first;
-        if (role==="caller") index-=2;
-        if (role==="consumer") --index;
+        if (role==="caller") index-=2*(pairs-slot);
+        if (role==="consumer") index-=2*(pairs-slot)-1;
       }
       if (index<first || index>=first+defined) throw Error("Expected a local benchmark function");
       const names=leb(defined);
@@ -182,7 +185,8 @@ export function sampleV8(context,artifacts,names,ms) {
       instance.exports:new WebAssembly.Instance(b.module,{env:data.env}).exports).f:instance.exports.f;
     if (!bytes) throw Error("Unknown cycle function "+name);
     const label="pulmuCycle_"+name;
-    const {index,ordinal,wasm}=nameEntry(bytes,label,role);
+    const binding=name.startsWith("groupShared")?callGroup?.sharedBinding:undefined;
+    const {index,ordinal,wasm}=nameEntry(bytes,label,role,binding);
     const operations=countBody(active,bytes,bind,role?ordinal:undefined);
     const data=directMemory(module,part,wide,mode,undefined,{dispatch:!!active.callGroup});
     const {env}=data;

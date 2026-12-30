@@ -21,19 +21,37 @@ const calculations={
     reads:{...vectorInputs,lower:12,upper:12,skip:4,child:4,count:4,root:4,nodes:4},writes:{args:28,outer:64}},
   sweep:{wide:false,lengths:vectorSteps.flatMap(n=>[n+16,n+17]),
     reads:{...vectorInputs,skip:4,count:4,nodes:4,kind:4},writes:{args:28}},
-  field:{wide:true,lengths:[33,40,96,103,125,132],
+  field:{wide:true,lengths:[33,40,47,54,96,103,125,132],
     reads:{byte:1,dword:4,word:8,input:4},writes:{stack:152,sample:4}},
   stereo:{wide:true,lengths:[155],reads:{stepWord:8,pcm:8},writes:{phaseWord:8,output:32}},
   scan:{wide:true,lengths:[7],reads:{record:8},writes:{}},
   fill:{wide:false,lengths:[1],reads:{},writes:{fillPage:1}},
 };
-function source(name,consumer=false) {
+function specializeText(body,name,replacements) {
+  for(const [key,value] of Object.entries(replacements)) {
+    const marker="(; "+name+" "+key+" ;)";
+    if (body.split(marker).length!==2) throw Error("Unexpected "+name+" kernel");
+    body=body.replace(marker,()=>value);
+  }
+  return body;
+}
+function source(name,consumer=false,atCall=false) {
   const read=file=>readFileSync(new URL("./"+file+".wat",import.meta.url),"utf8");
-  if (name==="bounds") return ["extended","vector","bounds"].map(read).join("\n");
+  if (name==="bounds") {
+    const body=specializeText(read(consumer?"bounds-call":"bounds"),"bounds",{transform:read("bounds-transform")});
+    return [read("extended"),read("vector"),body].join("\n");
+  }
   if (name==="vector" || name==="sweep") {
     const parts=[read("extended"),read("vector")];
-    if (name==="sweep") parts.push(read(name),consumer?read("sweep-call"):'(export "f" (func $sweep))');
-    else parts.push('(export "f" (func $vector))');
+    if (name==="vector") parts.push('(export "f" (func $vector))');
+    else {
+      parts.push(read("sweep"));
+      parts.push(consumer?specializeText(read("sweep-call"),"sweep",{
+        incoming:atCall?"":`(i64.store (i64.const 0) (i64.extend_i32_u
+    (i32.ne (i32.wrap_i64 (global.get $firstPC)) (i32.add (global.get $head) (i32.const 4)))))`,
+        result:atCall?"(i64.add (local.get $done) (i64.const 2))":"(local.get $done)",
+      }):'(export "f" (func $sweep))');
+    }
     return parts.join("\n");
   }
   return name==="plane" || name==="overlap"?read("extended")+"\n"+read(name):read(name);
@@ -196,13 +214,7 @@ function projectedFace() {
     condition:"(local.get $condition) (i64.le_u (local.get $steps) (i64.const 79)))",
     operand:"(local.get $operand) (i64.le_u (local.get $steps) (i64.const 79)))",
   };
-  let body=source("plane");
-  for(const [key,value] of Object.entries(code)) {
-    const marker="(; triangle "+key+" ;)";
-    if(body.split(marker).length!==2)throw Error("Unexpected projection kernel");
-    body=body.replace(marker,()=>value);
-  }
-  return source("triangle")+"\n"+body;
+  return source("triangle")+"\n"+specializeText(source("plane"),"triangle",code);
 }
 
 // Resolve operands from the relocated code in the recording. No
@@ -231,12 +243,24 @@ function projectionLayout(part,head) {
 // Match two nested calls and both returns on every complete trip.
 // Only input data, including the result of the box test, determines
 // the executed branches in the timed control.
-function boundsLayout({part,windows,nested}) {
-  if (!nested) throw Error("Missing nested bounds call");
-  const {head,inner:fn,back,latch:site,atLatch=false}=nested;
+function boundsLayout({part,windows,nested,head:caller,consumer,site:target,via}) {
+  const single=consumer!==undefined;
+  if (single && (via!==undefined || nested)) throw Error("Unexpected bounds entry");
+  if (!single && !nested) throw Error("Missing nested bounds call");
+  const {head,inner:fn,back,latch:site,atLatch=false}=nested??{head:caller,inner:target,back:consumer};
   const pc=i=>part.pcs[i],start=atLatch?site:head;
   if (back!==head+0x72n) throw Error("Unexpected bounds return");
-  for (const {entry,lengths} of windows) {
+  for (const {entry,lengths,before} of windows) {
+    if (single) {
+      const end=entry+lengths[0];
+      if (lengths.length!==1 || !vectorSteps.includes(lengths[0]-38) ||
+          before.subarray(DATA_BASES,DATA_BASES+4).some(Boolean) ||
+          pc(entry)!==head || pc(entry+35)!==back-5n || pc(entry+36)!==fn ||
+          ![fn+0xdcn,fn+0x1aen].includes(pc(end-3)) ||
+          pc(end-2)!==back || pc(end-1)!==back+3n)
+        throw Error("Expected one bounds transform and return");
+      continue;
+    }
     let at=entry;
     for (const n of lengths) {
       const latch=atLatch?at:at+n-(pc(at+n-16)===site?16:18);
@@ -255,9 +279,11 @@ function boundsLayout({part,windows,nested}) {
     }
   }
   return [
-    "(global $entry i64 (i64.const "+start+"))",
-    "(global $atLatch i32 (i32.const "+Number(atLatch)+"))",
-    "(global $site i32 (i32.const "+site+"))",
+    ...(single?[]:[
+      "(global $entry i64 (i64.const "+start+"))",
+      "(global $atLatch i32 (i32.const "+Number(atLatch)+"))",
+      "(global $site i32 (i32.const "+site+"))",
+    ]),
     "(global $back i32 (i32.const "+back+"))",
     "(global $callee i64 (i64.const "+fn+"))",
     "(global $halfAddress i64 (i64.const "+operandAt(part,fn+0x41n,[0xdd,0x05])+"))",
@@ -266,55 +292,71 @@ function boundsLayout({part,windows,nested}) {
   ];
 }
 
-// A complete narrow bit-field lookup through TEST/J(S). If execution
-// starts at the preceding return, include the two-channel update and
-// nested calls. The table addresses come from the relocated RIP operands.
-function fieldLayout({part,windows,head,site,via,consumer}) {
-  const outer=via!==undefined,caller=via??head;
+// The two outer entries share the same call and result consumer. The
+// initial function entry saves the caller's R8 as RSI. The update
+// loop gets that argument from R13. Leave the existing direct controls
+// byte-identical when only the inner block or update is requested.
+function fieldSource(prologue) {
+  const prefix=source(prologue?"field-entry":"field-update");
+  return specializeText(source("field"),"field",{prefix,saved:prologue?"64":"104"});
+}
+
+// A complete narrow bit-field lookup through TEST/J(S). The table
+// addresses come from the relocated RIP operands.
+function fieldLayout({part,windows,head,site,via,consumer},spec) {
+  const outer=via!==undefined,caller=via??head,prologue=outer && head===caller-0x140n;
   const relative=(pc,op)=>pc+BigInt(op.length+4)+BigInt.asIntN(32,operandAt(part,pc,op));
-  if (consumer!==caller+42n || (outer && head!==caller-22n))
+  if (consumer!==caller+42n || (outer && !prologue && head!==caller-22n))
     throw Error("Unexpected field caller");
   for (const {entry,lengths,before} of windows) {
     const n=lengths[0],end=entry+n;
-    const input=outer?(n>=125?92:63):0;
+    const input=prologue?14:outer?(n>=125?92:63):0;
     const callee=entry+input+11;
     if (lengths.length!==1 || ![33,40].includes(n-input) ||
         part.pcs[entry]!==head || part.pcs[entry+input]!==caller ||
         part.pcs[callee-1]!==consumer-5n || part.pcs[callee]!==site ||
         part.pcs[end-3]!==site+0x180n || part.pcs[end-2]!==consumer ||
         part.pcs[end-1]!==consumer+2n ||
-        (outer && (before[0]!==0n || before[15]!==2n || before[MXCSR]!==0x1fa0n ||
-          part.pcs[entry+7]!==caller+0x49fn || part.pcs[callee-12]!==caller-0x10en)))
+        (outer && part.pcs[callee-12]!==caller-0x10en) ||
+        (prologue && part.pcs[entry+7]!==caller-0x125n) ||
+        (outer && !prologue && (before[0]!==0n || before[15]!==2n || before[MXCSR]!==0x1fa0n ||
+          part.pcs[entry+7]!==caller+0x49fn)))
       throw Error("Expected a complete field lookup and result branch");
   }
   const masks=relative(site+9n,[0x4c,0x8d,0x05]);
   const cookie=outer?relative(caller-0x125n,[0x48,0x8b,0x05]):0n;
-  return ["(global $outer i32 (i32.const "+Number(outer)+"))",
+  spec.push("(global $outer i32 (i32.const "+Number(outer)+"))",
     "(global $returnPC i64 (i64.const "+consumer+"))",
     "(global $callerPC i64 (i64.const "+(caller-0x109n)+"))",
     "(global $loopPC i64 (i64.const "+(caller+0x49fn)+"))",
-    "(global $masks i64 (i64.const "+masks+"))","(global $cookie i64 (i64.const "+cookie+"))"];
+    "(global $masks i64 (i64.const "+masks+"))","(global $cookie i64 (i64.const "+cookie+"))");
+  return fieldSource(prologue);
 }
 
 function compute(context,name,layout,file,exposure) {
   const {module,part,wide,mode,head,site,windows,save}=context;
-  const atCallee=!!context.caller?.atCallee && name==="sweep";
-  const atCall=!!context.caller && !atCallee && name==="sweep";
+  const sweep=name==="sweep",bounds=name==="bounds";
+  const consumer=context.consumer!==undefined;
+  const atCallee=sweep && !!context.caller?.atCallee;
+  const atCall=sweep && !atCallee && (!!context.caller || (consumer && context.via===undefined));
   const callee=atCallee?head:site;
+  // A standalone caller includes both result instructions. A rotated
+  // input already paid for those at the opposite edge of the window.
+  if (consumer && (bounds || atCall)) {
+    layout={...layout,lengths:vectorSteps.map(n=>n+(bounds?38:7))};
+  }
   if (layout.wide!==wide || !windows.every(w=>w.lengths.every((n,i)=>
-      (atCall || atCallee) && !i ? vectorSteps.includes(n-(atCall?5:0)) : layout.lengths.includes(n))))
+      !consumer && (atCall || atCallee) && !i ? vectorSteps.includes(n-(atCall?5:0)) : layout.lengths.includes(n))))
     throw Error("Unexpected architecture or cycle length for "+name);
   const data=directMemory(module,part,wide,mode);
   const {env,pages,maximum,frame}=data;
   if (name==="field" && context.via===undefined) layout={...layout,writes:{stack:80,sample:4}};
   const proof=addressProof(part,pages,layout);
-  const face=name==="triangle",bounds=name==="bounds";
-  const shifted=name==="sweep" && context.consumer!==undefined;
-  const body=face?projectedFace():exposure?publication(source(name),exposure.flags,exposure.late):source(name,shifted);
+  const face=name==="triangle",vector=name==="vector",shifted=sweep && consumer;
   const spec=[];
+  const body=name==="field"?fieldLayout(context,spec):face?projectedFace():
+    exposure?publication(source(name),exposure.flags,exposure.late):source(name,consumer,atCall);
   if (face) spec.push(...projectionLayout(part,head));
-  if (name==="field") spec.push(...fieldLayout(context));
-  const sweep=name==="sweep",vector=name==="vector";
   if (name==="overlap") {
     const {consumer}=context;
     if (consumer!==head+18n || context.via!==undefined ||
@@ -341,13 +383,14 @@ function compute(context,name,layout,file,exposure) {
         const pc=context.consumer ?? context.caller?.afterReturn ?? head;
         for (const {entry,lengths,before} of windows) {
           if (shifted) {
-            const miss=head===pc+4n,setup=miss?17:16,end=entry+lengths[0];
+            const miss=head===pc+4n,setup=atCall?7:miss?17:16,end=entry+lengths[0];
+            const block=atCall?head:context.via;
             // The input is already past TEST and JNZ. Require the actual
             // incoming edge and one complete CALL, RET and consumer.
-            if (lengths.length!==1 || context.caller || context.via!==pc-14n ||
-                (!miss && head!==pc-0x35n) ||
+            if (lengths.length!==1 || context.caller || block!==pc-14n ||
+                (!atCall && !miss && head!==pc-0x35n) ||
                 before.subarray(DATA_BASES,DATA_BASES+4).some(Boolean) ||
-                part.pcs[entry]!==head || part.pcs[entry+setup-7]!==context.via ||
+                part.pcs[entry]!==head || part.pcs[entry+setup-7]!==block ||
                 part.pcs[entry+setup-3]!==pc-5n || part.pcs[entry+setup-2]!==callee ||
                 !exits.includes(part.pcs[end-3]) || part.pcs[end-2]!==pc ||
                 part.pcs[end-1]!==pc+2n || !vectorSteps.includes(lengths[0]-setup))

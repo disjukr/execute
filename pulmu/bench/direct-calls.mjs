@@ -153,14 +153,15 @@ export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],modes
   const baseline=baselines(ctx,maximum,[...new Set([...pcs,...prefix,...extra])]);
   let sharedPcs;
   if(shared) {
-    // Both directions of the comparison must produce identical bytes
-    // for a single module. The aliases share the very same CALL site.
-    const requestShared={...request(part,wide,maximum,[target,...shared]),
-      directCalls:"values",callPrefix:true,callRoots:3};
+    // Identical code in either launch order. A site owns its decoded
+    // continuation even when several of its public labels are aliases.
+    const requestShared={...request(part,wide,maximum,[target,...shared.labels]),
+      directCalls:"values",...(shared.aliases && {callPrefix:true,callRoots:3})};
     const body=compile(requestShared);
-    check(body.module && validPulmuCallResult(requestShared,body.module,body.starts) &&
-      body.starts[2]===entries[2],"Unproved shared call roots");
+    check(body.module && validPulmuCallResult(requestShared,body.module,body.starts),"Unproved shared call roots");
     sharedPcs=body.starts.map(delta=>BigInt.asUintN(wide?64:32,origin+delta));
+    check(sharedPcs.length===shared.expected.length && sharedPcs.every((pc,i)=>pc===shared.expected[i]),
+      "Different shared call or decoded continuation");
     groups.push(["shared",body]);
   }
   const items=[...controls,...groups];
@@ -248,7 +249,27 @@ function callIntervals(part,events,caller,via,target,consumer,tail) {
   return {ranges,prefix:[...labels]};
 }
 
-export function benchCalls(module,sample,{caller,target,consumer,via,shareWith,tail=2,mode="shared",rounds=0,warmup=0,repeats=1,...options}) {
+// Keep the instance, dispatcher and links alive as the public PC changes.
+// The saved snapshots can overlap, so this is a state check only. Never
+// mix either its executions or their setup into the measured workload.
+function alternateRoots(cpu,first,second) {
+  let runs=0,switches=0,last;
+  for(let i=0;i<Math.max(first.length,second.length);++i) {
+    for(const windows of [first,second]) {
+      const w=windows[i];
+      if(!w)continue;
+      cpu.reset(w);
+      const retired=cpu.run(w.budget);
+      sameState({retired,frame:cpu.frame,pages:cpu.pages},w.expected,"alternate root @"+w.entry);
+      if(last && last!==windows)++switches;
+      last=windows;
+      ++runs;
+    }
+  }
+  return {runs,switches};
+}
+
+export function benchCalls(module,sample,{caller,target,consumer,via,shareWith,shareReturn,tail=2,mode="shared",rounds=0,warmup=0,repeats=1,...options}) {
   const {parts,wide}=decodeRecording(sample);
   check(parts.length===1 && Number.isSafeInteger(tail) && tail>0 && tail<=64,"Invalid call interval");
   const [part]=parts,desc=describePart(part,wide);
@@ -259,20 +280,32 @@ export function benchCalls(module,sample,{caller,target,consumer,via,shareWith,t
   const {ranges,prefix}=callIntervals(part,events,caller,via,target,consumer,tail);
   const reference=bind(module,part,wide,-1,desc,false,mode);
   const windows=snapshots(reference,part,ranges,true);
-  // A second root only supplies labels. Keep the timed input, the
-  // baseline and the original private group exactly as before.
-  let shared;
+  // Only the second root's labels participate in timing.
+  let shared,otherWindows;
   if (shareWith!==undefined) {
-    check(extended && shareWith!==caller && shareWith!==via && shareWith!==consumer &&
-      page(shareWith)===page(caller),"Expected another dispatch root on the caller page");
-    const other=callIntervals(part,events,shareWith,via,target,consumer,tail);
+    if (extended) {
+      check(shareReturn===undefined && shareWith!==caller && shareWith!==via && shareWith!==consumer &&
+        page(shareWith)===page(caller),"Expected another dispatch root on the caller page");
+    } else {
+      check(shareReturn!==undefined && new Set([caller,consumer,shareWith,shareReturn,target]).size===5,
+        "Expected two distinct callers and return sites");
+    }
+    const other=callIntervals(part,events,shareWith,via,target,shareReturn??consumer,tail);
+    if(options.cuts)otherWindows=snapshots(reference,part,other.ranges,true);
     const [a,b]=caller<shareWith?[caller,shareWith]:[shareWith,caller];
-    const boundaries=new Set([...prefix,...other.prefix]);
-    for (const pc of [a,b,via])boundaries.delete(pc);
-    shared=[a,via,b,...[...boundaries].sort((x,y)=>Number(x-y))];
-  }
+    if (extended) {
+      const boundaries=new Set([...prefix,...other.prefix]);
+      for (const pc of [a,b,via])boundaries.delete(pc);
+      shared={aliases:true,labels:[a,via,b,...[...boundaries].sort((x,y)=>Number(x-y))],
+        expected:[target,a,consumer,via,b]};
+    } else {
+      const [backA,backB]=a===caller?[consumer,shareReturn]:[shareReturn,consumer];
+      shared={labels:[a,b],expected:[target,a,backA,b,backB],binding:Number(b===caller)};
+    }
+  } else check(shareReturn===undefined,"Missing other caller");
   const groups=prepareCalls({module,part,wide,mode,desc,windows},{...options,target,callers:[caller],prefix,shared});
   check(groups.pcs[2]===hex(consumer),"Different decoded return site");
+  const alternation=otherWindows && alternateRoots(groups.rows.find(r=>r.name==="groupShared"),windows,otherWindows);
   const control=options.control?.({module,part,wide,mode,windows,head:caller,site:target,consumer,via});
   if (control) {
     check(control.length===1 && control[0].reference,"Expected one verified calculation");
@@ -282,10 +315,12 @@ export function benchCalls(module,sample,{caller,target,consumer,via,shareWith,t
   const direct=control?.[0];
   const timing=compareCycles(groups.rows,windows,{rounds,warmup,repeats});
   const inspection=options.inspect?.({module,part,wide,mode,windows,head:caller,control:direct?.name,
-    callGroup:{pcs:groups.pcs.map(pc=>BigInt("0x"+pc)),sharedPcs:groups.sharedPcs,origin:page(target)}});
+    callGroup:{pcs:groups.pcs.map(pc=>BigInt("0x"+pc)),sharedPcs:groups.sharedPcs,
+      sharedBinding:shared?.binding,origin:page(target)}});
   return {trips:timing.trips,pcs:groups.pcs,orders:timing.orders,inspection,
     ...(extended && {prefix:prefix.map(hex)}),
     ...(shared && {sharedPcs:groups.sharedPcs.map(hex)}),
+    ...(alternation && {alternation}),
     lengths:ranges.map(w=>w.end-w.entry),timings:timing.timings,
     ...(direct && {control:{name:direct.name,bytes:direct.bytes,hash:sha(direct.image)}}),
     results:callGaps(timing.timings,groups.results,direct?.name)};

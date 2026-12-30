@@ -20,6 +20,21 @@ test("diagnostic names preserve module behavior and follow the exported function
   assert.throws(()=>nameEntry(assemble('(module (func (export "g")))'),"f"),/export f/);
 });
 
+test("V8 selection follows the requested call site on either side of a shared leaf",()=>{
+  const body=assemble(`(module
+    (func $leaf) (func $helper) (func $a call $leaf) (func $afterA)
+    (func $b call $leaf) (func $afterB) (func (export "f") call $b))`);
+  const bytes=Buffer.concat([body,Buffer.from([0,16,11]),Buffer.from("pulmu:calls"),Buffer.from([1,4,2,0])]);
+  for(const i of [0,1]) {
+    assert.equal(nameEntry(bytes,"x","callee",i).index,0);
+    assert.equal(nameEntry(bytes,"x","caller",i).index,2+2*i);
+    assert.equal(nameEntry(bytes,"x","consumer",i).index,3+2*i);
+    assert.equal(nameEntry(bytes,"x","wrapper",i).index,6);
+  }
+  for(const binding of [undefined,-1,0.5,2])
+    assert.throws(()=>nameEntry(bytes,"x","caller",binding),/one uninstrumented/);
+});
+
 test("private role counts follow the call receipt through helpers and a public wrapper",()=>{
   const body=assemble(`(module
     (import "env" "inc" (func $inc (param i32) (result i32)))

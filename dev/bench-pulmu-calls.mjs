@@ -13,7 +13,7 @@ const {values,positionals}=parseArgs({allowPositionals:true,options:{
   "check-cuts":{type:"boolean"},help:{type:"boolean"},
 }});
 if(values.help) {
-  console.log("node dev/bench-pulmu-calls.mjs --runtime DIR --site CALLER_BLOCK,CALLEE,RETURN [--via INTERIOR_CALLER [--share-with OTHER_ROOT]] [--calculation overlap|sweep|field] [--tail INSTRUCTIONS] [--memory shared|exclusive] [--check-cuts] [--rounds N] [--warmup N] [--repeats N] [--save-wasm NEW_DIR] [--out FILE] RECORDING");
+  console.log("node dev/bench-pulmu-calls.mjs --runtime DIR --site CALLER_BLOCK,CALLEE,RETURN [--via INTERIOR_CALLER [--share-with OTHER_ROOT] | --share-with OTHER_CALLER,OTHER_RETURN] [--calculation overlap|bounds|sweep|field] [--tail INSTRUCTIONS] [--memory shared|exclusive] [--check-cuts] [--rounds N] [--warmup N] [--repeats N] [--save-wasm NEW_DIR] [--out FILE] RECORDING");
 } else {
   const pcs=values.site?.split(",");
   if(positionals.length!==1 || pcs?.length!==3 || pcs.some(p=>!p.trim()))
@@ -31,7 +31,7 @@ if(values.help) {
   const inputSha256=createHash("sha256").update(bytes).digest("hex");
   const options={rounds,warmup,repeats,tail,mode,cuts};
   if (values.calculation!==undefined) {
-    if(!["overlap","sweep","field"].includes(values.calculation))throw Error("Unknown direct call calculation");
+    if(!["overlap","bounds","sweep","field"].includes(values.calculation))throw Error("Unknown direct call calculation");
     options.control=calculation(values.calculation);
   }
   const dir=values["save-wasm"],names=values["profile-v8"];
@@ -48,8 +48,11 @@ if(values.help) {
       for(const [key,body] of Object.entries(group))options.save(key,body);
     }},artifacts,names.split(","),Number(values["v8-ms"]));
   }
-  const shareWith=values["share-with"]===undefined?undefined:BigInt(values["share-with"]);
-  const result=benchCalls(module,JSON.parse(bytes),{caller,target,consumer,via,shareWith,...options});
+  const peer=values["share-with"]?.split(",")??[];
+  if(peer.length && (peer.length!==(via===undefined?2:1) || peer.some(x=>!x.trim())))
+    throw Error("Expected --share-with CALLER,RETURN or one alternate root with --via");
+  const [shareWith,shareReturn]=peer.map(BigInt);
+  const result=benchCalls(module,JSON.parse(bytes),{caller,target,consumer,via,shareWith,shareReturn,...options});
   const json=JSON.stringify({sha256,inputSha256,engine:process.versions.v8,arch:process.arch,options,...result},null,2)+"\n";
   if(values.out)writeFileSync(values.out,json);
   else process.stdout.write(json);
