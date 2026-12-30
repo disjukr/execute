@@ -270,12 +270,29 @@ export function compareDirectCalls(reports) {
   const modes=["auto","auto-call","auto-return","auto-values"];
   if (!reports.length || reports.length%(modes.length**2))
     throw Error("Supply whole four-round direct-call squares in launch order");
+  return callSquare(reports,modes,[[0,1],[1,2],[2,3],[0,2],[0,3],[1,3]]);
+}
+
+// Only the adaptive arms select a convention in the worker. Force
+// ordinary call and return on the same nomination, delay and version
+// policy, and measure each with both layouts where applicable.
+export function compareInternalAbi(reports) {
+  const modes=["auto","auto-priced-call","auto-priced-return",
+    "auto-adaptive","auto-adaptive-share","auto-priced-return-share"];
+  if (!reports.length || reports.length%(modes.length**2))
+    throw Error("Supply whole six-round internal ABI squares in launch order");
+  return callSquare(reports,modes,[
+    [0,1],[1,2],[2,3],[3,4],[2,5],[5,4],[0,2],[0,3],[0,4],[0,5],
+  ]);
+}
+
+function callSquare(reports,modes,pairs) {
   const base=reports[0].engine?.sha256;
-  const builds=Object.fromEntries(reports.slice(0,4).map(({engine})=>[engine?.mode,engine?.sha256]));
-  if (new Set(Object.values(builds)).size!==4 || reports.some(({engine,history})=>
+  const builds=Object.fromEntries(reports.slice(0,modes.length).map(({engine})=>[engine?.mode,engine?.sha256]));
+  if (new Set(Object.values(builds)).size!==modes.length || reports.some(({engine,history})=>
     history || (engine?.mode==="auto" ? engine.sha256 : engine?.autoSha256)!==base))
     throw Error("Direct calls need fresh profiles on the same automatic build");
-  return compareSquare(reports,modes,[[0,1],[1,2],[2,3],[0,2],[0,3],[1,3]],true,{builds});
+  return compareSquare(reports,modes,pairs,true,{builds});
 }
 
 // Both controls belong to the same round. The worker-only arm must
@@ -457,17 +474,18 @@ if (import.meta.main) {
   const policies=paths[0]==="--policies";
   const selection=paths[0]==="--selection";
   const calls=paths[0]==="--direct-calls";
+  const abi=paths[0]==="--internal-abi";
   const openings=paths[0]==="--openings";
   const builds=paths[0]==="--builds";
   const promotion=paths[0]==="--promotion-builds";
-  if (check || views || startup || policies || selection || calls || openings || builds || promotion) paths.shift();
+  if (check || views || startup || policies || selection || calls || abi || openings || builds || promotion) paths.shift();
   const count=builds?Number(paths.shift()):0;
   if (!paths.length) throw Error("Supply a fixed A01 report");
   const reports=paths.map(p=>JSON.parse(readFileSync(p,"utf8")));
   const result=views ? compareTrackManiaViews(reports) : check ? reports.map(checkTrackMania) :
     startup ? compareStartup(reports) : policies ? comparePolicies(reports) :
     openings ? compareOpenings(reports) : selection ? compareSelection(reports) : promotion ? comparePromotionBuilds(reports) :
-    calls ? compareDirectCalls(reports) : builds ? compareBuilds(reports,count) :
+    calls ? compareDirectCalls(reports) : abi ? compareInternalAbi(reports) : builds ? compareBuilds(reports,count) :
     compareTrackMania(reports);
   console.log(JSON.stringify(result,null,2));
   if ((check || views) && result.some(r=>r.changed || r.views?.changed ||

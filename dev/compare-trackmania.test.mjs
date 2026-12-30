@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {checkTrackMania,compareBuilds,compareDirectCalls,compareOpenings,comparePolicies,comparePromotionBuilds,compareSelection,
+import {checkTrackMania,compareBuilds,compareDirectCalls,compareInternalAbi,compareOpenings,comparePolicies,comparePromotionBuilds,compareSelection,
   compareStartup,compareTrackMania,compareTrackManiaViews} from "./compare-trackmania.mjs";
 import {driveSimulation} from "./trackmania-clock.mjs";
 import {fixedInputs} from "./trackmania-solo.mjs";
@@ -149,7 +149,8 @@ test("A01 build comparisons hold the policy fixed across three and four arms",()
 
 function policySquare(modes,builds) {
   const reference=JSON.parse(readFileSync(new URL("./fixtures/trackmania-a01.json",import.meta.url)));
-  const orders=modes.length===4 ? ["0132","1203","2310","3021"] : ["012","120","201","210","021","102"];
+  const orders=modes.length===6 ? ["015243","120354","231405","342510","453021","504132"] :
+    modes.length===4 ? ["0132","1203","2310","3021"] : ["012","120","201","210","021","102"];
   return orders.flatMap((order,round)=>[...order].map(d=>{
     const mode=modes[d],report=fixture(mode,210+round*7-Number(d));
     if (builds) report.engine.sha256=builds[d].repeat(64);
@@ -189,6 +190,37 @@ test("direct call comparisons require one unchanged auto control and balanced fr
   delete last.history;
   last.engine.autoSha256="f".repeat(64);
   assert.throws(()=>compareDirectCalls(rows),/automatic build/);
+});
+
+test("internal ABIs separate admission, return, value transport and shared body effects",()=>{
+  const modes=["auto","auto-priced-call","auto-priced-return",
+    "auto-adaptive","auto-adaptive-share","auto-priced-return-share"];
+  const rows=policySquare(modes,"123456");
+  for (const r of rows) {
+    r.probe.promotions="auto";
+    if(r.engine.mode!=="auto") r.engine.autoSha256=rows[0].engine.sha256;
+  }
+  const {rounds,pairs,predecessorsBalanced}=compareInternalAbi(rows);
+  assert.equal(rounds,6);
+  assert(predecessorsBalanced);
+  for(const p of pairs) {
+    assert.equal(p.byOrder.forward.count,3);
+    assert.equal(p.byOrder.reverse.count,3);
+    assert.equal(p.wins,p.from===modes[5]?0:6);
+    assert.equal(p.metrics.p90Ms.difference.median,modes.indexOf(p.from)-modes.indexOf(p.to));
+  }
+  for (const [i,j] of [[0,4],[2,3],[3,4],[2,5],[5,4]])
+    assert(pairs.some(p=>p.from===modes[i] && p.to===modes[j]));
+  assert.throws(()=>compareInternalAbi(rows.slice(6)),/six-round/);
+  const swapped=rows.slice();
+  [swapped[2],swapped[4]]=[swapped[4],swapped[2]];
+  assert.throws(()=>compareInternalAbi(swapped),/Expected/);
+  for(const change of [r=>r.history={},r=>r.engine.autoSha256="a".repeat(64),
+    r=>r.engine.sha256=rows[1].engine.sha256,r=>r.engine.mode="auto-call"]) {
+    const mixed=structuredClone(rows);
+    change(mixed.at(-1));
+    assert.throws(()=>compareInternalAbi(mixed),/fresh|Expected/);
+  }
 });
 
 test("automatic selection uses a page control on the same build and keeps all installation misses",()=>{

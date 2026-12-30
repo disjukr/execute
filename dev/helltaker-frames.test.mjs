@@ -97,6 +97,18 @@ test("call comparisons change only the private call setting under automatic prom
   assert.notEqual(shared.config.sha256,plain.config.sha256);
   assert.equal(shared.override.get("process-worker.js").toString().replace(" shareCallers:true,",""),
     plain.override.get("process-worker.js").toString());
+  assert.throws(()=>prepareEngine("p=auto-priced-call="+dir),/admission/);
+  writeFileSync(join(files,"run.js"),"options.jit?.directCalls; options.jit?.shareCallers; options.jit?.priceCalls");
+  const control=prepareEngine("a=auto="+dir);
+  for (const [mode,value] of [["auto-priced-call","call"],["auto-priced-return","return"],
+    ["auto-priced-return-share","return"]]) {
+    const result=prepareEngine("p="+mode+"="+dir);
+    const shared=mode.endsWith("-share");
+    const setting=" directCalls:"+JSON.stringify(value)+", priceCalls:true,"+(shared?" shareCallers:true,":"");
+    assert.equal(result.override.get("process-worker.js").toString(),original.replace("const jit = {","const jit = {"+setting));
+    assert.equal(result.config.autoSha256,control.config.sha256);
+    assert.equal(promotionPolicy(mode),"auto");
+  }
   writeFileSync(join(files,"run.js"),"");
   assert.throws(()=>prepareEngine("b=auto-call="+dir),/direct-call/);
 });

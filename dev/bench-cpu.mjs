@@ -9,6 +9,9 @@ import {tier1Assets} from "./pulmu-live.mjs";
 import {pulmuCallPolicies} from "../pulmu/tier2/specialize/function-options.mjs";
 
 const callModes=new Map([["auto-call","call"],["auto-return","return"],["auto-values","values"],["auto-share","values"]]);
+callModes.set("auto-priced-call","call");
+callModes.set("auto-priced-return","return");
+callModes.set("auto-priced-return-share","return");
 for(const policy of pulmuCallPolicies.slice(4)) {
   callModes.set("auto-"+policy,policy);
   callModes.set("auto-"+policy+"-share",policy);
@@ -91,7 +94,11 @@ export function prepareEngine(spec) {
     const share=mode.endsWith("-share");
     if (share && !readFileSync(file("run.js"),"utf8").includes("options.jit?.shareCallers"))
       throw Error("Runtime lacks shared direct-call entries");
-    const experiment=" directCalls:"+JSON.stringify(callModes.get(mode))+","+(share?" shareCallers:true,":"");
+    const priced=mode.startsWith("auto-priced-");
+    if (priced && !readFileSync(file("run.js"),"utf8").includes("options.jit?.priceCalls"))
+      throw Error("Runtime lacks call admission controls");
+    const experiment=" directCalls:"+JSON.stringify(callModes.get(mode))+"," +
+      (priced?" priceCalls:true,":"")+(share?" shareCallers:true,":"");
     override.set(fileName,Buffer.from(src.replace(entry,entry+experiment)));
   }
   const name="server-worker.js";

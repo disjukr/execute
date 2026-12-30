@@ -433,6 +433,9 @@ export class PagedCpu {
       lowPages: longMode ? 0n : space.lowPages?.() ?? 0n };
     const shared = versionedLocks ? VERSIONED_LOCKS : lock !== null;
     this.#options = { ...options, shared, paged: true, relocate: true };
+    // Hold admission and restoration fixed when measuring forced
+    // call/return conventions against the worker-selected signature.
+    this.#options.priceCalls = options.directCalls === "adaptive" || options.priceCalls === true;
     // Tier 0 never installs code, including offers from other CPUs.
     if (options.tier === 0) this.#options.pages = undefined;
     this.#maximum = maximum;
@@ -1574,8 +1577,8 @@ export class PagedCpu {
         one.joining || one.rejectedPeer!==undefined || one.callJobs?.has(a) ||
         !one.blocks || two.joining || (two.tier!==1 &&
           two.proposal?.selection?.applied!=="function")) return;
-    const adaptive=this.#options.directCalls==="adaptive";
-    const begin=adaptive && performance.now();
+    const priced=this.#options.priceCalls;
+    const begin=priced && performance.now();
     const page=this.#regions.get(a&MASK);
     const rows=[];
     forEachTransfer(one.observer,one.edges?2:1,(word,size,visits,branch,index,_,ret)=>{
@@ -1585,7 +1588,7 @@ export class PagedCpu {
     });
     const offer=observedCaller(page.code,a,b,rows,this.#longMode);
     if (!offer) return;
-    if (adaptive) {
+    if (priced) {
       const root=rows.find(r=>r.pc===a);
       const continuation=rows.find(r=>r.pc===offer.site)?.visits;
       let matching=0;
@@ -2319,9 +2322,10 @@ export class PagedCpu {
     const entry = path ? {tier, rank:tier, path:true, baselines:new Map()} : {tier, rank:tier, blocks, origin};
     if (proposal) entry.proposal = proposal;
     if (plan)entry.callSite=plan;
-    if (callers && this.#options.directCalls==="adaptive") {
+    if (callers && this.#options.priceCalls) {
       entry.family=sibling?.family ?? chunks.get(b&MASK).callTargets.get(b);
-      entry.choice=sibling?.choice ?? pulmuCallChoice(mod);
+      const policy=this.#options.directCalls;
+      entry.choice=sibling?.choice ?? (policy==="adaptive" ? pulmuCallChoice(mod) : {applied:policy});
       if (!entry.choice) return false;
     }
     if (sibling) {
