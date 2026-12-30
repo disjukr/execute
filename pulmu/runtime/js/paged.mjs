@@ -1609,7 +1609,7 @@ export class PagedCpu {
       forEachTransfer(two.observer,two.edges?2:1,(_word,_size,count,_arm,_i,pc,ret)=>{
         if (ret && pc!==undefined) returns.push({pc,count});
       });
-      offer=observedIndirectCaller(a,b,rows,returns);
+      offer=observedIndirectCaller(a,b,rows,returns,page.code);
     }
     if (!offer) return;
     if (priced) {
@@ -2431,8 +2431,11 @@ export class PagedCpu {
         if (this.#autoPasses && entry.retry && proposal && !proposal.shape.closed &&
             proposal.shape.spine > 1 && proposal.shape.head === pc && old.blocks.length > 1)
           this.#engine.watchPrefix(base, pc, proposal.shape.blocks[0].steps);
-        if (entry.choice && (callers.get(pc).prefix || callers.get(pc).indirect) && callers.get(pc).steps)
-          this.#engine.watchPrefix(base,pc,callers.get(pc).steps);
+        if (entry.choice && callers.get(pc).steps) {
+          const {steps,indirect,prefix}=callers.get(pc);
+          if(indirect)this.#engine.watchGuard(base,pc,steps,b);
+          else if(prefix)this.#engine.watchPrefix(base,pc,steps);
+        }
       } else {
         const baseline = old.baselines?.get(pc);
         if (baseline) (entry.baselines ??= new Map()).set(pc, baseline);
@@ -2452,6 +2455,7 @@ export class PagedCpu {
         }
         sample.callGroup={policy:this.#options.directCalls,target:String(b),site:String(site),size,visits,
           ...(indirect && {indirect:true}),
+          ...(callers.get(pc).sharedReturn && {sharedReturn:true}),
           ...(prefix && {via:String(prefix[0]),prefix:prefix.length}),
           ...(bid && {choice,entries:bid.entries,hit:bid.hit,resume:bid.resume,
             spent,expectedNs:bid.extra,...(sponsor && {sponsor})})};

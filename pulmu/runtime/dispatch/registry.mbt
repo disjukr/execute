@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: MIT
 
 ///|
+/// A branch needs a stable alternative. An indirect call can lose
+/// its prediction without any individual replacement being stable.
+priv enum PrefixWatch {
+  Branch(Int32)
+  Call(Int32, UInt64)
+}
+
+///|
 /// A sparse entry owns one slot in the instance-local function table.
 /// The slot contains only a function, never a frame or addresses of
 /// another instance's linear storage.
@@ -13,7 +21,7 @@ priv struct Entry {
   mut remaining : UInt64
   mut trial : @promotion.Trial?
   mut samples_left : Int32
-  mut prefix_steps : Int32
+  mut prefix : PrefixWatch?
   mut candidate : UInt64
   mut stable : UInt64?
   sample : FixedArray[UInt64]?
@@ -112,7 +120,7 @@ pub fn register_page(
       remaining: 0UL,
       trial: None,
       samples_left: -1,
-      prefix_steps: 0,
+      prefix: None,
       candidate: 0UL,
       stable: None,
       sample: None,
@@ -201,7 +209,7 @@ pub fn register_entry(
       remaining
     },
     trial: next_trial(old, joined, tier),
-    prefix_steps: 0,
+    prefix: None,
     samples_left: if observe {
       STABLE_SAMPLES
     } else {

@@ -57,11 +57,32 @@ export function observedCaller(code,root,target,rows,wide) {
   return {...best,pc:root,visits:Math.min(first.visits,best.visits),prefix};
 }
 
+// A common virtual method can return to so many callers that no
+// single address wins the RET vote. Use a hot adjacent block from the
+// same baseline, but only with a unique possible FF /2 ending there.
+// This is a scheduling hint. The worker must decode the entire sender,
+// including prefixes and instruction boundaries, before installation.
+function indirectSuffix(code,first,end) {
+  if(!code || end>code.length)return false;
+  let found=false;
+  for(let at=Math.max(first,end-7);at<=end-2;at++) {
+    if(code[at]!==0xff)continue;
+    const modrm=code[at+1],mod=modrm>>>6,rm=modrm&7;
+    if((modrm&56)!==16)continue;
+    const sib=mod!==3 && rm===4;
+    const base=sib?code[at+2]&7:rm;
+    const disp=mod===1?1:mod===2 || (!mod && base===5)?4:0;
+    if(at+2+Number(sib)+disp!==end)continue;
+    if(found)return false;
+    found=true;
+  }
+  return found;
+}
+
 // A stable dispatcher pair names the destination, but does not
-// identify the instruction that got there. Require the peer's RET
-// votes to identify a unique continuation in the sending block.
-// The worker must still decode a real indirect CALL ending there.
-export function observedIndirectCaller(root,target,rows,returns) {
+// identify the instruction that got there. Prefer the peer's own
+// RET votes. An ambiguous or weak vote still vetoes the nomination.
+export function observedIndirectCaller(root,target,rows,returns,code) {
   const first=rows.find(r=>r.pc===root);
   if(!first?.writes || first.ret || first.branch || !first.size || first.size>64 ||
       first.visits<4096 || (target&-4096n)===(root&-4096n))return;
@@ -73,7 +94,15 @@ export function observedIndirectCaller(root,target,rows,returns) {
     site=pc;
     matched+=count;
   }
-  if(site===undefined || matched<4096)return;
+  if(site===undefined) {
+    const tail=rows.find(r=>r.pc===last);
+    const page=root&-4096n;
+    if(!tail || tail.visits<4096 || (last&-4096n)!==page ||
+        !indirectSuffix(code,Number(root-page)+first.size-1,Number(last-page)))return;
+    return {...first,site:last,visits:Math.min(first.visits,tail.visits),
+      matched:0,indirect:true,sharedReturn:true};
+  }
+  if(matched<4096)return;
   return {...first,site,visits:Math.min(first.visits,matched),matched,indirect:true};
 }
 

@@ -94,13 +94,34 @@ pub fn retry_pair(base : UInt64, pc : UInt64, peer : UInt64) -> Unit {
 /// The caller arms the new binding before the first dispatch refill.
 #export_name("watchPrefix")
 pub fn watch_prefix(base : UInt64, pc : UInt64, steps : Int32) -> Unit {
-  guard steps > 0 &&
-    pages.get(base) is Some(page) &&
+  if steps > 0 {
+    arm_prefix(base, pc, Branch(steps))
+  }
+}
+
+///|
+/// A hit that stops for budget or invalidation at the callee PC
+/// is not evidence against the prediction.
+#export_name("watchGuard")
+pub fn watch_guard(
+  base : UInt64,
+  pc : UInt64,
+  steps : Int32,
+  target : UInt64,
+) -> Unit {
+  if steps > 0 {
+    arm_prefix(base, pc, Call(steps, target))
+  }
+}
+
+///|
+fn arm_prefix(base : UInt64, pc : UInt64, watch : PrefixWatch) -> Unit {
+  guard pages.get(base) is Some(page) &&
     page.entries.get(pc) is Some(e) &&
     e.tier == 2 else {
     return
   }
-  e.prefix_steps = steps
+  e.prefix = Some(watch)
   e.samples_left = STABLE_SAMPLES
   e.stable = None
 }
@@ -113,7 +134,7 @@ pub fn prefix_exit(base : UInt64, pc : UInt64, peer : UInt64) -> Bool {
   pages.get(base) is Some(page) &&
   page.entries.get(pc) is Some(e) &&
   e.tier == 2 &&
-  e.prefix_steps > 0 &&
+  e.prefix is Some(_) &&
   e.samples_left == 0 &&
   e.stable == Some(peer)
 }
@@ -167,10 +188,27 @@ pub fn sample_edge(
     }
   }
   guard targets[slot] is Some(e) && links[slot * LINE] == from else { return }
-  if e.prefix_steps != 0 {
+  if e.prefix is Some(Call(steps, target)) {
+    // The vote is for restoring the sender, never for installing a
+    // new target. Consecutive misses on different callbacks agree.
+    // Keep the actual crossing in the queue, even for recursion.
+    if retired != steps.to_uint64() || to == target {
+      e.samples_left = STABLE_SAMPLES
+      e.stable = None
+    } else if e.samples_left > 0 {
+      e.samples_left -= 1
+      if e.samples_left == 0 {
+        e.stable = Some(to)
+        pairs.push(from)
+        pairs.push(to)
+      }
+    }
+    return
+  }
+  if e.prefix is Some(Branch(steps)) {
     // Require consecutive votes. A queue entry is only a hint: a
     // full traversal or another first-block target can revoke it.
-    if from == to || retired != e.prefix_steps.to_uint64() {
+    if from == to || retired != steps.to_uint64() {
       e.samples_left = STABLE_SAMPLES
       e.stable = None
       return
