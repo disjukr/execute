@@ -286,19 +286,21 @@ function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret,arrayW
     const fixed=name==="fixed";
     const offset=Number(head-base);
     const automatic=passes.autoPasses && name==="tier2";
-    // A private loop uses a root ordinal, including at nonzero RVA.
-    const privateLoop=automatic && !pair && {
-      passPlan:{version:1,budget:"loop",reason:"recorded-backedge"},loopBody:true,
+    const single=automatic && !pair && {
       countPasses:passes.countPasses,
       windows:[{delta:0n,length:bytes.length}],edges:[],atomicEpoch:true,
-      entries:[BigInt(offset)],advice:Uint32Array.of(transfer.advice[0]&~4095),
-      weights:BigUint64Array.of(transfer.weights[0]&~4095n)};
+      entries:[BigInt(offset)],
+      ...(ret ? {passPlan:{version:1,budget:"function",reason:"recorded-entry"}} : {
+        passPlan:{version:1,budget:"loop",reason:"recorded-backedge"},loopBody:true,
+        // The loop profile uses a root ordinal even at nonzero RVA.
+        advice:Uint32Array.of(transfer.advice[0]&~4095),
+        weights:BigUint64Array.of(transfer.weights[0]&~4095n)})};
     const result=optimize({tier:name==="tier1"?"tier1":"tier2",longMode:wide,shared:VERSIONED_LOCKS,
       maximum,measure:true,bytes,entries:fixed?[...labels]:[offset],
       ...(observed && !fixed && {hints:Uint32Array.of(offset),
         ...(name==="tier1"?{advice:"returns"}:transfer)}),
       ...(pair && !fixed && (name==="tier1"?pair.baseline:pair.path)),
-      ...privateLoop,
+      ...single,
       ...(pair && automatic && {passPlan:{version:1,budget:wide?"path":"extended",reason:"recorded-return"},
         countPasses:passes.countPasses}),
       ...(fixed && {windows:[{delta:0n,length:bytes.length}],edges:[],atomicEpoch:true})});
@@ -331,10 +333,10 @@ function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret,arrayW
     return {name,wasm,prepare,bindings,leafPath,precisePrefixes,
       info:{...(precisePrefixes ? {precisePath:leafPath} : leafPath && {leafPath}),blocks:metrics.blocks,bytes:size,sha256:digest(wasm),compileMs,emitMs:metrics.emitMs,wasmMs:metrics.browserMs,
         ...(arrayWalks && {arrayLoops:metrics.arrayLoops}),
-        ...((passes.fpFunctions || (pair && result.selection)) && {floatLeaves:metrics.floatLeaves,leafExits:metrics.leafExits,leafChecks:metrics.leafChecks,
+        ...((passes.fpFunctions || (ret && result.selection)) && {floatLeaves:metrics.floatLeaves,leafExits:metrics.leafExits,leafChecks:metrics.leafChecks,
           forwardedLoads:metrics.forwardedLoads,reusedLoads:metrics.reusedLoads}),
         ...(result.selection && {selection:result.selection}),
-        ...((passes.loopBodies || (!pair && result.selection)) && {loopBodies:metrics.loopBodies,forwardedLoads:metrics.forwardedLoads,deadStores:metrics.deadStores,
+        ...((passes.loopBodies || (!ret && result.selection)) && {loopBodies:metrics.loopBodies,forwardedLoads:metrics.forwardedLoads,deadStores:metrics.deadStores,
           reusedLoads:metrics.reusedLoads,hoisted:metrics.hoisted,loopPacks:metrics.loopPacks})}};
   }
   const variants=["tier1","tier2","fixed"].map(build);
@@ -603,9 +605,9 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
     "Use the same automatic policy on both sides of a compiler comparison");
   check(!functionBaseline || (autoPasses && !autoBaseline && pageCall && leafProfile),
     "Compare the forced function with an automatic profiled leaf");
-  check(!autoPasses || (compare && (!pageCall || leafProfile) && (pageLoop===undefined || pageProfile) && !fpFunctions && !loopBodies &&
+  check(!autoPasses || (compare && (pageLoop===undefined || pageProfile) && !fpFunctions && !loopBodies &&
     !frameCells && !deferTags && !floatArms && !arrayWalks && !byteFills),
-    "Compare automatic selection on a private path, sampled call or observed single-entry loop");
+    "Compare automatic selection on a private path, page call or observed single-entry loop");
   check(!byteFills || (compare && pageLoop!==undefined),"Compare byte fills on a single page loop");
   check(!arrayWalks || (compare && pageLoop!==undefined),"Compare array walks on a single page loop");
   // A diagnostic pass comparison can use the same materialized

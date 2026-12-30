@@ -66,17 +66,22 @@ pub fn select_pass(
     !returns &&
     !x87 {
     128
-  } else if budget == 3 &&
-    !wide &&
+  } else if !wide &&
     !closed &&
     returns &&
     x87 &&
-    edges is Some(route) &&
-    route.any(e => e.transfer is Return) &&
     blocks.length() > 0 &&
-    blocks[0].steps.any(step => step.x87 is Some(_)) {
-    // A sampled return is a reason to inspect the callee's own
-    // immutable page, never a constant return PC. Prove both arms
+    blocks[0].steps.any(step => step.x87 is Some(_)) &&
+    (
+      (budget == 5 && edges is None && calls == 0) ||
+      (
+        budget == 3 &&
+        edges is Some(route) &&
+        route.any(e => e.transfer is Return)
+      )
+    ) {
+    // A hot entry need not have any dominant caller. On an open
+    // path, the sampled RET is never a constant. Prove both arms
     // independently of the observed continuation and its budget.
     64
   } else if (budget == 2 || budget == 3) &&

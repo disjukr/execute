@@ -7,7 +7,7 @@ import { pulmuExecutableWindow } from "../../runtime/memory/page-cache.mjs";
 // the complete live windows and emits the same guards on a warm run.
 const choiceAge=7*86400000;
 const choiceNames=["path","resident","feasible","continuation","window","function"];
-const choiceBudgets=["path","bounded","extended","loop"];
+const choiceBudgets=["path","bounded","extended","loop","function"];
 const choiceResults=["trial","slower","guard","split","prefix"];
 const choiceOffset=n=>Number.isInteger(n) && n>=0 && n<4096;
 const choiceNumber=n=>Number.isFinite(n) && n>=0 && n<=1e9;
@@ -38,7 +38,9 @@ function selectionRecord(profile,rva,key,row) {
   if ((row.reason==="trial" || row.reason==="slower") &&
       (!(row.before>0) || !(row.after>0) || row.work<8192)) return;
   if (row.reason==="slower" && !(row.after>row.before*1.25)) return;
-  if (row.budget==="loop" ? row.applied!=="window" || row.peer!==rva+row.pc :
+  if (row.budget==="function" ? row.applied!=="function" || !key.startsWith("0/") ||
+      row.facts<48 || row.facts>51 || row.peer!==rva+row.pc || row.pages.length!==1 :
+      row.budget==="loop" ? row.applied!=="window" || row.peer!==rva+row.pc :
       row.applied==="window" || ["feasible","continuation","function"].includes(row.applied) && row.budget!=="extended" ||
       row.applied==="continuation" && (row.facts&188)!==188 ||
       row.applied==="function" && (!key.startsWith("0/") || (row.facts&52)!==48) ||

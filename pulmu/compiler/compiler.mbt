@@ -344,6 +344,20 @@ pub fn compile(
     relocate &&
     deopt &&
     sharing == 2
+  // A private entry has one public PC, independent of the number of
+  // internal branches. Do not invent a hot caller or a return target.
+  let independent = !requested &&
+    regional &&
+    tier == 2 &&
+    paged &&
+    relocate &&
+    deopt &&
+    sharing == 2 &&
+    !session.image.long_mode &&
+    region_atomic.val &&
+    region_pages.length() == 1 &&
+    product.entries.length() == 1 &&
+    ((experiments >> 1) & 7) == 5
   if requested {
     exits.clear()
     waiting_for_labels.val = false
@@ -376,6 +390,11 @@ pub fn compile(
     Unmatched => None
   }
   let blocks = match series {
+    _ if independent =>
+      match @trace.function_blocks(session.image, product.entries[0]) {
+        Some(body) => body
+        None => []
+      }
     _ if requested =>
       match route {
         Some(path) => path.blocks
@@ -477,7 +496,7 @@ pub fn compile(
       continue
     }
     if (series is None || block.pc - session.image.base >= 4096UL) &&
-      (!requested || block.root) {
+      ((!requested && !independent) || block.root) {
       product.starts.push(block.pc)
     }
     if paged && !keep && block.pc - session.image.base < 4096UL {
@@ -560,7 +579,7 @@ pub fn compile(
         relocate &&
         deopt &&
         sharing == 2 &&
-        (requested || session.image.long_mode) {
+        (requested || independent || session.image.long_mode) {
         (experiments >> 1) & 7
       } else {
         0

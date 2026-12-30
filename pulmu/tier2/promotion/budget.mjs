@@ -49,6 +49,34 @@ export class PassDemand {
       costMs:this.#link+workerMs*contended,linkMs:this.#link};
   }
 
+  // An independent return never removes a dispatch to the caller.
+  // Price only computation and checks on the hot entry itself. Count
+  // distinct, live returns even when their caller votes cancel.
+  independent(head,rows,depth,prior) {
+    const {live:visits,size,word,branch,owner}=head;
+    const checks=word>>>20&15;
+    if (visits<4096 || !branch || !checks || !(word&0x10000000) ||
+        word&0x20000000 || prior && prior.budget==="function" &&
+        prior.reason!=="trial" && visits<2*prior.visits) return;
+    let returns=0,work=0,blocks=0;
+    for (const row of rows.values()) {
+      if (row.owner!==owner || (row.pc&-4096n)!==(head.pc&-4096n) || !row.live) continue;
+      ++blocks;
+      if (row.ret) {
+        ++returns;
+        work+=row.live;
+      }
+    }
+    if (returns<2 || work<visits/2) return;
+    const plan=pulmuPassRequest({longMode:false,independent:true,visits});
+    const price=this.#price(plan.budget,Math.min(blocks,20),depth,0,visits);
+    const extra=4*checks+Math.min(32,size)-4;
+    const savedMs=extra*price.left*1e-6;
+    if (!(savedMs>price.costMs)) return;
+    return {...price,visits,base:0,extra,returns,checks,passPlan:plan,
+      forecast:{savedMs,costMs:price.linkMs+price.workerMs}};
+  }
+
   // Examine at most the selected labels, never cold blocks from an
   // unrelated function in the same module. A RET vote is a clue about
   // useful work inside an existing Tier 1 graph, not a free dispatch.

@@ -88,7 +88,7 @@ function forEachTransfer({module, read}, version, accept) {
       // different callers. Keep a strong candidate, never a tie.
       const target = visits >= 4 && high <= visits && high*4 >= visits*3
         ? unsigned(read(index+1)) : undefined;
-      accept(word, size, visits, 0, index, target);
+      accept(word, size, visits, 0, index, target, true);
       i += 4;
     } else if (!high || (high >= visits && high <= 2 * visits)) {
       accept(word, size, visits, high, index);
@@ -1494,7 +1494,7 @@ export class PagedCpu {
       const initial = entry === one || entry === two;
       if (initial) for (const pc of members) starts.add(pc);
       const regional = !!entry.edges;
-      forEachTransfer(entry.observer, regional ? 2 : 1, (word, size, visits, branch, index, target) => {
+      forEachTransfer(entry.observer, regional ? 2 : 1, (word, size, visits, branch, index, target, ret) => {
         const key = word & 4095;
         const pc = regional ? entry.blocks[key] : (start & MASK) + BigInt(key);
         if (pc === undefined || !members.has(pc) ||
@@ -1511,7 +1511,7 @@ export class PagedCpu {
         const prior = rows.get(pc);
         if (!initial && starts.has(pc)) return;
         if (prior && prior.visits >= visits) return;
-        rows.set(pc, {pc, word, size, visits, live, branch, index, target, peer:entry.handoffs?.get(pc), owner:entry});
+        rows.set(pc, {pc, word, size, visits, live, branch, index, target, ret, peer:entry.handoffs?.get(pc), owner:entry});
       });
     };
     collect(one, a);
@@ -1567,6 +1567,56 @@ export class PagedCpu {
     return BigInt.asUintN(32, site + BigInt(delta));
   }
 
+  // A callee can be expensive at its public entry even when some callers
+  // already own inlined copies. Reuse the completed Tier 1 block counters
+  // from discovery. An independent request never captures a peer page.
+  #independent(head, rows) {
+    const {pc,owner:source,live,index}=head;
+    if (source.joining || source.functions?.has(pc) || source.rejectedPeer!==undefined ||
+        live<4096 || !head.branch || !(head.word&0x10000000)) return;
+    const base=pc&MASK, region=this.#regions.get(base);
+    if (region?.entries.get(pc)!==source) return;
+    const roots=[pc], chunks=new Map([[base,region]]);
+    const site=passSite(pc,pc,chunks,roots,head);
+    const demand=this.#passDemand ??= new PassDemand();
+    const bid=demand.independent(head,rows,this.#baseline.depth?.() ?? 0,this.#prior(region,site));
+    if (!bid) return;
+    (source.functions ??= new Set()).add(pc);
+    const message=this.#regionJob(base,chunks,roots,[],"tier2");
+    message.passPlan=bid.passPlan;
+    message.forecast=bid.forecast;
+    this.#compileRegion(base,chunks,message,result=>{
+      // A fused path may have installed first. Never displace it, or
+      // a new baseline with a different clock, on this delayed reply.
+      if (region.entries.get(pc)!==source || source.joining) return;
+      const begin=performance.now();
+      const spent=Number(source.observer.read(index)&0xffffffffn)-live;
+      const delivery=demand.delivery(bid,result,spent);
+      if (!delivery || delivery.left*delivery.extra*1e-6<=delivery.setupMs+result.wasmBytes*1e-6) {
+        if (this.#passStats) ++this.#passStats.passLate;
+        return;
+      }
+      // Describe only the public label. Interior PCs keep their Tier 1
+      // owners. A future closed loop can still use their observations.
+      const shape={head:pc,labels:new Set(roots),closed:false,spine:1,
+        blocks:[{pc,steps:head.size,arm:0}]};
+      const proposal={source,shape,a:pc,b:pc,ends:new Map(),gain:delivery.extra,
+        bytes:result.wasmBytes,selection:result.selection};
+      const layout=entryLayout(result.module);
+      if (!layout) return;
+      if (this.#measured) {
+        layout.traceShape=shape;
+        layout.quote={baseNs:0,gainNs:delivery.extra,expectedExtraNs:bid.extra,
+          expectedLeft:bid.left,visits:live,...delivery};
+      }
+      if (this.#installJoin(pc,pc,source,source,chunks,roots,result.module,result.wasmBytes,
+          base,[],true,layout,proposal))
+        this.#installedPass(region.entries.get(pc),base,site,bid,result,delivery,performance.now()-begin);
+    },rejected=>{
+      if (rejected) demand.delivery(bid,rejected);
+    });
+  }
+
   // A private job can reuse both baselines' public boundaries. The
   // first stable transfer supplies a seed on either ISA. The optional
   // PE32 layout can also use the original unprofiled loop policy.
@@ -1604,6 +1654,10 @@ export class PagedCpu {
         if (interior?.head !== a) return;
         counts = [first, second];
       } else if (first && second) {
+        if (this.#autoPasses && !this.#longMode) {
+          this.#independent(first,rows);
+          this.#independent(second,rows);
+        }
         if (!this.#longMode && (this.#autoPasses || (this.#options.internalCalls &&
             pulmuFunctionBits(this.#options.fpFunctions, false, true)))) {
           for (const owner of [one, two]) {
@@ -1748,7 +1802,15 @@ export class PagedCpu {
         if (internal && (!remaining || !shape.closed || head !== a || !shape.labels.has(b))) return;
         // One region already owns both endpoints. Give the trial no
         // credit for removing a dispatch and no right to evict peers.
-        const quote = internal ? {ends:new Map(), gain:0} :
+        const independent=result.selection?.applied==="function";
+        // Same head, same proved function. Only the slow path differs.
+        // A different estimate for a caller cannot justify replacing it.
+        if (independent && lookup(head)?.proposal?.selection?.applied==="function") return;
+        // The graph returns to the real caller. The path would only
+        // reach its compiled continuation after a failed guard.
+        const quote = independent ? {shape,ends:new Map(),gain:0,
+          active:new Set([lookup(head)?.proposal].filter(Boolean)),a,b} :
+          internal ? {ends:new Map(), gain:0} :
           pricePath(shape,lookup,layout,a,b,path?.hit,branches ?? pending.seed.branches,interval);
         const setup = delivery?.setupMs ?? (launched-beginAnalysis + (compileMs ?? path?.forecast.costMs ?? 0) +
           (path?.penalty ?? 0) + (this.#pathDemand?.linkCost() ?? 0.1));
