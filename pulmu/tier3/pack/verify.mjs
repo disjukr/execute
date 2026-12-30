@@ -4,7 +4,7 @@
 // package still comes from the build manifest and exact mapped bytes.
 import { Compiler, VERSIONED_LOCKS } from "../../runtime/js/compiler.mjs";
 import { bindEngine, keepPage } from "../../runtime/js/engine.mjs";
-import { PageSpace, READ, WRITE } from "../../runtime/js/paged.mjs";
+import { PageSpace, READ, WRITE, DEOPT, isPageRetry } from "../../runtime/js/paged.mjs";
 import { PC, STOP, LOCK, LOCK_MASK, MXCSR, FCW, FTW, FRAME_BYTES, writeFlags } from "../../runtime/js/flat.mjs";
 
 export function createPulmuAotVerifier(module, maximum) {
@@ -42,9 +42,9 @@ export function createPulmuAotVerifier(module, maximum) {
       frame.set(initial);
       data.fill(0);
       let retired = BigInt.asUintN(64,run(0n,base,0n,0n,budget));
-      if (frame[STOP]===24n || frame[STOP]===25n || frame[STOP]===26n) {
+      if (isPageRetry(frame[STOP])) {
         if (retired>=budget) mismatch("empty deoptimization");
-        retired += live.runPage(budget-retired,frame[STOP]===24n ? -1 : -2,false);
+        retired += live.runPage(budget-retired,frame[STOP]===DEOPT ? -1 : -2,false);
       }
       if (retired>budget || (!retired && frame[STOP]<=1n)) mismatch("invalid retirement");
       seen.set(frame);

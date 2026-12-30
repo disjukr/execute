@@ -11,7 +11,16 @@ import { FRAME_BYTES, PC, CODE_SELECTORS, DATA_BASES, STOP, FAULT, LOCK, LOCK_MA
 
 export const READ = 1, WRITE = 2, EXECUTE = 4, EXECUTE_FAULT = 10;
 const MASK = ~4095n;
-const NEXT = 1n, TRUNCATED = 2n, CODE_CHANGED = 9n, PROMOTE = 22n, DEOPT = 24n, GUARD = 25n, SPLIT = 26n, X87_GUARD = 27n;
+const NEXT = 1n, TRUNCATED = 2n, CODE_CHANGED = 9n, PROMOTE = 22n;
+export const DEOPT = 24n;
+const GUARD = 25n, SPLIT = 26n, X87_GUARD = 27n;
+
+// Build-time verification and live execution must agree on which exits
+// leave an uncommitted suffix at PC, even when FAULT names its owner.
+export function isPageRetry(stop) {
+  return stop === DEOPT || stop === GUARD || stop === SPLIT || stop === X87_GUARD;
+}
+
 // On GUARD only, a specialization may report FACT + an entry budget bound.
 const FACT = 0x10000n;
 const unsigned = n => BigInt.asUintN(64, n);
@@ -2497,7 +2506,7 @@ export class PagedCpu {
       ++stats.attempts;
       stats.tier1Retired += Number(n);
       if (!n) ++stats.stalled;
-      if (f[STOP] >= DEOPT && f[STOP] <= X87_GUARD) ++stats.again;
+      if (isPageRetry(f[STOP])) ++stats.again;
     }
     if (n === slice && slice < budget && !f[STOP]) f[STOP] = NEXT;
     // A refused entry may not lead immediately back to its owner.
@@ -2537,7 +2546,7 @@ export class PagedCpu {
     // PC under the current lease, including any newly installed code.
     // Other stop reasons still need the precise original exit handler.
     let handback = advanced !== undefined && f[STOP] !== 0n;
-    if (!handback || (!budget && f[STOP] >= DEOPT && f[STOP] <= X87_GUARD)) f[STOP] = f[FAULT] = 0n;
+    if (!handback || (!budget && isPageRetry(f[STOP]))) f[STOP] = f[FAULT] = 0n;
     let retired = handback ? 0n : advanced ?? 0n;
     let blocked;
     slice: while (retired < budget) {
@@ -2600,7 +2609,7 @@ export class PagedCpu {
       }
       retired += n;
       let attempted = false;
-      while (f[STOP] === DEOPT || f[STOP] === GUARD || f[STOP] === SPLIT || f[STOP] === X87_GUARD) {
+      while (isPageRetry(f[STOP])) {
         // Epoch changes and an exhausted quantum take precedence over
         // lookup. The committed PC may no longer have a live region.
         const assumption = f[STOP] === GUARD && f[FAULT] > FACT && f[FAULT] <= FACT + 4096n;
