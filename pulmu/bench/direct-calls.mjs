@@ -99,7 +99,7 @@ function link(ctx,baseline,body,origin,trace) {
 // in the dispatch audit. The fixed driver replaces lookup only. It
 // checks both target PCs, stop state and forward progress in Wasm.
 // Exclude paths that did not execute this schedule on every window.
-function prepareWindow(ctx,baseline,body,origin,metrics,pcs,name) {
+function prepareWindow(ctx,baseline,body,origin,metrics,pcs,name,other) {
   const {module,part,wide,mode,windows}=ctx;
   const [leaf,caller,consumer]=pcs;
   const entries=metrics.entries;
@@ -126,14 +126,26 @@ function prepareWindow(ctx,baseline,body,origin,metrics,pcs,name) {
   if(entries.length>1 && (first.module!==order[1].module || first.base!==order[1].base))return;
   const bind=cycleBinder(data,{bindings:order,leafPath:true});
   const start=performance.now();
-  const {f}=bind(({module})=>{
+  const instance=({module})=>{
     if(!bindings.has(module)) {
       const api=new WebAssembly.Instance(module,{env:data.env}).exports;
       bindings.set(module,{f:api.j??api.f});
     }
     return bindings.get(module);
-  });
-  return {...data,name:name+"Prepared",installMs:performance.now()-start,
+  };
+  const {f}=bind(instance),installMs=performance.now()-start;
+  let alternate;
+  if(other && order.length>1) {
+    // The fixed driver validates its caller and continuation PCs.
+    // Alternate those drivers, keeping the compiled instance, entry
+    // guards and memory identical. Do not time this second schedule.
+    const [pc,back]=other;
+    const paired=[{...first,pc,...(order.length===3 && {back})},
+      {...order[1],pc:back},...order.slice(2)];
+    const check=cycleBinder(data,{bindings:paired,leafPath:true})(instance);
+    alternate=budget=>check.f(0n,first.base,data.epoch,0n,budget);
+  }
+  return {...data,name:name+"Prepared",installMs,alternate,
     run:budget=>f(0n,first.base,data.epoch,0n,budget)};
 }
 
@@ -192,9 +204,13 @@ export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,p
     if(entry.module)controls.push(["current",entry]);
   }
   const variants=abi===undefined?[]:abi.split(",");
-  check(variants.every(name=>pulmuCallPolicies.indexOf(name)>=4) &&
+  // A, B and C already have independent versions. Their shared
+  // counterparts isolate body reuse from a change of calling convention.
+  const control=name=>shared && modes.includes(name) &&
+    (name==="dispatch" || name==="call" || name==="return");
+  check(variants.every(name=>control(name) || pulmuCallPolicies.indexOf(name)>=4) &&
     new Set(variants).size===variants.length,"Unknown or duplicate private ABI");
-  const groups=[...modes,...variants].map(directCalls=>{
+  const groups=[...modes,...variants.filter(name=>!control(name))].map(directCalls=>{
     const request={...job,directCalls};
     return [directCalls,compile(request),request];
   });
@@ -266,7 +282,8 @@ export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,p
       if(contract)report.contract=[...new Uint8Array(contract)];
     }
     if(prepared) {
-      const row=prepareWindow(ctx,baseline,body,origin,metrics,pcs,key);
+      const row=prepareWindow(ctx,baseline,body,origin,metrics,pcs,key,
+        cuts && name.startsWith("shared") && shared?.other);
       if(row)ready.push(row);
     }
     results.push(report);
@@ -346,7 +363,7 @@ function alternateRoots(cpu,first,second) {
       const w=windows[i];
       if(!w)continue;
       cpu.reset(w);
-      const retired=cpu.run(w.budget);
+      const retired=windows===second && cpu.alternate?cpu.alternate(w.budget):cpu.run(w.budget);
       sameState({retired,frame:cpu.frame,pages:cpu.pages},w.expected,"alternate root @"+w.entry);
       if(last && last!==windows)++switches;
       last=windows;
@@ -394,6 +411,7 @@ export function benchCalls(module,sample,{caller,target,consumer,via,shareWith,s
       const [backA,backB]=a===caller?[consumer,shareReturn]:[shareReturn,consumer];
       shared={labels:[a,b],expected:[target,a,backA,b,backB],binding:Number(b===caller)};
     }
+    shared.other=[shareWith,shareReturn??consumer];
   } else check(shareReturn===undefined,"Missing other caller");
   const groups=prepareCalls({module,part,wide,mode,desc,windows},{...options,target,callers:[caller],prefix,shared});
   check(groups.pcs[2]===hex(consumer),"Different decoded return site");
