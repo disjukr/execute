@@ -36,6 +36,7 @@ priv struct Code {
   mut aliases : FixedArray[Int32]?
   mut constants : Array[@ir.Node]?
   mut stack : FixedArray[Int32]?
+  mut typed : TypedLocals?
   mut single_page : Array[Int32]?
   locals : Array[Int32]
   mut next_local : Int32
@@ -120,6 +121,7 @@ fn Code::new(
     aliases: None,
     constants: None,
     stack: None,
+    typed: None,
     single_page: None,
     locals: if compact {
       [0, 1, 2, 3, 4, -1]
@@ -186,7 +188,12 @@ fn Code::with_index(self : Code, opcode : Int32, idx : Int32) -> Unit {
 ///|
 fn Code::lit(self : Code, value : UInt64) -> Unit {
   self.op(0x42)
-  let mut n = value.reinterpret_as_int64()
+  self.signed(value.reinterpret_as_int64())
+}
+
+///|
+fn Code::signed(self : Code, value : Int64) -> Unit {
+  let mut n = value
   while true {
     let digit = n.to_int() & 127
     n = n >> 7
@@ -345,7 +352,26 @@ fn Code::entry_body(
   let mut first = self.role.parameters()
   let mut groups = 0
   function.op(0)
+  let mut next_typed = 0
   fn vector_at(end : Int32) -> Unit {
+    // Keep each temporary in physical allocation order. Dword
+    // and vector locals can be interleaved with integer slots.
+    if self.typed is Some(temps) {
+      while next_typed < temps.layout.length() &&
+            temps.layout[next_typed].0 < end {
+        let (id, kind) = temps.layout[next_typed]
+        if id > first {
+          function.uint(id - first)
+          function.op(0x7e)
+          groups += 1
+        }
+        function.op(1)
+        function.op(kind)
+        first = id + 1
+        next_typed += 1
+        groups += 1
+      }
+    }
     if end > first {
       function.uint(end - first)
       function.op(0x7e)

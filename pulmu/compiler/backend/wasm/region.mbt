@@ -81,6 +81,17 @@ fn Code::step(
     self.constants = Some(step.nodes)
     if self.aliases is None {
       self.stack = stack_values(step)
+      if self.typed is Some(temps) &&
+        self.stack is Some(uses) &&
+        cycle is None &&
+        flags is None &&
+        span is None &&
+        scan is None &&
+        cursor is None &&
+        array_pointer < 0 &&
+        array_cache < 0 {
+        temps.start(step, uses)
+      }
     }
   }
   // Translating a page may enter a section lease or the fault handler.
@@ -409,8 +420,10 @@ fn Code::step(
       self.pair(node, step.nodes[i + 1], i) {
       i += 2
     } else {
-      self.node(node, depth, @ir.SLOTS + i)
-      self.set(self.slot(@ir.SLOTS + i))
+      if self.typed is None || !self.save_word(i) {
+        self.node(node, depth, @ir.SLOTS + i)
+        self.set(self.slot(@ir.SLOTS + i))
+      }
       i += 1
     }
     if protect && !rmw {
@@ -574,6 +587,9 @@ fn Code::step(
   self.retire(count)
   self.constants = None
   self.stack = None
+  if self.typed is Some(temps) {
+    temps.active = None
+  }
   self.vector_count = 0
   if step.event is Some(event) {
     self.lit(event.code().to_uint64())
@@ -1191,6 +1207,9 @@ pub fn emit(
     stripes~,
     probe=outline && stripes is (Pair | Window),
   )
+  if short_access && call_group is Some(group) && group.requested >= 17 {
+    c.typed = Some({ words: [], layout: [], active: None, word_ops: 0, })
+  }
   // Use the PE32 stack group only when its fast arm can probe the
   // private low index. Keep ordinary scalar moves in smaller modules.
   let group_reads = short_access &&
@@ -3002,6 +3021,10 @@ pub fn emit(
   if measure is Some(mark) {
     if call_group is Some(group) && group.requested >= 16 {
       mark(116, group.repairs.length())
+    }
+    if c.typed is Some(temps) {
+      mark(117, temps.word_ops)
+      mark(118, temps.words.length())
     }
     mark(17, hoisted)
     mark(18, pointer_loops)
