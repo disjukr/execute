@@ -1510,6 +1510,7 @@ pub fn emit(
   }
   c.raw(b"\x02\x40\x03\x40")
   let prepaid = call_group is Some(selected) && selected.prepaid()
+  c.commit_exit = prepaid && call_group is Some({ current: -1, .. })
   let entry_budget = match call_group {
     Some(g) if g.current < 0 => g.extra_guards
     _ => None

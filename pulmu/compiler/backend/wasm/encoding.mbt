@@ -67,6 +67,7 @@ priv struct Code {
   mut outline : Bool
   mut arm_steps : Array[Int32]
   mut count_aborts : Bool
+  mut commit_exit : Bool
 }
 
 ///|
@@ -154,6 +155,7 @@ fn Code::new(
     outline: false,
     arm_steps: [],
     count_aborts: false,
+    commit_exit: false,
   }
 }
 

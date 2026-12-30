@@ -2,14 +2,20 @@
 
 ///|
 /// A straight-line chunk has a known debit if it finishes. Reject
-/// conditional commits, instruction boundaries in the middle, and
-/// instructions that can suspend part way through their work.
-fn fixed_debit(b : @cfg.Block) -> Bool {
+/// instructions that suspend or jump out before the end. Only a
+/// checked callee can publish a partial x87 result as a side exit.
+fn fixed_debit(b : @cfg.Block, fp_exit~ : Bool = false) -> Bool {
   guard !b.steps.is_empty() else { return false }
   for i, s in b.steps {
     if s.event is Some(_) ||
       s.barrier ||
-      s.nodes.any(n => n is (CommitIf(_, _) | SkipIfZero(_))) ||
+      s.nodes.any(n => {
+        match n {
+          SkipIfZero(_, _) => true
+          CommitIf(_, writes) => !fp_exit || !writes.any(w => w.0 == @ir.FSW)
+          _ => false
+        }
+      }) ||
       (i + 1 < b.steps.length() && s.branches) {
       return false
     }
@@ -43,7 +49,9 @@ fn call_credit(body : Array[@cfg.Block]) -> CallCredit? {
   guard body.length() > 1 && body.length() <= 20 else { return None }
   let nodes = Map([])
   for b in body {
-    guard fixed_debit(b) && !nodes.contains(b.pc) else { return None }
+    guard fixed_debit(b, fp_exit=true) && !nodes.contains(b.pc) else {
+      return None
+    }
     let last = b.steps[b.steps.length() - 1]
     if @cfg.returns(last) {
       guard b.successors.is_empty() else { return None }
@@ -112,18 +120,26 @@ fn call_credit(body : Array[@cfg.Block]) -> CallCredit? {
 /// checks on dynamic transfers. A modified return cannot re-enter a
 /// private label using credit granted to the original invocation.
 fn CallGroup::plan_slice(g : CallGroup, body : Array[@cfg.Block]) -> Unit {
-  guard !g.chain &&
-    g.prefix.is_empty() &&
-    g.aliases.is_empty() &&
-    g.expanded is None else {
-    return
-  }
+  guard !g.chain && g.aliases.is_empty() && g.expanded is None else { return }
   let credit = if body is [b] && fixed_call_piece(b, true) {
     let n = b.steps.length()
     CallCredit::{ shortest: n, longest: n, guards: Map([]), }
   } else {
     guard call_credit(body) is Some(plan) else { return }
     plan
+  }
+  // After an arbitrary caller prefix, the public budget no longer
+  // describes the amount left at CALL. Likewise, a dynamic consumer
+  // may loop back to itself. Keep both pieces fully checked and pay
+  // only for the callee DAG, at its real entry with the remaining
+  // fuel. Independent and linked entries share that same first test.
+  if !g.prefix.is_empty() ||
+    g.members.any(b => @cfg.returns(b.steps[b.steps.length() - 1])) {
+    if body.length() > 1 && credit.longest.to_uint64() <= @ir.PUBLISH_INTERVAL {
+      credit.guards[body[0].pc] = credit.shortest
+      g.extra_guards = Some(credit.guards)
+    }
+    return
   }
   for i, part in g.members {
     guard fixed_debit(part) else { return }
@@ -153,8 +169,11 @@ fn CallGroup::plan_slice(g : CallGroup, body : Array[@cfg.Block]) -> Unit {
 /// Variable-length paths can consume some of the consumer's credit.
 /// Check its exact budget normally after the callee has returned.
 fn CallGroup::prepaid(g : CallGroup) -> Bool {
-  g.slice > 0 &&
-  (g.extra_guards is None || g.current < 0 || (g.current & 1) == 0)
+  if g.slice == 0 {
+    g.current < 0 && g.extra_guards is Some(_)
+  } else {
+    g.extra_guards is None || g.current < 0 || (g.current & 1) == 0
+  }
 }
 
 ///|

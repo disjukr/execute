@@ -535,7 +535,17 @@ fn Code::node(self : Code, node : @ir.Node, depth : Int32, id : Int32) -> Unit {
       self.raw(b"\x50\x45\x04\x40")
       self.assign(writes)
       self.retire(1)
-      self.with_index(0x0c, depth)
+      if self.commit_exit {
+        // An unmasked x87 result may suppress a store or TOP change.
+        // Resume at the PC written above, outside this prepaid DAG.
+        // A later waiting instruction delivers the pending exception.
+        self.yield_if_spent(depth + 1)
+        self.lit(1UL)
+        self.set(STOP)
+        self.with_index(0x0c, depth + 1)
+      } else {
+        self.with_index(0x0c, depth)
+      }
       self.op(0x0b)
       self.lit(0UL)
     }
