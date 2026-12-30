@@ -744,6 +744,14 @@ node dev/bench-pulmu-calls.mjs --runtime DIR --abi live --prepared --leaf-only -
 - `private slots`에서 i386과 4 GiB 위의 AMD64 스택, 읽기·쓰기 태그, 단독 접근 권한 해제, 분할 접근, PUSH와 CALL, RET 변경, 레지스터 덮어쓰기, 분기 합류, 4·8바이트 및 끝 바이트 겹침, SP 재설정, 페이지 오류와 재진입 전 매핑 교체를 검사한다. 원래 메모리의 값과 참조 및 복구 뒤의 전체 프레임을 대조한다.
 - `stackUses`와 `savedLoads`는 각각 빠른 경로를 생성한 접근 수와 저장값 전달 수다. 실제 접근 수는 별도 V8 실행에서 확인한다. 일반 매핑이나 전용 페이지 증명이 끊어진 경우에는 원래 위치에서 메모리를 읽는다.
 
+<a id="inline-sparse-values"></a>
+
+### 2단계 ⑧ 인라인 영역의 GVN·SCCP·DCE
+
+- `auto-sparse-share`와 `--abi slots,sparse`는 [인라인 구간](#inline-private-window)에 [정수 범위](#inline-word-bounds)와 [스택 분석](#inline-private-stack)을 유지한다. 2~63블록, 8,192개 SSA 값 이내에서 기존 256개 식과 4,096노드 처리 예산을 사용한다. 효과가 없거나 검증할 수 없는 경우에는 원래 조각을 유지한다.
+- `inline_sparse_wbtest.mbt`에서 두 x86 모드의 접근 검사·읽기 순서, 동일 주소 쓰기, 다른 진입, 부분 레지스터와 CF 변경, 반복이 이어지면 사라지는 첫 반복 상수를 검증한다. 제거한 플래그 쓰기는 들어오는 값에 의존한다. 역방향 간선에서 그 값이 바뀌면 SCCP가 해당 조각을 다시 처리한다.
+- `private sparse`에서 두 호출자와 독립 진입, 조건부 레지스터 변경과 합류, 덮어쓴 반환 주소, TEST의 8·32비트 부호와 CF, 결과를 소비하기 전 예외를 단독·공유 매핑에서 대조한다. `regionExpressions`·`regionDeadNodes`·`regionBranches`는 각각 컴파일 시 재사용한 정의, 삭제한 노드, 상수로 접은 분기 수다. 실제 실행된 연산은 별도로 집계한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
