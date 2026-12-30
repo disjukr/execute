@@ -437,6 +437,14 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - 성공·실패·표본 수와 워커·준비·복구 비용을 보관한다. 순이익은 다시 계산한다. 7일 이내의 기록만 사용하고 페이지마다 최근 16개 후보, 기존 저장소 전체에서 최대 2,048개 페이지를 유지한다. 기록을 읽을 수 없거나 형식이 틀리면 현재 실행 관측만 사용한다. 같은 PC라도 분기 분포나 후보 구성이 달라지면 다시 학습하며 현재 실행의 판정을 우선한다.
 - [검사](../lib/tests/pulmu-moonbit.mjs) `private choices replay`와 `a new automatic CPU`는 재배치·다른 매핑·실행 창 잘림·코드 변경·컴파일러 변경·지연 응답·오류 및 i386과 AMD64에서 이익 우선 → 손실 억제 → 새 빌드 재평가를 실행한다. 상세 추적의 `passReused`는 저장한 조건과 일치한 후보 평가 횟수, `passReusedLosses`는 그중 복원·가드 실패가 있었던 평가 횟수다. `passPreferred`는 이번 실행 관측까지 포함해 이익을 인정한 실제 요청 수다.
 
+<a id="choice-replay"></a>
+
+### A01에서 선택 기록만 재사용하기
+
+[실행 도구](../dev/graphics-targets.mjs)에 `--tm-roundtrip --tm-fixed-step --tm-engine auto --tm-reuse-choices --out DIR`를 준다. 진단용 실행에만 `--trace-pulmu`를 추가한다. `DIR/training`의 첫 실행을 정상 종료한 다음 같은 출처의 새 문서와 CPU로 다시 주행한다. 두 번 모두 `history.profiles`와 `history.choicePages`가 같은 양수이고 코드 모듈·팩·팩 바이트는 0이어야 한다. 첫 실행의 게임 메모리나 저장 파일은 인계하지 않는다.
+
+[검사 도구](../dev/compare-trackmania.mjs)의 `--check-reference DIR/tm.json`은 내장된 첫 실행 결과까지 재귀적으로 대조한다. 같은 실행 파일·설정·CPU 빌드와 161개 시점의 속도·거리를 확인하고 표본 자체를 재사용하면 거부한다. `--selection`을 사용하는 새 프로필 비교에서는 이력 인계가 있는 결과를 받지 않는다. [자동 검사](../dev/compare-trackmania.test.mjs)에 첫 실행의 누락, 다른 모드와 빌드, 섞인 프로필·모듈·팩을 넣는다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
