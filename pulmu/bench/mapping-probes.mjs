@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Separate diagnostic replay of the speculative PE32 graph. No probe
 // code is used in the timed module or installed in a guest process.
-import {assemble,directMemory} from "./cycle.mjs";
+import {assemble,cycleBinder,directMemory} from "./cycle.mjs";
 import {disassemble} from "./costs.mjs";
 import {sameState} from "./replay.mjs";
 
@@ -87,13 +87,15 @@ function instrument(wasm) {
 }
 
 export function countCycleMappings({module,part,wide,mode,windows,plan,other},wasm) {
-  const independent=other?.tier2.selection?.budget==="function";
+  const candidate=other??plan;
+  const variant=candidate.variants.find(v=>v.name==="tier2");
+  const independent=candidate.tier2.selection?.budget==="function" || !!variant.precisePrefixes;
   if(independent && windows.some(w=>w.lengths.length!==1))
     throw Error("Expected a single function per replay window");
   const cpu=directMemory(module,part,wide,mode);
   const {env,frame,pages,epoch}=cpu;
   const {module:measured,names}=instrument(wasm);
-  const base=plan.variants.find(v=>v.name==="tier2").bindings[0].base;
+  const base=variant.bindings[0].base;
   const start=BigInt(pages[0].byteOffset);
   let stats;
   const check={
@@ -107,18 +109,36 @@ export function countCycleMappings({module,part,wide,mode,windows,plan,other},wa
     },
   };
   const counters=new WebAssembly.Instance(measured,{env,check}).exports;
-  const {f,q}=counters;
+  const {q}=counters;
+  // A profiled function may return to its existing Tier 1 continuation
+  // when the first lookup misses. Use the same bindings as the timed
+  // replay and distinguish that work from the precise Tier 2 prefix.
+  const {f}=cycleBinder(cpu,variant)((body,i)=>{
+    if(!i)return counters;
+    const next=new WebAssembly.Instance(body.module,{env}).exports.f;
+    return {f(...args) {
+      const n=next(...args);
+      ++stats.continuations;
+      stats.continuationInstructions+=Number(n);
+      return n;
+    }};
+  });
   function run() {
     stats={...Object.fromEntries(names.map(k=>[k,0])),indexMisses:0,tagMisses:0};
+    if(variant.bindings.length>1) {
+      stats.continuations=0;
+      stats.continuationInstructions=0;
+    }
     const before=q.value;
     let precise=0;
     const reasons=independent && counters.r && [4,5,6].map(i=>Number(counters[i].value));
     for(const w of windows) {
       cpu.reset(w);
-      const prior=q.value;
+      const prior=q.value,previous=stats.continuationInstructions??0;
       const retired=f(0n,base,epoch,0n,w.budget);
       sameState({frame,pages,retired},w.expected,"mapping probes");
-      if(independent && q.value===prior)precise+=Number(retired);
+      const extra=(stats.continuationInstructions??0)-previous;
+      if(independent && q.value===prior)precise+=Number(retired)-extra;
     }
     if(q.value-before!==BigInt(stats.commits) || stats.attempts<stats.commits)
       throw Error("Cycle counter mismatch");

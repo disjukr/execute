@@ -146,7 +146,7 @@ if (values.help) {
   }
   if (values["count-mappings"]) {
     const cycle=values["cycle-pass"] && values["count-functions"];
-    const leaf=options.pageCall && leafSite===undefined && options.autoPasses && options.countPasses;
+    const leaf=options.pageCall && options.autoPasses && options.countPasses;
     if (!(cycle || leaf) || options.rounds!==0 || options.warmup!==0 ||
         values["compare-runtime"] || values["profile-v8"])
       throw Error("Use --cycle-pass --count-functions or --page-call --auto-passes --count-auto with --rounds 0 --warmup 0 on one runtime");
