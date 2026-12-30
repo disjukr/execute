@@ -383,6 +383,14 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [정책·브로커 검사](../lib/tests/pulmu-workers.mjs)의 `automatic promotion prices`와 [실행 검사](../lib/tests/pulmu-moonbit.mjs)의 `private path admission`, `a private worker cannot`, `a growing handoff`, `newly observed successors`에서 시계 호출 수, 늦은 응답, 순서 역전, 더 큰 후보가 유리하거나 불리한 경우, 코드 변경과 무효화를 확인한다.
 - [고정 주행 비교](../dev/compare-trackmania.mjs)는 `--selection` 뒤에 네 정책의 보고서를 실행 순서대로 받는다. A `worker`, B `promote`, C `paths`, D `auto` 순서로 정의해 ABDC·BCAD·CDBA·DACB를 한 묶음으로 실행한다. 같은 빌드와 앱 데이터, 고정 입력과 161개 HUD 표본, 추적 해제와 정상 종료를 요구한다. B와 D를 먼저 비교하고 설치 누락도 표본에 포함한다.
 
+<a id="private-first-exit"></a>
+
+### 짧은 시작 블록의 비용과 바뀐 첫 분기
+
+- [승급 표본](tier2/promotion/trial.mbt)은 8,192명령 이상 구간에서 시작 블록이 1/8 미만이면 일반 등급을 부여하지 않는다. 별도로 같은 다음 PC에 8회 이상 도달하고 매 방문에서 평균 1명령 이상 직접 실행하며 한 순환이 평균 256명령 이하인 구간을 기록한다. [디스패처](runtime/dispatch/timing.mbt)는 최소 세 구간의 중앙값을 같은 T1과 전이에만 적용한다. 전체 구간의 비용을 포함하므로 블록 한 개의 절감량으로 해석하지 않는다. T2의 `trialWork`는 평가에 채택한 명령 수다.
+- [경로 설치](runtime/js/paged.mjs)에서 열린 경로의 첫 블록 직후 기존 T1의 다른 공개 진입점으로 나가면 [간선 표본](runtime/dispatch/account.mbt)을 사용한다. 같은 이탈 길이와 목적지가 8회 연속이고 기존 코드와 소유자가 그대로이며 T2에 없는 경로일 때만 원래 진입을 복원한다. 닫힌 순환과 첫 블록보다 길게 실행한 경로는 대상에서 제외한다.
+- [실행 검사](../lib/tests/pulmu-moonbit.mjs)의 `an open path`는 i386과 AMD64에서 같은 초기 상태와 분기 변경으로 기존 정책과 자동 복원을 비교한다. `first-block exit votes`는 확인 길이·목적지·바인딩·추적 유무를 바꾼다. 짧은 순환은 `short recurring head`와 [표본 단위 검사](tier2/promotion/trial_test.mbt)에서 주소·표본 길이·대상 변경을 대조한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
