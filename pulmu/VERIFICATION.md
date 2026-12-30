@@ -728,6 +728,14 @@ node dev/bench-pulmu-calls.mjs --runtime DIR --abi live --prepared --leaf-only -
 - `private inline leaves`, `a changed private RET`, `live call groups`와 `a code write during` 검사가 i386·AMD64의 짧은 예산, 독립 진입, 드문 분기, 누락되거나 잘못된 프로필, 큰 함수, RET 변조, 페이지 예외와 세대 변경을 비교한다. 일반 루프와 복수 발신자, 실제 CALL 이전의 RET와 겹치는 공개 진입의 교대도 검사한다.
 - `vinline396`의 열 녹화에서 공유와 단독 메모리, 230개 전체 호출과 독립 진입의 모든 절단 위치를 검사했다. 헬테이커의 같은 CALL에 도달하는 두 공개 진입에서만 본문을 펼쳤다. 비교용 정책으로 제공한다.
 
+<a id="inline-word-bounds"></a>
+
+### 2단계 ⑥ 호출 구간의 정수 범위 증명
+
+- `auto-bounds-share`는 [인라인한 영역](#inline-private-window)의 SSA에서 GPR의 비트 범위와 조건 분기 직후의 상한을 계산한다. `--abi inline,bounds`로 같은 입력에서 생성한 `foldedWords`와 V8 코드를 비교한다. 기존 생성기가 생략하는 항등 연산을 다시 세지 않는다.
+- `region_words_wbtest.mbt`에서 6비트 시프트량, 부호 복제, 곱의 상한·정렬과 넘침, 마스크가 있는 분기, 값 재정의와 별도 진입을 검사한다. `private range proofs`는 i386·AMD64에서 시프트량 0·1·31·32·63·64·255와 중간값, CF, 곱, 부분 덮어쓰기와 합류, 호출 지점별 상이한 입력·독립 진입, 예외와 모든 예산을 참조 실행기와 대조한다.
+- `vbounds398`에서 공유와 단독 메모리로 열 녹화의 전체 호출·독립 진입을 검증했다. 현재 증명은 정수 연산의 하위 값에만 적용한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
