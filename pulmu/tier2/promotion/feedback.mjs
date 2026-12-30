@@ -31,15 +31,34 @@ export function samePassSite(a,b) {
   if (!a || !b || a.pc!==b.pc || a.peer!==b.peer || a.shape!==b.shape ||
       a.pages.length!==b.pages.length || Math.abs(a.bias-b.bias)>2 ||
       (a.bias===17)!==(b.bias===17) || Math.sign(a.bias-8)!==Math.sign(b.bias-8)) return false;
-  return a.pages.every(([offset,key])=>b.pages.some(([at,id])=>at===offset && key===id));
+  return samePages(a.pages,b.pages);
 }
 
-export function priorPass(owner,site) {
+function samePages(left,right) {
+  return left.every(([offset,key])=>right.some(([at,id])=>at===offset && key===id));
+}
+
+// Attribute each missed profile evaluation to the first incompatible
+// input. Do not retain the executable windows in the diagnostic log.
+function missedChoice(rows,site,stats) {
+  const pair=rows.find(row=>row.pc===site.pc && row.peer===site.peer);
+  if (!pair) ++stats.passOtherEdge;
+  else if (site.pages.length!==pair.pages.length ||
+      !samePages(site.pages,pair.pages))
+    ++stats.passOtherPages;
+  else if (site.shape!==pair.shape) ++stats.passOtherLabels;
+  else ++stats.passOtherBias;
+}
+
+export function priorPass(owner,site,stats) {
   if (!site) return;
   const live=owner.choices?.get(site.pc+"/"+site.peer);
   // A new live distribution supersedes an earlier file profile.
   if (live) return samePassSite(site,live) ? live : undefined;
-  return owner.channel?.prior?.()?.find(row=>samePassSite(site,row));
+  const rows=owner.channel?.prior?.();
+  const prior=rows?.find(row=>samePassSite(site,row));
+  if (!prior && stats && rows?.length) missedChoice(rows,site,stats);
+  return prior;
 }
 
 // One observation per completed comparison. A subsequent restoration

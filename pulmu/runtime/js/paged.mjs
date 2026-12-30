@@ -2231,11 +2231,12 @@ export class PagedCpu {
     return this.#passStats ??= {
       passRequested:0,passPreferred:0,passResponses:0,passWorkerMs:0,passQueueMs:0,
       passUnsupported:0,passLate:0,passLinked:0,passLinkMs:0,passLinkedWorkerMs:0,
-      passPaid:0,passLosses:0,passReused:0,passReusedLosses:0,passWatched:0,passReviewed:0};
+      passPaid:0,passLosses:0,passReused:0,passReusedLosses:0,passWatched:0,passReviewed:0,
+      passOtherEdge:0,passOtherPages:0,passOtherLabels:0,passOtherBias:0};
   }
 
   #prior(owner,site) {
-    const row=priorPass(owner,site);
+    const row=priorPass(owner,site,this.#samples && this.#selectionStats());
     // A live vote has no file timestamp. Count exact profile matches
     // at admission, including the cases that generate no worker job.
     if (this.#samples && row?.at!==undefined) {
