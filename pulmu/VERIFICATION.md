@@ -482,6 +482,15 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [A01](../dev/graphics-targets.mjs)에서 같은 DIR과 게임·설정·글꼴로 `--tm-roundtrip --tm-fixed-step --tm-engine MODE`를 쓴다. MODE는 A `worker`, B `promote`, C `paths`, D `auto`다. ABDC, BCAD, CDBA, DACB 순으로 매번 새 프로필과 결과 폴더를 사용한다. 실행 순서대로 16개 `tm.json`을 [비교기](../dev/compare-trackmania.mjs)에 `--selection`으로 넘긴다. 같은 SHA-256·실행 정책·새 프로필 여부, 실제 입력 틱, 161개 HUD 값, 종료를 검증한다. 설치가 빠져도 포함한다.
 - 표본 단위는 브라우저 한 번이다. FPS는 160을 게임 시계 6.4초 구간의 실제 소요 초로 나눈다. 조향은 키 전달 시각을 해당 표시 간격 안에서 확인한다. 첫 이동, FPS 비율, p90, 조향과 종료 차이는 같은 라운드끼리 짝지어 판정한다. 각각의 실험 전후에 추가한 A 기준 실행은 쌍에서 제외한다. [헬테이커 결과](PROGRESS.md#ht-default-318)와 [A01 결과](PROGRESS.md#default-drive-318)에는 전체 시간순 결과를 보존했다.
 
+<a id="series-320"></a>
+
+### 반복 주행과 퍼즐 이동 뒤의 장시간 비교
+
+- [헬테이커](../dev/bench-helltaker.mjs)에 `--engine default=promote=DIR --engine auto=auto=DIR --measure 20 --rounds 4 --out OUT`을 지정한다. 각 실행에서 새 프로필로 두 번 이동하고 20초 동안 표시 속도와 간격을 잰다. 같은 빌드와 새 프로필을 사용한 [짧은 비교](#selection-square-318)와 따로 집계한다.
+- [A01](../dev/graphics-targets.mjs)에서 `--tm-roundtrip --tm-fixed-step --tm-openings 5 --tm-no-notices`와 `--tm-engine promote` 또는 `--tm-engine auto`를 쓴다. 첫 출발과 네 번의 재출발을 같은 프로세스에서 진행한 뒤 메뉴로 돌아가 정상 종료한다. BD, DB, BD, DB 순서대로 새 프로필을 시작한다. 설치 통지·상세 추적·카메라 추출은 끈다.
+- `node dev/compare-trackmania.mjs --openings` 뒤에 실행 순서대로 여덟 개의 `tm.json`을 넘긴다. [비교기](../dev/compare-trackmania.mjs)의 `checkOpenings`가 모든 구간의 조향 틱과 키 전달 시각, HUD 161시점, 첫 구간과 마지막 구간, 재출발 시각과 틱의 증가를 확인한다. 중간 구간 누락·중복, 과거 기록 재사용, 빌드와 순서 차이도 [단위 검사](../dev/compare-trackmania.test.mjs)로 확인한다.
+- 한 번 실행할 때 800프레임과 조향 50건을 모은다. 프레임 간격 p90과 조향 p90은 이 안에서 각각 계산한다. 재출발 시간을 제외한 주행 시간으로 FPS를 구하고 종료까지 걸린 시간도 비교한다. 같은 프로세스 안의 다섯 구간은 독립된 표본으로 세지 않는다. [세부 수치](PROGRESS.md#series-320)와 [별도 카메라·실행량 검사](PROGRESS.md#series-trace-320)를 구분한다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
