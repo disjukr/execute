@@ -99,14 +99,18 @@ function link(ctx,baseline,body,origin,trace) {
 // in the dispatch audit. The fixed driver replaces lookup only. It
 // checks both target PCs, stop state and forward progress in Wasm.
 // Exclude paths that did not execute this schedule on every window.
-function prepareWindow(ctx,baseline,body,origin,metrics,pcs,name,other) {
+function prepareWindow(ctx,baseline,body,origin,metrics,pcs,name,other,chain) {
   const {module,part,wide,mode,windows}=ctx;
-  const [leaf,caller,consumer]=pcs;
+  const [leaf,caller,consumer,outer,back]=pcs;
   const entries=metrics.entries;
-  if(!entries.length || entries.length>3 || entries.some(e=>e.calls!==windows.length))return;
+  if(!entries.length || entries.length>(chain?5:3) || entries.some(e=>e.calls!==windows.length))return;
   const owns=pc=>entries.find(e=>e.pc===hex(pc));
   const root=windows[0].before[PC];
-  if(!owns(root) || (root!==caller && root!==leaf) ||
+  if(chain) {
+    if(root!==outer || !owns(root) || !(entries.length&1) ||
+      (entries.length>=3 && (!owns(caller) || !owns(back))) ||
+      (entries.length===5 && (!owns(leaf) || !owns(consumer))))return;
+  } else if(!owns(root) || (root!==caller && root!==leaf) ||
       (entries.length>1 && (root!==caller || !owns(consumer))) ||
       (entries.length===3 && !owns(leaf)))return;
   const data=directMemory(module,part,wide,mode);
@@ -118,12 +122,25 @@ function prepareWindow(ctx,baseline,body,origin,metrics,pcs,name,other) {
     return {pc,module:source.body.module,base:source.base};
   }
   const first=member(root),order=[first];
-  if(entries.length>1)order.push(member(consumer));
-  if(entries.length===3) {
-    first.back=consumer;
-    order.push(member(leaf));
+  if(chain && entries.length>1) {
+    const same=(a,b)=>a.module===b.module && a.base===b.base;
+    const second=member(caller);
+    if(!same(first,member(back)))return;
+    first.outer=back;
+    order.push(second);
+    if(entries.length===5) {
+      if(!same(second,member(consumer)))return;
+      second.back=consumer;
+      order.push(member(leaf));
+    }
+  } else {
+    if(entries.length>1)order.push(member(consumer));
+    if(entries.length===3) {
+      first.back=consumer;
+      order.push(member(leaf));
+    }
+    if(entries.length>1 && (first.module!==order[1].module || first.base!==order[1].base))return;
   }
-  if(entries.length>1 && (first.module!==order[1].module || first.base!==order[1].base))return;
   const bind=cycleBinder(data,{bindings:order,leafPath:true});
   const start=performance.now();
   const instance=({module})=>{
@@ -186,13 +203,14 @@ function resumable(row,reference,slow) {
   return {cursor,counts:()=>({exits,steps})};
 }
 
-export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,prepared=false,modes=["dispatch","call","return","values"],cuts=false,save}={}) {
+export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,chain,prepared=false,modes=["dispatch","call","return","values"],cuts=false,save}={}) {
   const {module,part,wide,mode,desc,windows}=ctx;
   const origin=page(target);
   const reference=bind(module,part,wide,-1,desc,false,mode);
   const {maximum}=reference;
   const compile=createPulmuOptimizer(module);
   const job=request(part,wide,maximum,[target,...callers,...prefix]);
+  if(chain)job.callChain=true;
   if (prefix.length) {
     check(callers.length===1,"A prefix has exactly one dispatch root");
     job.callPrefix=true;
@@ -220,6 +238,17 @@ export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,p
   check(groups.every(([,body])=>body.starts.every((pc,i)=>pc===entries[i])),"Different call sites");
   const pcs=entries.map(delta=>BigInt.asUintN(wide?64:32,origin+delta));
   const baseline=baselines(ctx,maximum,[...new Set([...pcs,...prefix,...extra])]);
+  if(chain) {
+    // Leave the outer pair on Tier 1 to separate the second edge's
+    // contribution from the already available inner live call.
+    for(const [,body,spec] of groups)
+      check(validPulmuCallResult(spec,body.module,body.starts),"Invalid chain receipt");
+    const inner={...request(part,wide,maximum,[target,callers[0]]),directCalls:"live"};
+    const body=compile(inner);
+    check(body.module && body.starts.length===3 && body.starts.every((pc,i)=>pc===entries[i]),
+      "Different inner call");
+    controls.push(["innerLive",body,inner]);
+  }
   let sharedPcs;
   if(shared)for(const directCalls of ["values",...variants]) {
     // Identical code in either launch order. A site owns its decoded
@@ -277,14 +306,14 @@ export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,p
       bytes:sum(b=>b.wasmBytes),compileMs:sum(b=>b.compileMs),
       emitMs:sum(b=>b.metrics.emitMs),wasmMs:sum(b=>b.metrics.browserMs),
       installMs:measured.installMs,metrics};
-    if(abi && body) {
+    if((abi || chain) && body) {
       const [contract]=WebAssembly.Module.customSections(body.module,"pulmu:abi");
       if(contract)report.contract=[...new Uint8Array(contract)];
       if(request?.directCalls==="adaptive")report.choice=pulmuCallChoice(body.module);
     }
     if(prepared) {
       const row=prepareWindow(ctx,baseline,body,origin,metrics,pcs,key,
-        cuts && name.startsWith("shared") && shared?.other);
+        cuts && name.startsWith("shared") && shared?.other,chain);
       if(row)ready.push(row);
     }
     results.push(report);
@@ -354,6 +383,29 @@ function callIntervals(part,events,caller,via,target,consumer,tail) {
   return {ranges,prefix:[...labels]};
 }
 
+// Require both real CALLs and their matching RETs. A trace may
+// start in the middle of an invocation, or contain an alternative
+// caller to the same transform. Never pair unrelated observations.
+function chainIntervals(part,events,outer,middle,leaf,back,returnPC,tail) {
+  const inner=callIntervals(part,events,middle,undefined,leaf,back,1);
+  const ranges=[];
+  for(const {entry:first,end} of inner.ranges) {
+    if(!first || events.get(first-1)!=="call")continue;
+    let entry=first-1;
+    while(entry>0 && first-entry<64 && part.pcs[entry]!==outer && !events.has(entry-1))entry--;
+    if(part.pcs[entry]!==outer)continue;
+    let last=end-1;
+    while(last<part.retired && last-end<63 && !events.has(last))last++;
+    const finish=last+1+tail;
+    if(events.get(last)!=="return" || part.pcs[last+1]!==returnPC || finish>part.retired ||
+        [...part.inputs.keys()].some(at=>entry<at && at<=finish))continue;
+    ranges.push({entry,end:finish,lengths:[finish-entry]});
+  }
+  check(ranges.length && ranges.every((r,i)=>!i || r.entry>=ranges[i-1].end),
+    "Expected complete disjoint nested calls");
+  return {ranges,prefix:[]};
+}
+
 // Keep the instance, dispatcher and links alive as the public PC changes.
 // The saved snapshots can overlap, so this is a state check only. Never
 // mix either its executions or their setup into the measured workload.
@@ -382,7 +434,13 @@ export function benchCalls(module,sample,{caller,target,consumer,via,shareWith,s
   if(extended)check(page(via)===page(caller) && via!==caller && page(target)!==page(caller),
     "The interior caller belongs to the original dispatch page");
   const events=new Map(desc.events);
-  const intervals=callIntervals(part,events,caller,via,target,consumer,tail);
+  const {chain}=options;
+  if(chain)check(!extended && shareWith===undefined && shareReturn===undefined &&
+    !options.leafOnly && options.abi===undefined && chain.middle===caller &&
+    new Set([caller,target,consumer,chain.outer,chain.returnPC]).size===5,
+    "A chain requires five distinct entries and a fixed two-level comparison");
+  const intervals=chain?chainIntervals(part,events,chain.outer,caller,target,consumer,chain.returnPC,tail)
+    :callIntervals(part,events,caller,via,target,consumer,tail);
   const {prefix}=intervals;
   const select=ranges=>options.leafOnly?ranges.map(({leaf,end})=>({
     entry:leaf,end:end-tail,lengths:[end-tail-leaf],
@@ -414,7 +472,9 @@ export function benchCalls(module,sample,{caller,target,consumer,via,shareWith,s
     }
     shared.other=[shareWith,shareReturn??consumer];
   } else check(shareReturn===undefined,"Missing other caller");
-  const groups=prepareCalls({module,part,wide,mode,desc,windows},{...options,target,callers:[caller],prefix,shared});
+  const groups=prepareCalls({module,part,wide,mode,desc,windows},{...options,target,prefix,shared,
+    ...(chain?{callers:[caller,chain.outer],modes:["dispatch","return","live"]}:{callers:[caller]})});
+  if(chain)check(groups.pcs[4]===hex(chain.returnPC),"Different outer continuation");
   check(groups.pcs[2]===hex(consumer),"Different decoded return site");
   let alternation;
   if(otherWindows)for(const row of groups.rows.filter(r=>r.name.startsWith("groupShared"))) {
@@ -422,9 +482,9 @@ export function benchCalls(module,sample,{caller,target,consumer,via,shareWith,s
     if(alternation)check(runs.runs===alternation.runs && runs.switches===alternation.switches,"Different root switches");
     alternation=runs;
   }
-  const head=options.leafOnly?target:caller;
+  const head=options.leafOnly?target:chain?.outer??caller;
   const control=options.control?.({module,part,wide,mode,windows,head,
-    ...(options.leafOnly?{site:part.pcs[ranges[0].end-1],leafOnly:true}:{site:target,consumer,via})});
+    ...(options.leafOnly?{site:part.pcs[ranges[0].end-1],leafOnly:true}:{site:target,consumer,via,chain})});
   if (control) {
     check(control.length===1 && control[0].reference,"Expected one verified calculation");
     groups.rows.push(control[0]);
@@ -450,6 +510,7 @@ export function benchCalls(module,sample,{caller,target,consumer,via,shareWith,s
       sharedBinding:shared?.binding,origin:page(target)}});
   return {trips:timing.trips,pcs:groups.pcs,orders:timing.orders,inspection,
     ...(options.leafOnly && {leafOnly:true}),
+    ...(chain && {chain:{outer:hex(chain.outer),returnPC:hex(chain.returnPC)}}),
     ...(extended && {prefix:prefix.map(hex)}),
     ...(shared && {sharedPcs:groups.sharedPcs.map(hex)}),
     ...(alternation && {alternation}),

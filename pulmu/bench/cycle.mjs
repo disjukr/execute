@@ -382,6 +382,7 @@ function pairDriver(maximum,bindings,leaf) {
         ${inner && first.back!==undefined?call("inner",inner)+call("first",{...first,pc:first.back}):""}
         ${leaf || first.lastAtFirst?`(if (i64.lt_u (local.get $done) (local.get $budget)) (then ${call("second",second)}))`:call("second",second)}
         ${inner && second.back!==undefined?call("inner",inner)+call("second",{...second,pc:second.back}):""}
+        ${first.outer!==undefined?call("first",{...first,pc:first.outer}):""}
         ${leaf?"":"(br_if $again (i64.lt_u (local.get $done) (local.get $budget)))"})
       (local.get $done)))`));
 }

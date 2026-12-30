@@ -37,6 +37,12 @@ test("V8 selection follows the requested call site on either side of a shared le
     assert.equal(nameEntry(bytes,"x","consumer",i).index,3+2*i);
     assert.equal(nameEntry(bytes,"x","wrapper",i).index,6);
   }
+  assert.throws(()=>nameEntry(bytes,"x","outer",1),/one uninstrumented/);
+  const chain=Buffer.from(bytes);
+  chain.set([4,5,2,0],chain.length-4);
+  for(const [role,index] of [["callee",0],["caller",2],["consumer",3],["outer",4],["tail",5],["wrapper",6]])
+    assert.equal(nameEntry(chain,"x",role).index,index);
+  assert.throws(()=>nameEntry(chain,"x","caller",0),/one uninstrumented/);
   for(const binding of [undefined,-1,0.5,2])
     assert.throws(()=>nameEntry(bytes,"x","caller",binding),/one uninstrumented/);
 });

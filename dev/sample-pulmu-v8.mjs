@@ -56,16 +56,18 @@ export function nameEntry(bytes,label,role,binding) {
         const receipt=WebAssembly.Module.customSections(module,"pulmu:calls");
         const [version,mode,sites,counters]=new Uint8Array(receipt[0]);
         const aliases=version===3 && sites>=2 && sites<=4;
-        const pairs=version===1?sites:aliases || (version===2 && sites===1)?1:0;
-        const slot=binding??(pairs===1?0:undefined);
+        const chain=version===4 && sites===2 && [1,3,5].includes(mode) && binding===undefined;
+        const pairs=version===1 || chain ? sites:aliases || (version===2 && sites===1)?1:0;
+        const outer=role==="outer" || role==="tail";
+        const slot=chain?(outer?1:0):binding??(pairs===1?0:undefined);
         if (receipt.length!==1 || receipt[0].byteLength!==4 || !pairs || pairs>4 || !mode || mode>pulmuCallPolicies.length ||
             !Number.isInteger(slot) || slot<0 || slot>=pairs ||
             counters!==0 || defined<2*pairs+2 || index!==first+defined-1 ||
-            !["callee","caller","consumer","wrapper"].includes(role))
+            !(chain && outer) && !["callee","caller","consumer","wrapper"].includes(role))
           throw Error("Expected one uninstrumented caller binding");
         if (role==="callee") index=first;
-        if (role==="caller") index-=2*(pairs-slot);
-        if (role==="consumer") index-=2*(pairs-slot)-1;
+        if (role==="caller" || role==="outer") index-=2*(pairs-slot);
+        if (role==="consumer" || role==="tail") index-=2*(pairs-slot)-1;
       }
       if (index<first || index>=first+defined) throw Error("Expected a local benchmark function");
       const names=leb(defined);
@@ -157,9 +159,9 @@ export function sampleV8(context,artifacts,names,ms) {
   const selected=names.flatMap(name=>{
     if (callGroup && name===context.control) return [{name,bytes:artifacts.get(name),control:true}];
     if (callGroup) {
-      const match=/^(group[A-Z][A-Za-z0-9]*)(?:_(caller|callee|consumer))?$/.exec(name);
+      const match=/^(group[A-Z][A-Za-z0-9]*)(?:_(caller|callee|consumer|outer|tail))?$/.exec(name);
       if (!match || !artifacts.has(match[1]))
-        throw Error("Expected a direct group and an optional caller, callee or consumer role");
+        throw Error("Expected a direct group with an optional caller, callee, consumer, outer or tail role");
       const bytes=artifacts.get(match[1]);
       if (name!==match[1] && bytes) save({[name]:bytes});
       return [{name,bytes,role:match[2]??"wrapper"}];

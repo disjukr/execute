@@ -35,10 +35,10 @@ function specializeText(body,name,replacements) {
   }
   return body;
 }
-function source(name,consumer=false,atCall=false) {
+function source(name,consumer=false,atCall=false,chain=false) {
   const read=file=>readFileSync(new URL("./"+file+".wat",import.meta.url),"utf8");
   if (name==="bounds") {
-    const body=specializeText(read(consumer?"bounds-call":"bounds"),"bounds",{transform:read("bounds-transform")});
+    const body=specializeText(read(chain?"bounds-chain":consumer?"bounds-call":"bounds"),"bounds",{transform:read("bounds-transform")});
     return [read("extended"),read("vector"),body].join("\n");
   }
   if (name==="vector" || name==="sweep") {
@@ -243,14 +243,26 @@ function projectionLayout(part,head) {
 // Match two nested calls and both returns on every complete trip.
 // Only input data, including the result of the box test, determines
 // the executed branches in the timed control.
-function boundsLayout({part,windows,nested,head:caller,consumer,site:target,via}) {
+function boundsLayout({part,windows,nested,head:caller,consumer,site:target,via,chain}) {
   const single=consumer!==undefined;
   if (single && (via!==undefined || nested)) throw Error("Unexpected bounds entry");
   if (!single && !nested) throw Error("Missing nested bounds call");
-  const {head,inner:fn,back,latch:site,atLatch=false}=nested??{head:caller,inner:target,back:consumer};
+  const {head,inner:fn,back,latch:site,atLatch=false}=nested??{head:chain?.middle??caller,inner:target,back:consumer};
   const pc=i=>part.pcs[i],start=atLatch?site:head;
   if (back!==head+0x72n) throw Error("Unexpected bounds return");
   for (const {entry,lengths,before} of windows) {
+    if (chain) {
+      const end=entry+lengths[0],ret=chain.returnPC;
+      if(lengths.length!==1 || !vectorSteps.includes(lengths[0]-50) ||
+          before.subarray(DATA_BASES,DATA_BASES+4).some(Boolean) ||
+          pc(entry)!==caller || pc(entry)!==ret-29n || pc(entry+9)!==ret-5n ||
+          pc(entry+10)!==head || pc(entry+45)!==back-5n || pc(entry+46)!==fn ||
+          ![fn+0xdcn,fn+0x1aen].includes(pc(end-5)) ||
+          pc(end-4)!==back || pc(end-3)!==back+3n ||
+          pc(end-2)!==ret || pc(end-1)!==ret+2n)
+        throw Error("Expected one nested bounds call through the outer result branch");
+      continue;
+    }
     if (single) {
       const end=entry+lengths[0];
       if (lengths.length!==1 || !vectorSteps.includes(lengths[0]-38) ||
@@ -279,7 +291,7 @@ function boundsLayout({part,windows,nested,head:caller,consumer,site:target,via}
     }
   }
   return [
-    ...(single?[]:[
+    ...(chain?["(global $site i32 (i32.const "+chain.returnPC+"))"]:single?[]:[
       "(global $entry i64 (i64.const "+start+"))",
       "(global $atLatch i32 (i32.const "+Number(atLatch)+"))",
       "(global $site i32 (i32.const "+site+"))",
@@ -361,7 +373,7 @@ function compute(context,name,layout,file,exposure) {
   // A standalone caller includes both result instructions. A rotated
   // input already paid for those at the opposite edge of the window.
   if (consumer && (bounds || atCall)) {
-    layout={...layout,lengths:vectorSteps.map(n=>n+(bounds?38:7))};
+    layout={...layout,lengths:vectorSteps.map(n=>n+(context.chain?50:bounds?38:7))};
   }
   if (layout.wide!==wide || !windows.every(w=>w.lengths.every((n,i)=>
       !consumer && (atCall || atCallee) && !i ? vectorSteps.includes(n-(atCall?5:0)) : layout.lengths.includes(n))))
@@ -374,7 +386,7 @@ function compute(context,name,layout,file,exposure) {
   const face=name==="triangle",vector=name==="vector",shifted=sweep && consumer;
   const spec=[];
   const body=name==="field"?fieldLayout(context,spec):face?projectedFace():
-    exposure?publication(source(name),exposure.flags,exposure.late):source(name,consumer,atCall);
+    exposure?publication(source(name),exposure.flags,exposure.late):source(name,consumer,atCall,!!context.chain);
   if (face) spec.push(...projectionLayout(part,head));
   if (name==="overlap") {
     const {consumer}=context;
