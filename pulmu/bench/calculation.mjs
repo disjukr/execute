@@ -234,7 +234,26 @@ function operandAt(part,pc,prefix) {
 // Diagnostic templates cover one complete CALL, RET and result
 // branch. Match the instructions, then read relocation operands
 // from this immutable image, never from another run's addresses.
-function indirectLayout({part,windows,head,site,consumer,via,chain},tls) {
+// Keep the monomorphic control unchanged. In a mixed window the real
+// target chooses the field, live registers and retired instruction count.
+function objectBody(paired) {
+  const select=(first,second)=>paired?"(select "+second+" "+first+" (local.get $peer))":first;
+  const field=select("(i32.const 36)","(i32.const 16)");
+  const miss="(i32.ne (local.get $target) (global.get $callee))";
+  return specializeText(source("object-call"),"object",{
+    peer:paired?"(local $peer i32)":"",
+    dispatch:paired?`(local.set $peer ${miss})
+  (if (i32.and (local.get $peer) (i32.ne (local.get $target) (global.get $alternate)))
+    (then unreachable))`:"(if "+miss+" (then unreachable))",
+    lhs:field,rhs:field,
+    reg0:select("(local.get $b)","(local.get $other)"),
+    reg8:select("(local.get $obj)","(local.get $a)"),
+    reg16:select("(local.get $a)","(local.get $b)"),
+    cost:paired?"(i64.sub (global.get $cost) (i64.extend_i32_u (i32.shl (local.get $peer) (i32.const 1))))":"(global.get $cost)",
+  });
+}
+
+function indirectLayout({part,windows,head,site,consumer,via,chain,alternate},tls) {
   const expect=(pc,pattern)=>{
     const base=pc&-4096n,bytes=fetchWindow(part,base),i=Number(pc-base);
     if (!part.map.get(base)?.immutable || !bytes ||
@@ -246,11 +265,15 @@ function indirectLayout({part,windows,head,site,consumer,via,chain},tls) {
   const word=(name,n)=>binding(name,n,"i32");
   const first=consumer===head+36n;
   const length=tls?11:first?28:27;
-  if (via!==undefined || chain || consumer!==head+(tls?8n:first?36n:34n) ||
-      windows.some(({lengths,entry,before})=>lengths.length!==1 || lengths[0]!==length ||
-        part.pcs[entry]!==head || part.pcs[entry+(tls?2:length-16)]!==site ||
-        part.pcs[entry+length-2]!==consumer ||
-        (!tls && before.subarray(DATA_BASES,DATA_BASES+4).some(Boolean))))
+  if (via!==undefined || chain || (tls && alternate!==undefined) ||
+      consumer!==head+(tls?8n:first?36n:34n) || windows.some(({lengths,entry,before})=>{
+        const actual=part.pcs[entry+(tls?2:length-16)];
+        const peer=alternate!==undefined && actual===alternate;
+        const steps=peer?length-2:length;
+        return (!peer && actual!==site) || lengths.length!==1 || lengths[0]!==steps ||
+          part.pcs[entry]!==head || part.pcs[entry+steps-2]!==consumer ||
+          (!tls && before.subarray(DATA_BASES,DATA_BASES+4).some(Boolean));
+      }))
     throw Error("Expected a single indirect call through the result branch");
   if (tls) {
     const delta=operandAt(part,head,[0x8b,0xc8,0xff,0x15]);
@@ -270,6 +293,11 @@ function indirectLayout({part,windows,head,site,consumer,via,chain},tls) {
     expect(site,"8b51048b44240483ec083b500475658b51243b5024755d");
     expect(site+0x74n,"8b5424148b442410c70201000000c7000000000083c408c20c00");
     expect(consumer,first?"837c242000752f":"837c241c000f84ac000000");
+    if (alternate!==undefined) {
+      expect(alternate,"8b51048b4424043b500475268b51103b5010751e");
+      expect(alternate+0x32n,"8b4c240c8b542408c70101000000c70200000000c20c00");
+      word("alternate",alternate);
+    }
     word("callee",site);
     word("ret",consumer);
     word("out",first?32:28);
@@ -421,6 +449,8 @@ function compute(context,name,layout,file,exposure) {
   const sweep=name==="sweep",bounds=name==="bounds";
   const consumer=context.consumer!==undefined;
   if (name==="field" && context.leafOnly)layout={...layout,lengths:[20,27]};
+  if (name==="object-call" && context.alternate!==undefined)
+    layout={...layout,lengths:[25,26,27,28]};
   const atCallee=sweep && !!context.caller?.atCallee;
   const atCall=sweep && !atCallee && (!!context.caller || (consumer && context.via===undefined));
   const callee=atCallee?head:site;
@@ -439,7 +469,8 @@ function compute(context,name,layout,file,exposure) {
   const proof=addressProof(part,pages,layout);
   const face=name==="triangle",vector=name==="vector",shifted=sweep && consumer;
   const spec=[];
-  const body=name==="field"?fieldLayout(context,spec):face?projectedFace():
+  const body=name==="object-call"?objectBody(context.alternate!==undefined):
+    name==="field"?fieldLayout(context,spec):face?projectedFace():
     exposure?publication(source(name),exposure.flags,exposure.late):source(name,consumer,atCall,!!context.chain);
   if (name==="object-call" || name==="tls-call") spec.push(...indirectLayout(context,name==="tls-call"));
   if (face) spec.push(...projectionLayout(part,head));

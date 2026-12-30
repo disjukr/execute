@@ -368,6 +368,18 @@ pub fn compile(
   let roots = 1 + ((experiments >> 9) & 3)
   let chain = (experiments & 65536) != 0
   let indirect = (experiments & 131072) != 0
+  let pair = (experiments & 262144) != 0
+  let alternate = if pair &&
+    indirect &&
+    transfer == 3 &&
+    product.entries is [target, caller, other] &&
+    other - session.image.base < 4096UL &&
+    other != target &&
+    caller - session.image.base >= 4096UL {
+    Some(other)
+  } else {
+    None
+  }
   let mut prefix = []
   let mut aliases = []
   let members = if transfer >= 1 &&
@@ -383,7 +395,8 @@ pub fn compile(
     (experiments & 15) == 0 &&
     product.entries.length() > 1 &&
     region_pages.length() <= 8 {
-    if (
+    if (pair && alternate is None) ||
+      (
         indirect &&
         (chain || prefixed || !(transfer is (1 | 2 | 3 | 4 | 5 | 14)))
       ) ||
@@ -402,6 +415,12 @@ pub fn compile(
       }
     } else if roots > 1 {
       None
+    } else if pair {
+      @trace.call_members(
+        [product.entries[0], product.entries[1]],
+        region_pages,
+        indirect=true,
+      )
     } else {
       @trace.call_members(product.entries, region_pages, chain~, indirect~)
     }
@@ -446,7 +465,7 @@ pub fn compile(
     Unmatched => None
   }
   let blocks = match series {
-    _ if (transfer != 0 || chain || indirect) && members is None => []
+    _ if (transfer != 0 || chain || indirect || pair) && members is None => []
     _ if independent || members is Some(_) =>
       // A broad leaf can have many tiny conditional arms. Sharing it
       // across callers does not raise the instruction or page limits.
@@ -457,7 +476,12 @@ pub fn compile(
           max_blocks=if members is Some(_) { 32 } else { 20 },
           exit_calls=indirect,
         ) {
-        Some(body) => body
+        Some(body) =>
+          match alternate {
+            Some(pc) =>
+              @trace.companion_blocks(session.image, body, pc).unwrap_or([])
+            None => body
+          }
         None => []
       }
     _ if requested =>
@@ -569,7 +593,10 @@ pub fn compile(
       continue
     }
     if (series is None || block.pc - session.image.base >= 4096UL) &&
-      ((!requested && !independent && members is None) || block.root) {
+      (
+        (!requested && !independent && members is None) ||
+        (block.root && alternate != Some(block.pc))
+      ) {
       product.starts.push(block.pc)
     }
     if paged && !keep && block.pc - session.image.base < 4096UL {
@@ -672,6 +699,7 @@ pub fn compile(
           },
           count=(experiments & 16) != 0,
           indirect=prediction,
+          alternate~,
           chain~,
           prefix~,
           aliases~,

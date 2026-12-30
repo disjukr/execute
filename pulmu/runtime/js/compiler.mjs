@@ -205,8 +205,11 @@ export class Compiler {
       pairCount < entries.length && pairCount < 128 ? pairCount : 0;
     const transfer = directCalls===false ? 0 : pulmuCallPolicies.indexOf(directCalls)+1;
     if (!transfer && directCalls!==false) throw Error("Unknown direct call policy");
-    if (indirectCall && (indirectCall!==true || tier!==2 || callPrefix || callChain || callRoots!==1 ||
-        entries.length!==2 || !["dispatch","call","return","values","live","adaptive"].includes(directCalls)))
+    const pair=indirectCall==="pair";
+    if (indirectCall && (tier!==2 || callPrefix || callChain || callRoots!==1 ||
+        (pair?entries.length!==3 || directCalls!=="return":
+          indirectCall!==true || entries.length!==2 ||
+          !["dispatch","call","return","values","live","adaptive"].includes(directCalls))))
       throw Error("Invalid predicted indirect call");
     if (callChain && (callChain!==true || tier!==2 || callPrefix || callRoots!==1 ||
         entries.length<3 || entries.length>5 || !["dispatch","return","live"].includes(directCalls)))
@@ -219,7 +222,7 @@ export class Compiler {
       Number(byteFills === true) | (tier === 2 ? passBudget << 1 : 0) |
       (tier === 2 && (passBudget || transfer) && countPasses ? 16 : 0) |
       // Keep bit 8 and the next two bits for the prefix and root count.
-      (callChain ? 65536 : 0) | (indirectCall ? 131072 : 0) |
+      (callChain ? 65536 : 0) | (indirectCall ? 131072 : 0) | (pair ? 262144 : 0) |
       (tier === 2 ? ((transfer & 7) << 5) | ((transfer >> 3) << 11) : 0) |
       (tier === 2 && transfer && callPrefix ? 256 | ((callRoots - 1) << 9) : 0));
     if (planRegion && size === 0 && vm.blockCount()) return { planned:true };

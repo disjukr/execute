@@ -13,6 +13,7 @@ pub struct CallGroup {
   priv count : Bool
   priv chain : Bool
   priv indirect : UInt64?
+  priv alternate : UInt64?
   priv members : Array[@cfg.Block]
   priv prefix : Array[@cfg.Block]
   priv expanded : @trace.InlineLeaf?
@@ -36,6 +37,7 @@ pub fn CallGroup::new(
   count~ : Bool = false,
   chain~ : Bool = false,
   indirect~ : UInt64? = None,
+  alternate~ : UInt64? = None,
   prefix~ : Array[@cfg.Block] = [],
   expanded~ : @trace.InlineLeaf? = None,
   aliases~ : Array[UInt64] = [],
@@ -51,6 +53,7 @@ pub fn CallGroup::new(
     },
     chain,
     indirect,
+    alternate,
     choice: [],
     count,
     members,
@@ -195,6 +198,14 @@ fn Code::group_edge(
   }
   c.address(target)
   c.op(0x52)
+  if destination < 0 && group.alternate is Some(second) {
+    // Both targets use the ordinary frame. Consult the committed PC
+    // again, never the pointer slot the CALL may have overwritten.
+    c.get(FRAME)
+    c.mem(0x29, 3, @ir.PC * 8)
+    c.address(second)
+    c.raw(b"\x52\x71")
+  }
   if fused {
     c.op(0x72)
   }

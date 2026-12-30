@@ -179,7 +179,7 @@ export function createPulmuBaselineBroker(compile,notify=postPulmuUpdate) {
         ? [request.loopBody ? "body-"+request.loopBody : request.callLoop ? "paths" : "path",request.pairCount??0,
           request.weights.join(","),request.advice.join(",")].join("/")
         : request.callLoop ? "loop" : "region";
-      const calls=request.indirectCall?"/calls-v5-":request.callChain?"/calls-v4-":request.callRoots?"/calls-v3-"+request.callRoots+"-":request.callPrefix?"/calls-v2-":"/calls-v1-";
+      const calls=request.indirectCall==="pair"?"/calls-v6-":request.indirectCall?"/calls-v5-":request.callChain?"/calls-v4-":request.callRoots?"/calls-v3-"+request.callRoots+"-":request.callPrefix?"/calls-v2-":"/calls-v1-";
       const variant=request.directCalls ? path+calls+request.directCalls+(request.countPasses?"/count":"")+
         (request.inlineHeat?"/heat-"+request.inlineHeat.join(","):"") :
         request.passPlan ? path+"/select-v1-"+request.passPlan.budget+(request.countPasses?"/count":"") :

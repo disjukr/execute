@@ -64,11 +64,15 @@ export function inlinePulmuCall(mode) {
   return mode==="inline" || mode==="bounds" || mode==="slots" || mode==="sparse";
 }
 
-// Guarded indirect calls have one caller and one predicted target.
+// Guarded indirect calls have one caller and at most two predicted targets.
 // The prediction must never enable the fixed-target inline transforms.
 function validIndirectCall(job) {
-  return job.indirectCall===true && !job.callPrefix && job.callRoots===undefined &&
-    job.callChain===undefined && job.entries?.length===2 &&
+  if(job.callPrefix || job.callRoots!==undefined || job.callChain!==undefined)return false;
+  if(job.indirectCall==="pair")return job.directCalls==="return" && job.entries?.length===3 &&
+    typeof job.entries[1]==="bigint" && (job.entries[1]<0n || job.entries[1]>=4096n) &&
+    typeof job.entries[2]==="bigint" && job.entries[2]!==job.entries[0] &&
+    job.entries[2]>=0n && job.entries[2]<4096n;
+  return job.indirectCall===true && job.entries?.length===2 &&
     ["dispatch","call","return","values","live","adaptive"].includes(job.directCalls);
 }
 
@@ -159,7 +163,8 @@ export function pulmuCallChoice(module) {
 // Reply labels are signed displacements relative to the callee page.
 // The policy and tracing bit are part of the executable receipt.
 export function validPulmuCallResult(request,module,starts) {
-  const count=request.callPrefix?(request.callRoots??1):request.entries.length-1;
+  const pair=request.indirectCall==="pair";
+  const count=pair?1:request.callPrefix?(request.callRoots??1):request.entries.length-1;
   if (starts?.length!==(request.callPrefix?count+2:2*count+1) ||
       starts[0]!==request.entries[0]) return false;
   // The first three positions are target, public PC and continuation.
@@ -177,16 +182,16 @@ export function validPulmuCallResult(request,module,starts) {
         abi.length!==1 || abi[0].byteLength!==1+4*(count+2) || new Uint8Array(abi[0])[0]!==7) return false;
   }
   const sections=WebAssembly.Module.customSections(module,"pulmu:calls");
-  if (sections.length!==1 || sections[0].byteLength!==(request.indirectCall?28:4))return false;
+  if (sections.length!==1 || sections[0].byteLength!==(pair?36:request.indirectCall?28:4))return false;
   if (request.indirectCall) {
     const receipt=new DataView(sections[0]),width=request.longMode?64:32;
-    for(let i=0;i<3;++i) {
+    for(let i=0;i<(pair?4:3);++i) {
       const label=receipt.getBigUint64(4+8*i,true);
-      if(BigInt.asIntN(width,label)!==starts[i])return false;
+      if(BigInt.asIntN(width,label)!==(i===3?request.entries[2]:starts[i]))return false;
     }
   }
   const [version,mode,sites,counters]=new Uint8Array(sections[0]);
-  return version===(request.indirectCall?5:request.callChain?4:request.callRoots?3:request.callPrefix?2:1) && pulmuCallPolicies[mode-1]===request.directCalls &&
+  return version===(pair?6:request.indirectCall?5:request.callChain?4:request.callRoots?3:request.callPrefix?2:1) && pulmuCallPolicies[mode-1]===request.directCalls &&
     count===sites && counters===(request.countPasses?count*2:0) &&
     (!adaptivePulmuCall(request.directCalls) || !!pulmuCallChoice(module)) &&
     (inlinePulmuCall(request.directCalls) || !WebAssembly.Module.customSections(module,"pulmu:inline").length);

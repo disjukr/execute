@@ -226,7 +226,7 @@ function recordedLeafVotes(part,desc,target) {
   return votes;
 }
 
-export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,chain,indirect=false,prepared=false,modes=["dispatch","call","return","values"],cuts=false,save}={}) {
+export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,chain,indirect=false,alternate,prepared=false,modes=["dispatch","call","return","values"],cuts=false,save}={}) {
   const {module,part,wide,mode,desc,windows}=ctx;
   const origin=page(target);
   const reference=bind(module,part,wide,-1,desc,false,mode);
@@ -269,6 +269,16 @@ export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,c
   const entries=groups[0][1].starts;
   check(groups.every(([,body])=>body.starts.every((pc,i)=>pc===entries[i])),"Different call sites");
   const pcs=entries.map(delta=>BigInt.asUintN(wide?64:32,origin+delta));
+  if(alternate!==undefined) {
+    // Preserve the alternate's independent Tier 1 binding for both
+    // measurements. Only the second guarded comparison can bypass it.
+    const spec={...job,entries:[...job.entries,alternate-origin],directCalls:"return",indirectCall:"pair"};
+    const body=compile(spec);
+    check(body.module && validPulmuCallResult(spec,body.module,body.starts) &&
+      body.starts.every((pc,i)=>pc===entries[i]),"Unproved second target");
+    groups.push(["pair",body,spec]);
+    extra=[...extra,alternate];
+  }
   const baseline=baselines(ctx,maximum,[...new Set([...pcs,...prefix,...extra])]);
   if(chain) {
     // Leave the outer pair on Tier 1 to separate the second edge's
@@ -399,7 +409,7 @@ export function callGaps(timings,results,reference) {
 // A recorded CALL and its matching RET must both be present. The
 // consumer length is supplied separately so an adjacent unrelated
 // call cannot be counted as part of this callee.
-function callIntervals(part,events,caller,via,target,consumer,tail,kind="call") {
+function callIntervals(part,events,caller,via,target,consumer,tail,kind="call",alternate) {
   const ranges=[],extended=via!==undefined;
   let entry=-1,inside=false,armed=false,leaf;
   for(let i=0;i<part.retired;++i) {
@@ -412,7 +422,8 @@ function callIntervals(part,events,caller,via,target,consumer,tail,kind="call") 
       armed=true;
     }
     if(type==="call" || type==="indirectCall") {
-      if(inside || type!==kind || part.pcs[i+1]!==target)entry=-1;
+      if(inside || type!==kind || (part.pcs[i+1]!==target &&
+          (alternate===undefined || part.pcs[i+1]!==alternate)))entry=-1;
       else {inside=true;leaf=i+1;}
     } else if(type==="return" && inside) {
       const end=i+1+tail;
@@ -486,7 +497,11 @@ export function benchCalls(module,sample,{caller,target,consumer,via,shareWith,s
   if(extended)check(page(via)===page(caller) && via!==caller && page(target)!==page(caller),
     "The interior caller belongs to the original dispatch page");
   const events=new Map(desc.events);
-  const {chain,indirect}=options;
+  const {chain,indirect,alternate}=options;
+  if(alternate!==undefined && options.prepared)
+    throw Error("Mixed targets need the real dispatcher on misses");
+  if(alternate!==undefined)check(indirect && alternate!==target && page(alternate)===page(target) &&
+    page(caller)!==page(target) && !options.leafOnly,"Expected two distinct targets on one other page");
   if(indirect)check(!extended && !chain && shareWith===undefined && shareReturn===undefined,
     "A predicted call needs a single sending block");
   if(chain)check(!extended && shareWith===undefined && shareReturn===undefined &&
@@ -494,7 +509,7 @@ export function benchCalls(module,sample,{caller,target,consumer,via,shareWith,s
     new Set([caller,target,consumer,chain.outer,chain.returnPC]).size===5,
     "A chain requires five distinct entries and a fixed two-level comparison");
   const intervals=chain?chainIntervals(part,events,chain.outer,caller,target,consumer,chain.returnPC,tail)
-    :callIntervals(part,events,caller,via,target,consumer,tail,indirect?"indirectCall":"call");
+    :callIntervals(part,events,caller,via,target,consumer,tail,indirect?"indirectCall":"call",alternate);
   const {prefix}=intervals;
   const select=ranges=>options.leafOnly?ranges.map(({leaf,end})=>({
     entry:leaf,end:end-tail,lengths:[end-tail-leaf],
@@ -538,7 +553,7 @@ export function benchCalls(module,sample,{caller,target,consumer,via,shareWith,s
   }
   const head=options.leafOnly?target:chain?.outer??caller;
   const control=options.control?.({module,part,wide,mode,windows,head,
-    ...(options.leafOnly?{site:part.pcs[ranges[0].end-1],leafOnly:true}:{site:target,consumer,via,chain})});
+    ...(options.leafOnly?{site:part.pcs[ranges[0].end-1],leafOnly:true}:{site:target,consumer,via,chain,alternate})});
   if (control) {
     check(control.length===1 && control[0].reference,"Expected one verified calculation");
     groups.rows.push(control[0]);
@@ -565,6 +580,8 @@ export function benchCalls(module,sample,{caller,target,consumer,via,shareWith,s
   return {trips:timing.trips,pcs:groups.pcs,orders:timing.orders,inspection,
     ...(options.leafOnly && {leafOnly:true}),
     ...(indirect && {indirect:true}),
+    ...(alternate!==undefined && {alternate:hex(alternate),
+      alternateCalls:ranges.filter(r=>part.pcs[r.leaf]===alternate).length}),
     ...(chain && {chain:{outer:hex(chain.outer),returnPC:hex(chain.returnPC)}}),
     ...(extended && {prefix:prefix.map(hex)}),
     ...(shared && {sharedPcs:groups.sharedPcs.map(hex)}),

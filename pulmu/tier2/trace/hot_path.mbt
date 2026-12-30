@@ -88,6 +88,57 @@ pub fn function_blocks(
 }
 
 ///|
+/// A second predicted leaf shares the relocation page and uses the
+/// same checked dispatch as the primary. Keep its public Tier 1
+/// binding. Joining two graphs must not turn a prior exit into an
+/// internal edge or create a second decoding of a common instruction.
+pub fn companion_blocks(
+  image : @ir.Image,
+  primary : Array[@cfg.Block],
+  target : UInt64,
+) -> Array[@cfg.Block]? {
+  guard primary.length() < 32 &&
+    function_blocks(
+      image,
+      target,
+      max_blocks=32 - primary.length(),
+      exit_calls=true,
+    )
+    is Some(peer) else {
+    return None
+  }
+  let seen = Map([])
+  let owners = Map([])
+  let blocks = []
+  let mut remaining = 192
+  for i, part in [primary, peer] {
+    for b in part {
+      remaining -= b.steps.length()
+      guard remaining >= 0 else { return None }
+      for s in b.steps {
+        let length = s.next - s.pc
+        guard length > 0UL && length <= 15UL else { return None }
+        for n = 0UL; n < length; n = n + 1UL {
+          let byte = s.pc + n
+          guard !seen.contains(byte) else { return None }
+          seen[byte] = true
+        }
+      }
+      owners[b.pc] = i
+      blocks.push(b)
+    }
+  }
+  for b in blocks {
+    for pc in b.successors {
+      if owners.get(pc) is Some(owner) && owner != owners[b.pc] {
+        return None
+      }
+    }
+  }
+  Some(blocks)
+}
+
+///|
 /// Entry and block counters are hints. Recover every instruction from
 /// an immutable window and never let a count cross a known boundary.
 /// A prefix can stop before an unsupported step or a serializing event.
