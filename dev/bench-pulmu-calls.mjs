@@ -9,11 +9,11 @@ import {calculation} from "../pulmu/bench/calculation.mjs";
 import {benchCalls} from "../pulmu/bench/direct-calls.mjs";
 
 const {values,positionals}=parseArgs({allowPositionals:true,options:{
-  ...Object.fromEntries(["runtime","site","via","share-with","calculation","tail","memory","rounds","warmup","repeats","out","save-wasm","profile-v8","v8-ms"].map(k=>[k,{type:"string"}])),
+  ...Object.fromEntries(["runtime","site","via","share-with","abi","calculation","tail","memory","rounds","warmup","repeats","out","save-wasm","profile-v8","v8-ms"].map(k=>[k,{type:"string"}])),
   "check-cuts":{type:"boolean"},help:{type:"boolean"},
 }});
 if(values.help) {
-  console.log("node dev/bench-pulmu-calls.mjs --runtime DIR --site CALLER_BLOCK,CALLEE,RETURN [--via INTERIOR_CALLER [--share-with OTHER_ROOT] | --share-with OTHER_CALLER,OTHER_RETURN] [--calculation overlap|bounds|sweep|field] [--tail INSTRUCTIONS] [--memory shared|exclusive] [--check-cuts] [--rounds N] [--warmup N] [--repeats N] [--save-wasm NEW_DIR] [--out FILE] RECORDING");
+  console.log("node dev/bench-pulmu-calls.mjs --runtime DIR --site CALLER_BLOCK,CALLEE,RETURN [--via INTERIOR_CALLER [--share-with OTHER_ROOT] | --share-with OTHER_CALLER,OTHER_RETURN] [--abi live] [--calculation overlap|bounds|sweep|field] [--tail INSTRUCTIONS] [--memory shared|exclusive] [--check-cuts] [--rounds N] [--warmup N] [--repeats N] [--save-wasm NEW_DIR] [--out FILE] RECORDING");
 } else {
   const pcs=values.site?.split(",");
   if(positionals.length!==1 || pcs?.length!==3 || pcs.some(p=>!p.trim()))
@@ -29,7 +29,7 @@ if(values.help) {
   const {module,sha256}=recordingCompiler(values.runtime);
   const bytes=readFileSync(positionals[0]);
   const inputSha256=createHash("sha256").update(bytes).digest("hex");
-  const options={rounds,warmup,repeats,tail,mode,cuts};
+  const options={rounds,warmup,repeats,tail,mode,cuts,abi:values.abi};
   if (values.calculation!==undefined) {
     if(!["overlap","bounds","sweep","field"].includes(values.calculation))throw Error("Unknown direct call calculation");
     options.control=calculation(values.calculation);

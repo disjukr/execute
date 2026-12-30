@@ -5,7 +5,7 @@ import {createHash} from "node:crypto";
 import {PC,STOP,FAULT,LOCK} from "../runtime/js/flat.mjs";
 import {VERSIONED_LOCKS} from "../runtime/js/compiler.mjs";
 import {createPulmuOptimizer} from "../runtime/js/optimize.mjs";
-import {pulmuPassRequest,validPulmuCallResult} from "../tier2/specialize/function-options.mjs";
+import {pulmuCallPolicies,pulmuPassRequest,validPulmuCallResult} from "../tier2/specialize/function-options.mjs";
 import {directMemory,checkedCuts,compareCycles,snapshots} from "./cycle.mjs";
 import {decodeRecording,describePart,fetchWindow} from "./interval.mjs";
 import {bind,sameState} from "./replay.mjs";
@@ -127,7 +127,7 @@ function resumable(row,reference,slow) {
   return {cursor,counts:()=>({exits,steps})};
 }
 
-export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],modes=["dispatch","call","return","values"],cuts=false,save}={}) {
+export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],abi,modes=["dispatch","call","return","values"],cuts=false,save}={}) {
   const {module,part,wide,mode,desc,windows}=ctx;
   const origin=page(target);
   const reference=bind(module,part,wide,-1,desc,false,mode);
@@ -144,7 +144,9 @@ export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],modes
     const entry=compile({...request(part,wide,maximum,[target]),passPlan});
     if(entry.module)controls.push(["current",entry]);
   }
-  const groups=modes.map(directCalls=>[directCalls,compile({...job,directCalls})]);
+  const variants=abi===undefined?[]:[abi];
+  check(!variants.length || pulmuCallPolicies.indexOf(abi)>=4,"Unknown private ABI");
+  const groups=[...modes,...variants].map(directCalls=>[directCalls,compile({...job,directCalls})]);
   for(const [name,body] of groups)
     check(body.module && body.starts.length===1+2*callers.length,"Unproved group "+name);
   const entries=groups[0][1].starts;
@@ -152,17 +154,18 @@ export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],modes
   const pcs=entries.map(delta=>BigInt.asUintN(wide?64:32,origin+delta));
   const baseline=baselines(ctx,maximum,[...new Set([...pcs,...prefix,...extra])]);
   let sharedPcs;
-  if(shared) {
+  if(shared)for(const directCalls of ["values",...variants]) {
     // Identical code in either launch order. A site owns its decoded
     // continuation even when several of its public labels are aliases.
     const requestShared={...request(part,wide,maximum,[target,...shared.labels]),
-      directCalls:"values",...(shared.aliases && {callPrefix:true,callRoots:3})};
+      directCalls,...(shared.aliases && {callPrefix:true,callRoots:3})};
     const body=compile(requestShared);
     check(body.module && validPulmuCallResult(requestShared,body.module,body.starts),"Unproved shared call roots");
     sharedPcs=body.starts.map(delta=>BigInt.asUintN(wide?64:32,origin+delta));
     check(sharedPcs.length===shared.expected.length && sharedPcs.every((pc,i)=>pc===shared.expected[i]),
       "Different shared call or decoded continuation");
-    groups.push(["shared",body]);
+    const suffix=directCalls==="values"?"":directCalls[0].toUpperCase()+directCalls.slice(1);
+    groups.push(["shared"+suffix,body]);
   }
   const items=[...controls,...groups];
   const rows=[],results=[],checks=[];
@@ -189,6 +192,10 @@ export function prepareCalls(ctx,{target,callers,prefix=[],shared,extra=[],modes
       bytes:sum(b=>b.wasmBytes),compileMs:sum(b=>b.compileMs),
       emitMs:sum(b=>b.metrics.emitMs),wasmMs:sum(b=>b.metrics.browserMs),
       installMs:measured.installMs,metrics};
+    if(abi && body) {
+      const [contract]=WebAssembly.Module.customSections(body.module,"pulmu:abi");
+      if(contract)report.contract=[...new Uint8Array(contract)];
+    }
     results.push(report);
     if(cuts)checks.push({name:key,cpu:resumable(audit,reference,slow)});
     if(body)save?.(key,body.wasm);
@@ -305,7 +312,12 @@ export function benchCalls(module,sample,{caller,target,consumer,via,shareWith,s
   } else check(shareReturn===undefined,"Missing other caller");
   const groups=prepareCalls({module,part,wide,mode,desc,windows},{...options,target,callers:[caller],prefix,shared});
   check(groups.pcs[2]===hex(consumer),"Different decoded return site");
-  const alternation=otherWindows && alternateRoots(groups.rows.find(r=>r.name==="groupShared"),windows,otherWindows);
+  let alternation;
+  if(otherWindows)for(const row of groups.rows.filter(r=>r.name.startsWith("groupShared"))) {
+    const runs=alternateRoots(row,windows,otherWindows);
+    if(alternation)check(runs.runs===alternation.runs && runs.switches===alternation.switches,"Different root switches");
+    alternation=runs;
+  }
   const control=options.control?.({module,part,wide,mode,windows,head:caller,site:target,consumer,via});
   if (control) {
     check(control.length===1 && control[0].reference,"Expected one verified calculation");

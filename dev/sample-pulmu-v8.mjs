@@ -156,7 +156,7 @@ export function sampleV8(context,artifacts,names,ms) {
   const selected=names.flatMap(name=>{
     if (callGroup && name===context.control) return [{name,bytes:artifacts.get(name),control:true}];
     if (callGroup) {
-      const match=/^(group(?:Dispatch|Call|Return|Values|Shared))(?:_(caller|callee|consumer))?$/.exec(name);
+      const match=/^(group(?:Dispatch|Call|Return|Values|Shared|(?:Shared)?Live))(?:_(caller|callee|consumer))?$/.exec(name);
       if (!match) throw Error("Expected a direct group and an optional caller, callee or consumer role");
       const bytes=artifacts.get(match[1]);
       if (name!==match[1] && bytes) save({[name]:bytes});
