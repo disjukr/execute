@@ -144,31 +144,46 @@ fn Code::loop_spans(
     }
     c.set(MOVE_ADDRESS)
     let width = span.high - span.low
+    let pointer = c.slot(@ir.SLOTS + i)
+    let interval = if definitions is Some((plan, _)) &&
+      interval_reader(plan, i) &&
+      window is None &&
+      snapshot is Some(s) &&
+      s.pages >= 0 {
+      s.pages + 2 * i
+    } else {
+      -1
+    }
+    if interval >= 0 {
+      c.span_hit(interval, pointer)
+    }
+    let depth = fail + (interval >= 0).to_int()
     if snapshot is Some(s) {
       if definitions is Some((plan, _)) &&
         !plan.pages.is_empty() &&
         plan.pages[i] is Some(page) {
-        c.span_reuse(plan, page, s, i, fail)
+        c.span_reuse(plan, page, s, i, depth)
       } else {
-        let cache = if s.pages < 0 || (s.held >= 0 && s.writers[0] == i) {
+        let cache = if interval >= 0 ||
+          s.pages < 0 ||
+          (s.held >= 0 && s.writers[0] == i) {
           -1
         } else {
           s.pages + 2 * i
         }
         let resident = definitions is Some((leaf, _)) && leaf.resident_pages
-        c.span_probe(span, s.words[i].0, fail, cache~, resident~)
+        c.span_probe(span, s.words[i].0, depth, cache~, resident~)
       }
     } else {
       c.range_pointer(width, span.rights)
     }
-    let pointer = c.slot(@ir.SLOTS + i)
     c.set(pointer)
     if window is Some(w) {
       c.loop_room(w, span)
     }
     // Function inputs can contain pointers into subsequent spans.
     // Sample this stripe before dereferencing any of them.
-    if anchors is Some(_) && snapshot is Some(s) {
+    if interval < 0 && anchors is Some(_) && snapshot is Some(s) {
       c.loop_sample(s, i, i + 1, fail~)
     }
     // A later stage may open an earlier numbered read. Compare it
@@ -195,8 +210,14 @@ fn Code::loop_spans(
         c.span_start(pointer, definitions, i)
         c.lit(overlap_length(definitions, i, width))
         c.raw(b"\x7c\x54\x71")
-        c.trip_abort(TRIP_OVERLAP, fail)
+        c.trip_abort(TRIP_OVERLAP, depth)
       }
+    }
+    if interval >= 0 && definitions is Some(leaf) && snapshot is Some(s) {
+      c.span_interval(interval, pointer, width, leaf)
+      // Both hits and misses sample the current generation before
+      // the first dereference. No previous data observation survives.
+      c.loop_sample(s, i, i + 1, fail~)
     }
   }
 }

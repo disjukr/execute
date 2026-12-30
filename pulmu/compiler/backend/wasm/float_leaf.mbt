@@ -378,7 +378,13 @@ fn Code::float_leaf(
   let pages = if plan.cache_pages { homes.active + 2 } else { -1 }
   if pages >= 0 {
     for i, source in plan.pages {
-      if source is None {
+      if interval_reader(plan, i) {
+        // 4 GiB is outside the PE32 domain, including guest page zero.
+        c.lit(0x100000000UL)
+        c.set(pages + 2 * i)
+        c.lit(0UL)
+        c.set(pages + 2 * i + 1)
+      } else if source is None {
         c.lit(0UL)
         c.set(pages + 2 * i)
       }

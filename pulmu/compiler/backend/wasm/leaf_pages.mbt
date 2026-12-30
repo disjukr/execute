@@ -105,6 +105,94 @@ fn Code::span_reuse(
 }
 
 ///|
+fn interval_reader(plan : @optimize.FloatLeaf, i : Int32) -> Bool {
+  plan.range_writer >= 0 &&
+  (plan.pinned_spans & (1UL << i)) == 0UL &&
+  plan.spans[i].rights == 1 &&
+  plan.spans[i].narrow &&
+  plan.field_bias(i) == 0
+}
+
+///|
+/// Cached bounds are on *guest starts*, after PE32 wrapping. A hit
+/// proves containment and disjointness, not stability of the data.
+/// The mapping reader, physical stripe and page remain live only
+/// inside this loop. Rebuild the pointer at the new page offset.
+fn Code::span_hit(c : Code, cache : Int32, pointer : Int32) -> Unit {
+  c.get(MOVE_ADDRESS)
+  c.get(cache)
+  c.op(0x7d)
+  c.get(cache + 1)
+  c.raw(b"\x58\x04\x40")
+  c.get(pointer)
+  c.lit(0xfffffffffffff000UL)
+  c.op(0x83)
+  c.get(MOVE_ADDRESS)
+  c.lit(4095UL)
+  c.raw(b"\x83\x84")
+  c.set(pointer)
+  c.op(0x05)
+}
+
+///|
+/// The full translation, width and alias checks have succeeded.
+/// Restrict the next starting address to the same physical page,
+/// on the same side of the invariant writer if the pages coincide.
+/// Keep the lower bound and maximum unsigned distance in the two
+/// locals normally reserved for this span's translation tag and page.
+fn Code::span_interval(
+  c : Code,
+  cache : Int32,
+  pointer : Int32,
+  width : Int32,
+  leaf : (@optimize.FloatLeaf, FixedArray[Bool]),
+) -> Unit {
+  let (plan, _) = leaf
+  let definitions = Some(leaf)
+  let writer = plan.range_writer
+  let other = c.slot(@ir.SLOTS + writer)
+  let span = plan.spans[writer]
+  c.get(MOVE_ADDRESS)
+  c.lit(0xfffff000UL)
+  c.op(0x83)
+  c.set(cache)
+  c.lit((4096 - width).to_uint64())
+  c.set(cache + 1)
+  c.span_start(other, definitions, writer)
+  c.tee(TARGET)
+  c.get(pointer)
+  c.op(0x85)
+  c.lit(4096UL)
+  c.raw(b"\x54\x04\x40")
+  c.get(pointer)
+  c.get(TARGET)
+  c.raw(b"\x54\x04\x40")
+  // Below the first written byte. The last legal read ends there.
+  c.get(TARGET)
+  c.lit(4095UL)
+  c.op(0x83)
+  c.lit(width.to_uint64())
+  c.op(0x7d)
+  c.set(cache + 1)
+  c.op(0x05)
+  // Above the last written byte. Exclude the entire written prefix.
+  c.get(TARGET)
+  c.lit(4095UL)
+  c.op(0x83)
+  c.lit(overlap_length(definitions, writer, span.high - span.low))
+  c.op(0x7c)
+  c.tee(TARGET)
+  c.get(cache)
+  c.op(0x7c)
+  c.set(cache)
+  c.get(cache + 1)
+  c.get(TARGET)
+  c.op(0x7d)
+  c.set(cache + 1)
+  c.raw(b"\x0b\x0b\x0b")
+}
+
+///|
 /// Alias checks use the actual first byte even when a read offset
 /// has been folded into its Wasm memory instruction.
 fn Code::span_start(

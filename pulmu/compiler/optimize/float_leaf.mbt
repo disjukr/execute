@@ -37,6 +37,7 @@ pub(all) struct FloatLeaf {
   cache_pages : Bool
   resident_pages : Bool
   pinned_spans : UInt64
+  range_writer : Int32
   share_stamps : Bool
   hold_stack : Bool
   defer_flags : Bool
@@ -949,6 +950,21 @@ fn LeafBuilder::pinned_spans(
 }
 
 ///|
+/// Only an unconditional, invariant writer gives the other spans a
+/// stable exclusion interval. Distinct virtual addresses can still
+/// alias its physical bytes. The emitter clips the interval at run time.
+fn LeafBuilder::range_writer(g : LeafBuilder, pinned : UInt64) -> Int32 {
+  let mut writer = -1
+  for i, span in g.spans {
+    if (span.rights & 2) != 0 {
+      guard writer < 0 && (pinned & (1UL << i)) != 0UL else { return -1 }
+      writer = i
+    }
+  }
+  writer
+}
+
+///|
 fn LeafBuilder::finish_leaf(
   g : LeafBuilder,
   flow : LeafFlow,
@@ -963,6 +979,11 @@ fn LeafBuilder::finish_leaf(
     leaf_pages(g.spans, g.reads, span_masks, reuse == 2)
   } else {
     []
+  }
+  let pinned = if reuse >= 7 && prefix is Some(_) {
+    g.pinned_spans(pages, span_masks)
+  } else {
+    0UL
   }
   Some({
     nodes: g.v.nodes,
@@ -999,10 +1020,11 @@ fn LeafBuilder::finish_leaf(
       None
     },
     pages,
-    pinned_spans: if reuse >= 7 && prefix is Some(_) {
-      g.pinned_spans(pages, span_masks)
+    pinned_spans: pinned,
+    range_writer: if reuse == 16 {
+      g.range_writer(pinned)
     } else {
-      0UL
+      -1
     },
     outputs,
     forwarded: g.forwarded,

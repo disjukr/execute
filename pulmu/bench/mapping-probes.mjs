@@ -42,8 +42,14 @@ function instrument(wasm) {
     if(i<open || i>commit) return line;
     if(i===open) return mark("attempts")+"\n"+line;
     if(i===commit) return mark("commits")+"\n"+line;
-    // The width check precedes the optional cached tag and both
-    // translation alternatives. This counts hits as well as misses.
+    // The interval guard tests an unsigned distance. A hit keeps
+    // the physical page and appends the new PE32 byte offset.
+    if (line.startsWith("if ") && lines[i-1]==="i64.le_u" && lines[i-3]==="i64.sub" &&
+        lines[i+2]==="i64.const -4096" && lines[i+3]==="i64.and" &&
+        lines[i+5]==="i64.const 4095" && lines[i+7]==="i64.or")
+      return mark("intervals")+"\n"+line+"\n"+mark("intervalHits");
+    // An interval miss, or a span without an interval, still needs
+    // the original width check before the tag or index lookup.
     if(line==="i64.gt_u" && lines[i-3]==="i64.const 4095" &&
        lines[i-2]==="i64.and" && lines[i-1].startsWith("i64.const "))
       return mark("bounds")+"\n"+line;
