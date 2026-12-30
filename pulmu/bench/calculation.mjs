@@ -3,7 +3,7 @@
 // installs code on a guest or accepts live mappings or callbacks.
 import {execFileSync} from "node:child_process";
 import {readFileSync} from "node:fs";
-import {FCW, FSW, FTW, MXCSR, PC, XMM} from "../runtime/js/flat.mjs";
+import {DATA_BASES, FCW, FSW, FTW, MXCSR, PC, XMM, readFlags} from "../runtime/js/flat.mjs";
 import {sameState} from "./replay.mjs";
 import {fetchWindow} from "./interval.mjs";
 import {assemble, directMemory, summary} from "./cycle.mjs";
@@ -22,6 +22,7 @@ const calculations={
     reads:{...vectorInputs,skip:4,count:4,nodes:4,kind:4},writes:{args:28}},
   stereo:{wide:true,lengths:[155],reads:{stepWord:8,pcm:8},writes:{phaseWord:8,output:32}},
   scan:{wide:true,lengths:[7],reads:{record:8},writes:{}},
+  fill:{wide:false,lengths:[1],reads:{},writes:{fillPage:1}},
 };
 function source(name) {
   const read=file=>readFileSync(new URL("./"+file+".wat",import.meta.url),"utf8");
@@ -48,7 +49,7 @@ function addressProof(part,pages,layout) {
   // through a second mapping of the same physical page.
   let spills;
   for (const [name,size] of Object.entries({...layout.reads,...layout.writes})) {
-    const rights=name==="output"?2:Object.hasOwn(layout.writes,name)?3:1;
+    const rights=name==="output" || name==="fillPage"?2:Object.hasOwn(layout.writes,name)?3:1;
     const bases=new Map();
     slots.push({name,size,rights,bases});
     imports[name]=va=>{
@@ -308,6 +309,18 @@ function compute(context,name,layout,file,exposure) {
     } else spec.push("(global $site i32 (i32.const "+site+"))",
       "(global $return i32 (i32.const "+(head+21n)+"))",source("sub32"));
   }
+  if (name==="fill") {
+    // A complete back edge still has at least one byte left. The
+    // terminating iteration and all partial prefixes are checked in
+    // the CPU tests. The control needs only a forward, flat PE32 fill.
+    const base=head&-4096n,code=fetchWindow(part,base),i=Number(head-base);
+    if(site!==head || code?.[i]!==0xf3 || code[i+1]!==0xaa)
+      throw Error("Expected a recorded REP STOSB");
+    for(const {before,budget} of windows) {
+      if((readFlags(before)&0x400n) || before[DATA_BASES] || (before[1]&0xffffffffn)<=budget)
+        throw Error("Expected a forward PE32 fill prefix with flat ES");
+    }
+  }
   if (name==="stereo") {
     for (const {before} of windows) {
       if (before[MXCSR]!==0x1fa0n || before[XMM+26]!==0x3f800000n || before[XMM+27]!==0n)
@@ -363,7 +376,7 @@ function compute(context,name,layout,file,exposure) {
 
 export function calculation(name,file,exposure=false) {
   if (!Object.hasOwn(calculations,name)) throw Error("Unknown cycle calculation");
-  if (file && (name==="triangle" || name==="vector" || name==="sweep" || name==="bounds")) throw Error("No native control for "+name);
+  if (file && !["plane","scan","stereo"].includes(name)) throw Error("No native control for "+name);
   return context=>{
     const rows=[compute(context,name,calculations[name],file)];
     if (exposure && name==="plane") for (const option of [

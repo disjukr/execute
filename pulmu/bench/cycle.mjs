@@ -257,7 +257,9 @@ function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret,arrayW
     (bytes.length===4096 || part.map.get(base+4096n).immutable),"Expected immutable loop page");
   let site=ret?.[0];
   if (site===undefined) {
-    const edge=desc.events.find(([i,type])=>type==="branch" && part.pcs[i+1]===head && part.pcs[i]>=head);
+    // REP strings branch to their own instruction for each remaining element.
+    const edge=desc.events.find(([i,type])=>part.pcs[i+1]===head &&
+      ((type==="branch" && part.pcs[i]>=head) || (type==="string" && part.pcs[i]===head)));
     check(edge,"Missing backward branch to page loop");
     site=part.pcs[edge[0]];
   }
