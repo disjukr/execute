@@ -574,6 +574,11 @@ node dev/bench-pulmu-calls.mjs --runtime DIR --memory shared --site 0x9cec2b,0x9
 node dev/bench-pulmu-calls.mjs --runtime DIR --memory shared --site 0xeeb77a,0xee7830,0xeeb7ba --via 0xeeb790 --share-with 0xeeb650 --calculation field --rounds 42 --warmup 48 --repeats 96 HT-016.json
 ```
 
+### 데스크톱 패키지와 한 빌드 안의 비교
+
+- `dev/bench-helltaker.mjs`에서 `--engine 이름=desktop=경로`는 DLL 코드 팩을 포함한다. `auto`, `auto-call`, `auto-return`, `auto-values`는 같은 빌드에서 팩 사용을 끄고 직접 호출 정책만 바꾼다. 배포 빌드 간 비교와 실행 규약 비교를 구분한다. 후자는 기본 해시가 일치하고 정책별 실행 해시가 달라야 한다.
+- A01은 `dev/graphics-targets.mjs`에서 `--tm-engine desktop --tm-roundtrip --tm-fixed-step --tm-no-notices`로 측정한다. `node dev/compare-trackmania.mjs --check-reference 파일…`로 매번 기준 HUD 161개와 정상 종료를 검사한 뒤 같은 입력과 쌍별 순서를 확인한다. 설치 횟수·표본 시간은 별도 추적에서 얻는다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
