@@ -13,7 +13,7 @@ const {values,positionals}=parseArgs({allowPositionals:true,options:{
   "check-cuts":{type:"boolean"},help:{type:"boolean"},
 }});
 if(values.help) {
-  console.log("node dev/bench-pulmu-calls.mjs --runtime DIR --site CALLER_BLOCK,CALLEE,RETURN [--via INTERIOR_CALLER] [--calculation overlap|sweep] [--tail INSTRUCTIONS] [--memory shared|exclusive] [--check-cuts] [--rounds N] [--warmup N] [--repeats N] [--save-wasm NEW_DIR] [--out FILE] RECORDING");
+  console.log("node dev/bench-pulmu-calls.mjs --runtime DIR --site CALLER_BLOCK,CALLEE,RETURN [--via INTERIOR_CALLER] [--calculation overlap|sweep|field] [--tail INSTRUCTIONS] [--memory shared|exclusive] [--check-cuts] [--rounds N] [--warmup N] [--repeats N] [--save-wasm NEW_DIR] [--out FILE] RECORDING");
 } else {
   const pcs=values.site?.split(",");
   if(positionals.length!==1 || pcs?.length!==3 || pcs.some(p=>!p.trim()))
@@ -31,7 +31,7 @@ if(values.help) {
   const inputSha256=createHash("sha256").update(bytes).digest("hex");
   const options={rounds,warmup,repeats,tail,mode,cuts};
   if (values.calculation!==undefined) {
-    if(!["overlap","sweep"].includes(values.calculation))throw Error("Unknown direct call calculation");
+    if(!["overlap","sweep","field"].includes(values.calculation))throw Error("Unknown direct call calculation");
     options.control=calculation(values.calculation);
   }
   const dir=values["save-wasm"],names=values["profile-v8"];

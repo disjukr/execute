@@ -21,6 +21,8 @@ const calculations={
     reads:{...vectorInputs,lower:12,upper:12,skip:4,child:4,count:4,root:4,nodes:4},writes:{args:28,outer:64}},
   sweep:{wide:false,lengths:vectorSteps.flatMap(n=>[n+16,n+17]),
     reads:{...vectorInputs,skip:4,count:4,nodes:4,kind:4},writes:{args:28}},
+  field:{wide:true,lengths:[33,40,96,103,125,132],
+    reads:{byte:1,dword:4,word:8,input:4},writes:{stack:152,sample:4}},
   stereo:{wide:true,lengths:[155],reads:{stepWord:8,pcm:8},writes:{phaseWord:8,output:32}},
   scan:{wide:true,lengths:[7],reads:{record:8},writes:{}},
   fill:{wide:false,lengths:[1],reads:{},writes:{fillPage:1}},
@@ -264,6 +266,36 @@ function boundsLayout({part,windows,nested}) {
   ];
 }
 
+// A complete narrow bit-field lookup through TEST/J(S). If execution
+// starts at the preceding return, include the two-channel update and
+// nested calls. The table addresses come from the relocated RIP operands.
+function fieldLayout({part,windows,head,site,via,consumer}) {
+  const outer=via!==undefined,caller=via??head;
+  const relative=(pc,op)=>pc+BigInt(op.length+4)+BigInt.asIntN(32,operandAt(part,pc,op));
+  if (consumer!==caller+42n || (outer && head!==caller-22n))
+    throw Error("Unexpected field caller");
+  for (const {entry,lengths,before} of windows) {
+    const n=lengths[0],end=entry+n;
+    const input=outer?(n>=125?92:63):0;
+    const callee=entry+input+11;
+    if (lengths.length!==1 || ![33,40].includes(n-input) ||
+        part.pcs[entry]!==head || part.pcs[entry+input]!==caller ||
+        part.pcs[callee-1]!==consumer-5n || part.pcs[callee]!==site ||
+        part.pcs[end-3]!==site+0x180n || part.pcs[end-2]!==consumer ||
+        part.pcs[end-1]!==consumer+2n ||
+        (outer && (before[0]!==0n || before[15]!==2n || before[MXCSR]!==0x1fa0n ||
+          part.pcs[entry+7]!==caller+0x49fn || part.pcs[callee-12]!==caller-0x10en)))
+      throw Error("Expected a complete field lookup and result branch");
+  }
+  const masks=relative(site+9n,[0x4c,0x8d,0x05]);
+  const cookie=outer?relative(caller-0x125n,[0x48,0x8b,0x05]):0n;
+  return ["(global $outer i32 (i32.const "+Number(outer)+"))",
+    "(global $returnPC i64 (i64.const "+consumer+"))",
+    "(global $callerPC i64 (i64.const "+(caller-0x109n)+"))",
+    "(global $loopPC i64 (i64.const "+(caller+0x49fn)+"))",
+    "(global $masks i64 (i64.const "+masks+"))","(global $cookie i64 (i64.const "+cookie+"))"];
+}
+
 function compute(context,name,layout,file,exposure) {
   const {module,part,wide,mode,head,site,windows,save}=context;
   const atCallee=!!context.caller?.atCallee && name==="sweep";
@@ -274,12 +306,14 @@ function compute(context,name,layout,file,exposure) {
     throw Error("Unexpected architecture or cycle length for "+name);
   const data=directMemory(module,part,wide,mode);
   const {env,pages,maximum,frame}=data;
+  if (name==="field" && context.via===undefined) layout={...layout,writes:{stack:80,sample:4}};
   const proof=addressProof(part,pages,layout);
   const face=name==="triangle",bounds=name==="bounds";
   const shifted=name==="sweep" && context.consumer!==undefined;
   const body=face?projectedFace():exposure?publication(source(name),exposure.flags,exposure.late):source(name,shifted);
   const spec=[];
   if (face) spec.push(...projectionLayout(part,head));
+  if (name==="field") spec.push(...fieldLayout(context));
   const sweep=name==="sweep",vector=name==="vector";
   if (name==="overlap") {
     const {consumer}=context;
