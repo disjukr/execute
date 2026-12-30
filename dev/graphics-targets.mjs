@@ -22,6 +22,7 @@ import {installGameAudioMeter} from "./game-audio-meter.mjs";
 const {values} = parseArgs({options:{interactive:{type:"boolean"},"tm-solo":{type:"boolean"},
   "tm-fixed-step":{type:"boolean"},"tm-engine":{type:"string"},"reuse-from":{type:"string"},"trace-pulmu":{type:"boolean"},
   "tm-views":{type:"boolean"},"tm-reuse-choices":{type:"boolean"},"record-pulmu":{type:"boolean"},"record-page":{type:"string",multiple:true},
+  "tm-no-notices":{type:"boolean"},
   "record-image":{type:"string"},"record-stride":{type:"string"},
   "tm-roundtrip":{type:"boolean"},"tm-real-time":{type:"boolean"},"tm-steer":{type:"boolean"},...Object.fromEntries(
   ["runtime","aio","tm","chess","api","timeout","out","compiler-dir","fonts-dir","system-dir","tm-frame-ms","tm-drive-ms","tm-openings","tm-system-config"].map(name=>[name,{type:"string"}]))}});
@@ -89,6 +90,9 @@ if (openings!==undefined && (!driveMs || !Number.isSafeInteger(openings) || open
   throw Error("--tm-openings requires a positive start count and --tm-drive-ms as the limit per start");
 if (fixed && (frameMs!==40 || realTime || !solo || interactive))
   throw Error("--tm-fixed-step requires an automated solo drive with a 40 ms frame budget");
+const quiet=!!values["tm-no-notices"];
+if (quiet && (!engine || !fixed || !roundtrip || !values.out))
+  throw Error("--tm-no-notices requires --tm-fixed-step, --tm-roundtrip, --tm-engine and --out");
 const steer=!!values["tm-steer"] || openings!==undefined;
 if (steer && !driveMs) throw Error("--tm-steer requires --tm-drive-ms");
 const systemConfig=values["tm-system-config"];
@@ -192,7 +196,7 @@ for (const [name,data] of study?.assets??[]) files.set("assets/"+name,data);
 // Keep the two CPU builds and their on-disk assets unmodified.
 const clockChannel=fixed && randomUUID();
 let loopNotices=false;
-if (fixed && ["loop","paths","auto","worker"].includes(mode)) {
+if (fixed && !quiet && ["loop","paths","auto","worker"].includes(mode)) {
   const path="assets/run.js",source=files.get(path);
   const run=reportLoopInstall((typeof source==="string"?readFileSync(source):source).toString(),clockChannel);
   if (run) {
@@ -426,6 +430,7 @@ async function run(call,training) {
     report.detailed=detailed || !!recording;
     if (views) report.views=true;
     report.inputs={driveMs,steer,openings,roundtrip,fixed,presentKeys:fixed||undefined};
+    if (quiet) report.inputs.notices=false;
   }
   if (fixed && !training) await call("Page.enable");
   await study?.install(call);

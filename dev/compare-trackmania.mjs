@@ -25,7 +25,8 @@ function verify(report,index,purpose="timing",learning=false) {
   check(digest.test(report.sha256) && digest.test(report.systemConfigSha256) &&
     probe.systemConfigRead===true && probe.resources===764 && probe.resourceBytes===488555492,
     "has incomplete game or SystemConfig data");
-  check(report.noOpponent===true && inputs?.roundtrip===true && inputs.fixed===true && inputs.presentKeys===true && inputs.openings===1 &&
+  check(report.noOpponent===true && inputs?.roundtrip===true && inputs.fixed===true && inputs.presentKeys===true &&
+    inputs.openings===(purpose==="series"?report.openings.length:1) &&
     inputs.steer===true && report.d3d9FrameBudgetMs===40 && drive?.frames===161 &&
     drive.width===1264 && drive.height===805,"needs one fixed A01 round trip");
   let last=0;
@@ -108,6 +109,10 @@ export function checkTrackMania(report,index=0) {
 
 function checkReference(report,index,learning) {
   const run=report.views ? viewRun(report,index,learning) : verify(report,index,"reference",learning);
+  return againstReference(report,index,run);
+}
+
+function againstReference(report,index,run) {
   const {cpu,signature,samples}=run;
   if (signature.executable!==reference.executable || signature.settings!==reference.settings ||
       !isDeepStrictEqual(report.drive.inputs.map(({frame,key})=>[frame,key]),reference.controls))
@@ -288,13 +293,72 @@ export function compareBuilds(reports,n) {
   return compareSquare(reports,labels,pairs,true,{mode,builds});
 }
 
-function compareSquare(reports,modes,comparisons,orders=false,variants) {
+// All starts in one browser share a process, compiled code and caches.
+// Verify each start against the fixture, then compare whole launches.
+// Menu, restart and countdown time must not enter frame percentiles.
+export function checkOpenings(report,index=0) {
+  const {openings,inputs,stages}=report;
+  const check=(ok,message)=>{
+    if (!ok) throw Error("Run "+(index+1)+" "+message);
+  };
+  check(!report.history && inputs?.notices===false && report.installedLoops===undefined &&
+    Array.isArray(openings) && openings.length>=2 && inputs.openings===openings.length,
+    "needs fresh repeated starts without installation notices");
+  const gaps=[],delays=[],rates=[],samples=[];
+  let first,wallMs=0,after=0,tick=-1;
+  for (const [i,entry] of openings.entries()) {
+    const {start,accelerating,drive:motion,...drive}=entry;
+    if (!i) check(start===stages?.start && accelerating===stages.accelerating && motion===stages.drive,
+      "has stale first-start times");
+    if (i+1===openings.length) check(isDeepStrictEqual(drive,report.drive),"has a stale last drive");
+    const part={...report,drive,stages:{...stages,start,accelerating,drive:motion}};
+    const run=verify(part,index,"series");
+    check(!againstReference(part,index,run).changed,"changed A01 HUD on start "+(i+1));
+    check(drive.accepted && start>after && run.samples[0].tick>tick &&
+      run.samples[0].presented>=0,"has reused or overlapping starts or missing steering times");
+    first??=run;
+    after=motion+run.samples.at(-1).presented;
+    tick=run.samples.at(-1).tick;
+    for (let j=1;j<run.samples.length;j++) gaps.push(run.samples[j].presented-run.samples[j-1].presented);
+    for (const [j,{frame}] of drive.inputs.entries()) delays.push(run.samples[frame-1].presented-drive.accepted[j]);
+    samples.push(...run.samples);
+    wallMs+=run.metrics.wallMs;
+    rates.push(run.rate);
+  }
+  check(stages.leave>after,"has an unfinished last drive");
+  gaps.sort((a,b)=>a-b);
+  delays.sort((a,b)=>a-b);
+  const quantile=(xs,p)=>xs[Math.ceil(p*xs.length)-1];
+  const metrics={...first.metrics,wallMs,firstWallMs:first.metrics.wallMs,
+    laterWallMs:wallMs-first.metrics.wallMs,otherMs:stages.leave-stages.drive-wallMs,
+    medianMs:quantile(gaps,0.5),p90Ms:quantile(gaps,0.9),worstMs:gaps.at(-1),
+    inputFrameMs:median(delays),inputFrameP90Ms:quantile(delays,0.9)};
+  return {cpu:first.cpu,signature:first.signature,samples,metrics,rate:gaps.length*40/wallMs,rates};
+}
+
+export function compareOpenings(reports) {
+  if (!reports.length || reports.length%4) throw Error("Supply repeated-start pairs in AB BA order");
+  const launches=[];
+  const result=compareSquare(reports,["promote","auto"],[[0,1]],true,undefined,(report,i)=>{
+    const {rates,...run}=checkOpenings(report,i);
+    launches.push({mode:run.cpu.mode,metrics:run.metrics,rate:run.rate,rates});
+    return run;
+  });
+  return {...result,launches};
+}
+
+function fixedRun(report,i) {
+  const run=verify(report,i);
+  if (againstReference(report,i,run).changed) throw Error("A01 differs from the fixed HUD reference");
+  return run;
+}
+
+function compareSquare(reports,modes,comparisons,orders=false,variants,read=fixedRun) {
   const n=modes.length,rounds=reports.length/n;
   const runs=new Map(modes.map(m=>[m,[]])),seen=new Set();
   let signature,build,seed;
   for (const [i,report] of reports.entries()) {
-    const run=verify(report,i);
-    if (checkTrackMania(report,i).changed) throw Error("A01 differs from the fixed HUD reference");
+    const run=read(report,i);
     const mode=launchOrder(modes,Math.floor(i/n))[i%n];
     const {cpu,metrics}=run;
     const policy=variants?.policies?.[mode]??variants?.mode??mode;
@@ -378,15 +442,16 @@ if (import.meta.main) {
   const startup=paths[0]==="--startup";
   const policies=paths[0]==="--policies";
   const selection=paths[0]==="--selection";
+  const openings=paths[0]==="--openings";
   const builds=paths[0]==="--builds";
   const promotion=paths[0]==="--promotion-builds";
-  if (check || views || startup || policies || selection || builds || promotion) paths.shift();
+  if (check || views || startup || policies || selection || openings || builds || promotion) paths.shift();
   const count=builds?Number(paths.shift()):0;
   if (!paths.length) throw Error("Supply a fixed A01 report");
   const reports=paths.map(p=>JSON.parse(readFileSync(p,"utf8")));
   const result=views ? compareTrackManiaViews(reports) : check ? reports.map(checkTrackMania) :
     startup ? compareStartup(reports) : policies ? comparePolicies(reports) :
-    selection ? compareSelection(reports) : promotion ? comparePromotionBuilds(reports) :
+    openings ? compareOpenings(reports) : selection ? compareSelection(reports) : promotion ? comparePromotionBuilds(reports) :
     builds ? compareBuilds(reports,count) :
     compareTrackMania(reports);
   console.log(JSON.stringify(result,null,2));

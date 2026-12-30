@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {checkTrackMania,compareBuilds,comparePolicies,comparePromotionBuilds,compareSelection,
+import {checkTrackMania,compareBuilds,compareOpenings,comparePolicies,comparePromotionBuilds,compareSelection,
   compareStartup,compareTrackMania,compareTrackManiaViews} from "./compare-trackmania.mjs";
 import {driveSimulation} from "./trackmania-clock.mjs";
 import {fixedInputs} from "./trackmania-solo.mjs";
@@ -22,6 +22,65 @@ function fixture(mode,gap) {
     drive:{frames:161,elapsedMs:160*gap,steeringFrames:inputs.map(s=>s.frame),inputs,
       steeringTicks:inputs.map(s=>99+s.frame),width:1264,height:805,simulation:{...driveSimulation(samples,false),phaseMs:2,adjustment:0}}};
 }
+
+test("repeated starts retain one observation per browser and recheck every HUD and input",()=>{
+  const ref=JSON.parse(readFileSync(new URL("./fixtures/trackmania-a01.json",import.meta.url)));
+  const reports=["promote","auto","auto","promote"].map((mode,i)=>{
+    const report=fixture(mode,100);
+    report.sha256=ref.executable;
+    report.systemConfigSha256=ref.settings;
+    report.probe.promotions=mode==="auto"?"auto":true;
+    report.inputs.openings=3;
+    report.inputs.notices=false;
+    report.openings=[0,1,2].map(n=>{
+      const shift=n*80000;
+      const gap=100+(mode==="auto"?-20:0)+n*10+i;
+      const {drive:d}=fixture(mode,gap);
+      const samples=d.simulation.samples;
+      for (const [j,s] of samples.entries()) {
+        s.speed=ref.speed[j];
+        s.distance=ref.distance[j];
+        s.tick+=n*400;
+      }
+      d.steeringTicks=d.inputs.map(({frame})=>samples[frame-1].tick);
+      d.accepted=d.inputs.map(({frame})=>samples[frame-1].presented-42);
+      report.drive=structuredClone(d);
+      return {start:80000+shift,accelerating:90000+shift,drive:100000+shift,...d};
+    });
+    for (const key of ["leave","pause","returned","home","quit"]) report.stages[key]+=180000;
+    return report;
+  });
+  const {launches,pairs:[pair]}=compareOpenings(reports);
+  assert.equal(launches.length,4);
+  assert.equal(pair.wins,2);
+  assert.equal(pair.byOrder.forward.count,1);
+  assert.equal(pair.byOrder.reverse.count,1);
+  assert.equal(launches[0].metrics.p90Ms,120);
+  assert.equal(launches[0].metrics.inputFrameP90Ms,42);
+  assert.equal(launches[0].metrics.laterWallMs,230*160);
+  assert.equal(launches[0].rate,40/110);
+  assert.equal(launches[0].rates.length,3);
+  assert.throws(()=>compareOpenings(reports.slice(0,2)),/AB BA/);
+  assert.throws(()=>compareTrackMania(reports),/one fixed/);
+  const reject=(edit,reason)=>{
+    const bad=structuredClone(reports);
+    edit(bad[1],bad[1].openings[1]);
+    assert.throws(()=>compareOpenings(bad),reason);
+  };
+  reject((r,o)=>o.simulation.samples[100].speed++,/HUD/);
+  reject((r,o)=>o.accepted[0]=0,/outside its tick/);
+  reject((r,o)=>delete o.accepted,/missing steering/);
+  reject((r,o)=>o.start=r.stages.drive+1,/overlapping/);
+  reject((r,o)=>o.drive=r.stages.drive,/unordered/);
+  reject(r=>r.openings[1]=r.openings[0],/reused/);
+  reject(r=>r.inputs.openings--,/repeated starts/);
+  reject(r=>r.installedLoops=[],/notices/);
+  reject(r=>r.history={},/fresh/);
+  reject(r=>r.engine.sha256="9".repeat(64),/configuration/);
+  reject(r=>r.drive.steeringTicks[1]++,/last drive/);
+  reject(r=>r.stages.drive++,/first-start/);
+  reject(r=>r.detailed=true,/untraced/);
+});
 
 test("startup squares use one game and build, verified inputs and round-local differences",()=>{
   const reference=JSON.parse(readFileSync(new URL("./fixtures/trackmania-a01.json",import.meta.url)));
