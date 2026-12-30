@@ -286,6 +286,15 @@ export function compareInternalAbi(reports) {
   ]);
 }
 
+// Compare the production policy with the same shared convention on
+// either side of inlining, then include the range, stack and GVN passes.
+export function compareFunctionBodies(reports) {
+  const modes=["auto","auto-adaptive-share","auto-inline-share","auto-sparse-share"];
+  if (!reports.length || reports.length%(modes.length**2))
+    throw Error("Supply whole four-round function-body squares in launch order");
+  return callSquare(reports,modes,[[0,1],[1,2],[2,3],[0,2],[0,3],[1,3]]);
+}
+
 function callSquare(reports,modes,pairs) {
   const base=reports[0].engine?.sha256;
   const builds=Object.fromEntries(reports.slice(0,modes.length).map(({engine})=>[engine?.mode,engine?.sha256]));
@@ -475,17 +484,19 @@ if (import.meta.main) {
   const selection=paths[0]==="--selection";
   const calls=paths[0]==="--direct-calls";
   const abi=paths[0]==="--internal-abi";
+  const bodies=paths[0]==="--function-bodies";
   const openings=paths[0]==="--openings";
   const builds=paths[0]==="--builds";
   const promotion=paths[0]==="--promotion-builds";
-  if (check || views || startup || policies || selection || calls || abi || openings || builds || promotion) paths.shift();
+  if (check || views || startup || policies || selection || calls || abi || bodies || openings || builds || promotion) paths.shift();
   const count=builds?Number(paths.shift()):0;
   if (!paths.length) throw Error("Supply a fixed A01 report");
   const reports=paths.map(p=>JSON.parse(readFileSync(p,"utf8")));
   const result=views ? compareTrackManiaViews(reports) : check ? reports.map(checkTrackMania) :
     startup ? compareStartup(reports) : policies ? comparePolicies(reports) :
     openings ? compareOpenings(reports) : selection ? compareSelection(reports) : promotion ? comparePromotionBuilds(reports) :
-    calls ? compareDirectCalls(reports) : abi ? compareInternalAbi(reports) : builds ? compareBuilds(reports,count) :
+    calls ? compareDirectCalls(reports) : abi ? compareInternalAbi(reports) :
+    bodies ? compareFunctionBodies(reports) : builds ? compareBuilds(reports,count) :
     compareTrackMania(reports);
   console.log(JSON.stringify(result,null,2));
   if ((check || views) && result.some(r=>r.changed || r.views?.changed ||

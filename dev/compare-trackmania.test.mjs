@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {checkTrackMania,compareBuilds,compareDirectCalls,compareInternalAbi,compareOpenings,comparePolicies,comparePromotionBuilds,compareSelection,
+import {checkTrackMania,compareBuilds,compareDirectCalls,compareFunctionBodies,compareInternalAbi,compareOpenings,comparePolicies,comparePromotionBuilds,compareSelection,
   compareStartup,compareTrackMania,compareTrackManiaViews} from "./compare-trackmania.mjs";
 import {driveSimulation} from "./trackmania-clock.mjs";
 import {fixedInputs} from "./trackmania-solo.mjs";
@@ -190,6 +190,32 @@ test("direct call comparisons require one unchanged auto control and balanced fr
   delete last.history;
   last.engine.autoSha256="f".repeat(64);
   assert.throws(()=>compareDirectCalls(rows),/automatic build/);
+});
+
+test("function body runs keep the four configurations and original auto build paired",()=>{
+  const modes=["auto","auto-adaptive-share","auto-inline-share","auto-sparse-share"];
+  const rows=policySquare(modes,"1234");
+  for (const r of rows) {
+    r.probe.promotions="auto";
+    if (r.engine.mode!=="auto") r.engine.autoSha256=rows[0].engine.sha256;
+  }
+  const {pairs,rounds,predecessorsBalanced}=compareFunctionBodies(rows);
+  assert.equal(rounds,4);
+  assert(predecessorsBalanced);
+  assert.equal(pairs.length,6);
+  for (const [i,p] of pairs.entries()) {
+    if (i<3) assert.deepEqual([p.from,p.to],[modes[i],modes[i+1]]);
+    assert.equal(p.wins,4);
+    assert.equal(p.byOrder.forward.count,2);
+    assert.equal(p.byOrder.reverse.count,2);
+  }
+  assert.throws(()=>compareFunctionBodies(rows.slice(4)),/four-round/);
+  for (const change of [r=>r.history={},r=>r.engine.mode="auto-inline",
+    r=>r.engine.autoSha256="f".repeat(64),r=>r.detailed=true]) {
+    const mixed=structuredClone(rows);
+    change(mixed.at(-1));
+    assert.throws(()=>compareFunctionBodies(mixed),/fresh|Expected|untraced/);
+  }
 });
 
 test("internal ABIs separate admission, return, value transport and shared body effects",()=>{
