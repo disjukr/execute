@@ -591,6 +591,19 @@ node dev/bench-pulmu-calls.mjs --runtime DIR --site 0x9cec52,0x9b73d0,0x9cec60 -
 node dev/bench-pulmu-calls.mjs --runtime DIR --site 0xeeb650,0xee7830,0xeeb7ba --via 0xeeb790 --share-with 0xeeb77a --calculation field --check-cuts HT-016.json
 ```
 
+### 전체 GPR의 내부 호출 규약과 독립 실행 시간
+
+- `auto-live`와 `auto-live-share`는 각각 `auto-values`와 `auto-share`에 대응하는 실험용 규약이다. 외부 공개 함수는 기존 Memory64 인자 5개를 받는다. 내부에서는 모든 범용 레지스터의 정의 이전 사용과 각 RET에 도달한 변경을 고정점까지 전파한다. 호출자가 만들어 둔 값 중 피호출자가 쓰는 값만 인자로 보낸다. 피호출자의 결과는 변경될 수 있고 복귀 후 읽는 값의 합집합이다. 호출자는 각 후속 블록에서 쓰는 것만 넘기고 나머지는 프레임에 저장한다.
+- `moon -C pulmu test compiler/backend/wasm --target wasm --deny-warn`으로 부분 쓰기, 두 RET, 합류와 역방향 간선을 검사한다. `private call liveness` 검사는 두 호출자·피호출자·서로 다른 두 복귀부를 독립 진입하고 예산을 0부터 완료 뒤 한 명령까지 바꾼다. 프레임과 변경된 페이지를 참조 실행기와 대조한 뒤 남은 명령을 Tier 0에서 실행한다. `direct calls keep`, `code write during`, `live senders`에는 반환 주소 변경, 읽기 실패, 세대 불일치, 설치 전후 해제가 들어 있다.
+- 재생의 `--abi live`는 고정 ABI와 계산된 ABI를 함께 만든다. `--prepared`는 디스패치 계측에서 확인한 동일 모듈·동일 진입점을 미리 연결한다. 여러 번 진입해야 하면 Wasm 구동부에서 다음 PC, 진행량과 중지 사유를 확인한다. `--leaf-only`는 같은 CALL 직후부터 실제 RET까지의 스냅샷을 사용한다. 채널 경로에서는 20개·27개 명령만 포함하고 TEST와 분기 명령을 제외한다. 같은 입력에서 `--leaf-only`를 뺀 호출 창 전체와 별도 표로 비교한다.
+- 아래 명령에서 시간 측정은 `--check-cuts`를 제거한 뒤 `--rounds`, `--repeats`, `--warmup`을 지정한다. 준비된 실행과 디스패치 포함 실행의 시간 차이는 해당 창의 경계 비용이다. 어떤 호출 창은 디스패처를 딱 한 번 지나므로 이 차이에 내부 CALL 횟수를 곱하지 않는다.
+
+```sh
+node dev/bench-pulmu-calls.mjs --runtime DIR --abi live --prepared --site 0x569a20,0x9b73d0,0x569a92 --share-with 0x9cec52,0x9cec60 --calculation bounds --check-cuts A01-022.json
+node dev/bench-pulmu-calls.mjs --runtime DIR --abi live --prepared --leaf-only --site 0x569a20,0x9b73d0,0x569a92 --share-with 0x9cec52,0x9cec60 --calculation vector --check-cuts A01-022.json
+node dev/bench-pulmu-calls.mjs --runtime DIR --abi live --prepared --leaf-only --site 0xeeb650,0xee7830,0xeeb7ba --via 0xeeb790 --share-with 0xeeb77a --calculation field --check-cuts HT-016.json
+```
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
