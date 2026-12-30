@@ -90,6 +90,48 @@ export class PathCandidates {
     return this.#find(a,b)?.required;
   }
 
+  // A worker can publish a loop at a label only reached internally
+  // by another Tier 1. Its other public entries remain live. Resample
+  // at most one reciprocal pair on the same two owners. The token
+  // carries no reference to a retired module or its observation table.
+  checkCoverage(proposal,lookup,active) {
+    const {shape,source,a,b}=proposal;
+    if (proposal.coverage || !shape.closed || shape.spine || !source ||
+        lookup(shape.head)?.proposal!==proposal) return;
+    const peer=shape.head===a?b:shape.head===b?a:undefined;
+    if (peer===undefined || !shape.labels.has(peer)) return;
+    const right=lookup(peer);
+    if (right?.tier!==1 || right===source || !right.observer || right.rejectedPeer!==undefined) return;
+    for (const pc of shape.labels) {
+      if (pc===shape.head || pc===peer || lookup(pc)!==source) continue;
+      const seed=this.#find(pc,peer);
+      if (seed && (seed.review || seed.attempts>=8 || seed.need)) continue;
+      if (!active(pc,peer,true)) continue;
+      const token={};
+      proposal.coverage=token;
+      const owner=right.coverageOwner ??= {};
+      this.watch(pc,peer).review={pc,head:shape.head,owner,token};
+      return true;
+    }
+  }
+
+  // Only a fresh dispatcher nomination may reopen the same extent.
+  // Keep attempts, missing callees and the normal delivery price. A
+  // pending job still occupies its slot and never races a duplicate.
+  reviewCoverage(a,b,lookup,active) {
+    const seed=this.#find(a,b);
+    if (!seed?.review || seed.review.pc!==a || seed.review.used) return;
+    const review=seed.review;
+    review.used=true;
+    const proposal=lookup(review.head)?.proposal;
+    if (proposal?.coverage!==review.token || lookup(a)!==proposal.source ||
+        lookup(b)?.coverageOwner!==review.owner || seed.need || seed.attempts>=8 ||
+        !active(a,b,false)) return;
+    for (const job of this.#pending) if (job.seed===seed) return;
+    seed.extent=0;
+    return true;
+  }
+
   watch(a,b) {
     const existing=this.#find(a,b);
     if (existing) return existing;

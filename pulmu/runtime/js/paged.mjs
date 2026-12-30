@@ -1785,6 +1785,8 @@ export class PagedCpu {
         if (pc !== head && entry?.proposal === old)
           this.#restoreBaseline(pc & MASK,this.#regions.get(pc & MASK),pc,entry,true);
       }
+      if (bid && !internal && pool.checkCoverage(proposal,lookup,this.#engine.publicCycle) && this.#passStats)
+        ++this.#passStats.passWatched;
       ++this.#joinsInstalled;
       this.#joinCompileMs += result.elapsed ?? 0;
       if (path) {
@@ -1855,6 +1857,9 @@ export class PagedCpu {
       };
     }
     if (!one?.blocks || !two || one === two) return;
+    if (this.#autoPasses && this.#candidates?.reviewCoverage(a,b,
+        pc=>this.#regions.get(pc & MASK)?.entries.get(pc),this.#engine.publicCycle) && this.#passStats)
+      ++this.#passStats.passReviewed;
     if (one.tier === 1 && one.observer && this.#options.pages?.hotPaths &&
         ((two.tier === 1 && two.blocks) || two.retry))
       this.#observeHandoff(one,a,b);
@@ -2226,7 +2231,7 @@ export class PagedCpu {
     return this.#passStats ??= {
       passRequested:0,passPreferred:0,passResponses:0,passWorkerMs:0,passQueueMs:0,
       passUnsupported:0,passLate:0,passLinked:0,passLinkMs:0,passLinkedWorkerMs:0,
-      passPaid:0,passLosses:0,passReused:0,passReusedLosses:0};
+      passPaid:0,passLosses:0,passReused:0,passReusedLosses:0,passWatched:0,passReviewed:0};
   }
 
   #prior(owner,site) {

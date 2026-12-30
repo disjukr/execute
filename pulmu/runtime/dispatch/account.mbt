@@ -119,6 +119,36 @@ pub fn prefix_exit(base : UInt64, pc : UInt64, peer : UInt64) -> Bool {
 }
 
 ///|
+/// A single-entry component can absorb both labels in its private
+/// graph without covering their public transfer. Observe one more
+/// full window on the original edge clock. A join, invalidation or
+/// changed destination must establish its own votes.
+#export_name("publicCycle")
+pub fn public_cycle(pc : UInt64, peer : UInt64, arm : Bool) -> Bool {
+  guard timing.restart_paths &&
+    pc != peer &&
+    pages.get(pc & 0xfffffffffffff000UL) is Some(left) &&
+    pages.get(peer & 0xfffffffffffff000UL) is Some(right) &&
+    left.entries.get(pc) is Some(a) &&
+    right.entries.get(peer) is Some(b) &&
+    a.tier == 1 &&
+    b.tier == 1 &&
+    a.samples_left == 0 &&
+    b.samples_left == 0 &&
+    a.candidate == peer &&
+    b.candidate == pc &&
+    a.stable == Some(peer) &&
+    b.stable == Some(pc) else {
+    return false
+  }
+  if arm {
+    a.samples_left = STABLE_SAMPLES
+    a.stable = None
+  }
+  true
+}
+
+///|
 #export_name("sampleEdge")
 pub fn sample_edge(
   slot : Int32,
