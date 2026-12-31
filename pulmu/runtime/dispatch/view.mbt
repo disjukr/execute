@@ -51,6 +51,14 @@ fn Page::export_window(self : Page, image : Snapshot, origin : Bool) -> UInt64 {
     view.push(offset.to_uint64())
     view.push(target)
   })
+  // Forward the decoder's precision class, including rejected sites.
+  // A synchronous compilation sees the same evidence as page workers.
+  let end = view.length()
+  if !image.wide && image.x87 is Some(sites) {
+    for _, hint in sites {
+      view.push(hint.to_uint64())
+    }
+  }
   @profile.header(
     n,
     image.wide,
@@ -60,7 +68,8 @@ fn Page::export_window(self : Page, image : Snapshot, origin : Bool) -> UInt64 {
     } else {
       0
     },
-    (view.length() - at) / 2,
+    (end - at) / 2,
+    x87=view.length() - end,
   )
 }
 

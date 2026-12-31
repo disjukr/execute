@@ -7,6 +7,7 @@
 pub struct Discovery {
   image : @ir.Image
   observed : Map[UInt64, Ref[Int32]]
+  x87 : Map[UInt64, Int32]
   continuation : UInt64?
   neighbor : ((UInt64) -> @ir.Image?)?
   leaf : ((UInt64) -> @ir.Image?)?
@@ -18,6 +19,7 @@ priv struct Reader {
   query : (UInt64, UInt64, Int32) -> UInt64
   windows : Map[UInt64, @ir.Image]
   visits : Map[UInt64, Ref[Int32]]
+  x87 : Map[UInt64, Int32]
 }
 
 ///|
@@ -31,8 +33,9 @@ fn Reader::open(self : Reader, pc : UInt64) -> @ir.Image? {
   guard meta != 0UL else { return None }
   let length = meta.to_int() & 16383
   let counts = (meta >> 16).to_int() & 65535
-  let edges = (meta >> 32).to_int()
-  guard length <= 4110 && counts <= 4096 && edges >= 0 && edges <= 8192 else {
+  let edges = (meta >> 32).to_int() & 65535
+  let sites = (meta >> 48).to_int()
+  guard length <= 4110 && counts <= 4096 && edges <= 8192 && sites <= 4096 else {
     abort("invalid compilation window")
   }
   let code : FixedArray[Byte] = FixedArray::make((length + 7) & -8, 0)
@@ -60,6 +63,12 @@ fn Reader::open(self : Reader, pc : UInt64) -> @ir.Image? {
     image.observe_indirect(base + source, target)
     pos += 2
   }
+  for _ in 0..<sites {
+    let hint = read(self.root, pc, pos).to_int()
+    let site = base + (hint & 4095).to_uint64()
+    self.x87[site] = self.x87.get(site).unwrap_or(0) | hint
+    pos += 1
+  }
   self.windows[base] = image
   Some(image)
 }
@@ -74,11 +83,12 @@ pub fn discover(
   regroup~ : Bool,
 ) -> Discovery {
   let root = entries[0]
-  let reader : Reader = { root, query, windows: {}, visits: {}, }
+  let reader : Reader = { root, query, windows: {}, visits: {}, x87: {}, }
   let image = reader.open(root).unwrap()
   let plan : Discovery = {
     image,
     observed: reader.visits,
+    x87: reader.x87,
     continuation: None,
     neighbor: None,
     leaf: None,

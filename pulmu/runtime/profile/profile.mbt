@@ -28,7 +28,7 @@ pub const LEAF : UInt64 = 1UL << 34
 
 ///|
 /// OPEN packs a 14-bit byte length, two attributes and 16-bit counts
-/// of visits and branch pairs. A 4096-byte page has at most 4096
+/// of visits, branch pairs and x87 sites. A 4096-byte page has at most 4096
 /// distinct starts and at most two observed destinations per start.
 pub const WIDE : UInt64 = 1UL << 14
 
@@ -42,12 +42,14 @@ pub fn header(
   returns : Bool,
   visits : Int32,
   edges : Int32,
+  x87~ : Int32 = 0,
 ) -> UInt64 {
   length.to_uint64() |
   (if wide { WIDE } else { 0UL }) |
   (if returns { RETURNS } else { 0UL }) |
   (visits.to_uint64() << 16) |
-  (edges.to_uint64() << 32)
+  (edges.to_uint64() << 32) |
+  (x87.to_uint64() << 48)
 }
 
 ///|

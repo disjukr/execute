@@ -41,6 +41,33 @@ fn sample(root : UInt64, pc : UInt64, field : Int32) -> UInt64 {
 }
 
 ///|
+test "private discovery opens page-relative x87 evidence after branch pairs" {
+  let hint = @ir.X87_HINT | @ir.X87_WIDE | (3 << 12) | 4
+  let failed = @ir.X87_HINT | @ir.X87_REJECTED | 6
+  fn ask(_root : UInt64, _pc : UInt64, field : Int32) -> UInt64 {
+    match field {
+      @profile.OPEN => @profile.header(8, false, false, 1, 1, x87=2)
+      0 => 0x9090909090909090UL
+      1 => @profile.visit(4, 1)
+      2 => 0UL
+      3 => 0x1004UL
+      4 => hint.to_uint64()
+      5 => failed.to_uint64()
+      _ => abort("unexpected field")
+    }
+  }
+  let plan = discover([0x1000UL], ask, across=false, regroup=false)
+  assert_eq(plan.x87[0x1004UL], hint)
+  assert_eq(plan.x87[0x1006UL], failed)
+  assert_eq(plan.observed[0x1004UL].val, 1)
+  let pair = discover([0x1000UL, 0x2004UL], ask, across=true, regroup=true)
+  pair.x87[0x2004UL] = @ir.X87_REJECTED
+  ignore(pair.neighbor.unwrap()(0x2004UL))
+  assert_eq(pair.x87[0x2004UL], hint | @ir.X87_REJECTED)
+  assert_eq(pair.x87[0x1004UL], hint)
+}
+
+///|
 test "private compilation reconstructs the complete origin and chooses warm starts" {
   let roots = [0x1000UL]
   let d = discover(roots, sample, across=true, regroup=false)

@@ -23,6 +23,16 @@ pub fn observe_branches(across : Bool, regroup : Bool) -> Unit {
   session.input_slot = -1
   session.image = plan.image
   product.observed = Some(plan.observed)
+  // Discovery can populate this map lazily while opening a neighbor.
+  // Explicit hints never override an earlier rejected site.
+  if !plan.image.long_mode {
+    if product.x87 is Some(hints) {
+      for pc, hint in hints {
+        plan.x87[pc] = plan.x87.get(pc).unwrap_or(0) | hint
+      }
+    }
+    product.x87 = Some(plan.x87)
+  }
   product.neighbor = plan.neighbor
   product.leaf = plan.leaf
   product.continuation = plan.continuation
