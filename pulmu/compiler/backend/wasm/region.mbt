@@ -1123,6 +1123,7 @@ pub fn emit(
         edges,
         limit=cycle_limit,
         commit_at_ret=attempt == 21,
+        automatic=cycle,
       ),
       segments,
     )

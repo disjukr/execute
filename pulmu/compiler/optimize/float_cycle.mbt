@@ -284,6 +284,7 @@ pub fn float_cycle(
   edges : Array[@ir.LoopEdge],
   limit~ : Int32 = 1,
   commit_at_ret~ : Bool = false,
+  automatic~ : Bool = false,
 ) -> FloatLeaf? {
   // Change the commit boundary independently of the arithmetic
   // policy. Its fallback must be identical to the ranged cycle.
@@ -318,7 +319,7 @@ pub fn float_cycle(
       returning_cycle(blocks, choices, policy) is Some(plan) {
       return Some(plan)
     }
-    return lift_cycles(blocks, choices, policy)
+    return lift_cycles(blocks, choices, policy, automatic~)
   }
   guard !edges.is_empty() &&
     edges.length() <= blocks.length() &&
@@ -387,7 +388,7 @@ pub fn float_cycle(
     _ => limit.min(3)
   }
   let paths = cycle_routes(blocks, primary, count)
-  lift_cycles(blocks, paths, policy)
+  lift_cycles(blocks, paths, policy, automatic~)
 }
 
 ///|
@@ -453,6 +454,7 @@ fn lift_cycles(
   blocks : Array[@cfg.Block],
   paths : Array[Array[Int32]],
   limit : Int32,
+  automatic~ : Bool,
 ) -> FloatLeaf? {
   let entry = blocks[0].pc
   while !paths.is_empty() {
@@ -474,6 +476,11 @@ fn lift_cycles(
         reuse=limit - 6,
       )
       is Some(plan) {
+      if automatic && limit == 18 {
+        // Keep the forced passes independent for differential replay.
+        // A failed backwards proof retains the original input checks.
+        return Some({ ..plan, limits: g.leaf_bounds(weighted=true), })
+      }
       return Some(plan)
     }
     ignore(paths.pop())

@@ -236,6 +236,33 @@ test "binary32 proof intersects arithmetic uses without narrowing checked divisi
 }
 
 ///|
+test "shared factors use the low exponent slack in both product orders" {
+  let (g, _) = begin_leaf(Map([]), true)
+  let x = g.v.add(Parameter(0))
+  let y = g.v.add(Parameter(1))
+  let z = g.v.add(Parameter(2))
+  for id in [x, y, z] {
+    g.reals[id] = id
+    g.ranges[id] = { unit: -55, top: 24, }
+  }
+  let a = g.arithmetic(@fp.MUL, x, y, None).unwrap()
+  let b = g.arithmetic(@fp.MUL, z, x, None).unwrap()
+  ignore(g.arithmetic(@fp.SUB, a, b, None).unwrap())
+  // Checked products don't consume exponent slack.
+  let guards = []
+  let q = g.arithmetic(@fp.DIV, x, y, Some(guards)).unwrap()
+  ignore(g.arithmetic(@fp.MUL, q, z, Some(guards)).unwrap())
+  assert_eq(guards.length(), 2)
+  let limits = g.leaf_bounds(weighted=true).unwrap()
+  // 2^-48 * 2^-32 inputs have a 2^(-71-55) quantum even
+  // after cancellation. The old symmetric proof is still available.
+  assert_eq(limits[x].0, 0x27800000UL)
+  assert_eq(limits[y].0, 0x2f800000UL)
+  assert_eq(limits[z].0, 0x2f800000UL)
+  assert_eq(g.leaf_bounds().unwrap()[x].0, 0x2b800000UL)
+}
+
+///|
 test "a constant quotient can guard a scaled stack index" {
   // mov eax,7 / xor edx,edx / mov ecx,3 / div ecx / fld [esp+edx*4+8]
   let b = ssa_block(

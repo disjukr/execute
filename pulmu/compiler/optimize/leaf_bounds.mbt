@@ -25,6 +25,7 @@ fn Binary32::product_inputs(
   y : Binary32,
   fixed_x : Bool,
   fixed_y : Bool,
+  preference~ : Int32 = 0,
 ) -> (Binary32, Binary32) {
   let ux = range.unit - output.unit
   let tx = output.top - range.top
@@ -33,7 +34,19 @@ fn Binary32::product_inputs(
   } else if fixed_y {
     (ux, tx)
   } else {
-    (ux / 2, tx / 2)
+    // The same operand can constrain several products, even with
+    // opposite operand orders. Spend the extra low bits on the shared
+    // value. Neither allocation tightens the original input interval.
+    (
+      if preference > 0 {
+        ux
+      } else if preference < 0 {
+        0
+      } else {
+        ux / 2
+      },
+      tx / 2,
+    )
   }
   (
     { unit: x.unit - u, top: x.top + t, },
@@ -46,10 +59,24 @@ fn Binary32::product_inputs(
 /// from each statically proved operation. Constraints from all uses
 /// intersect, even across two arms or through a forwarded stack word.
 /// Checked results retain their own guards and need no smaller inputs.
-fn LeafBuilder::leaf_bounds(g : LeafBuilder) -> Map[Int32, (UInt64, UInt64)]? {
+fn LeafBuilder::leaf_bounds(
+  g : LeafBuilder,
+  weighted~ : Bool = false,
+) -> Map[Int32, (UInt64, UInt64)]? {
   let inputs = Map([])
   for _, id in g.reals {
     inputs[id] = true
+  }
+  let products = FixedArray::make(@ir.SLOTS + g.v.nodes.length(), 0)
+  if weighted {
+    for i, node in g.v.nodes {
+      if node is FloatBinary(FMul, 32, x, y) &&
+        g.ranges.get(@ir.SLOTS + i) is Some(r) &&
+        r.fits_normal() {
+        products[x] += 1
+        products[y] += 1
+      }
+    }
   }
   let needs : Map[Int32, Binary32] = Map([])
   fn require_bound(id : Int32, r : Binary32) -> Bool {
@@ -97,6 +124,7 @@ fn LeafBuilder::leaf_bounds(g : LeafBuilder) -> Map[Int32, (UInt64, UInt64)]? {
             y,
             g.v.nodes[a - @ir.SLOTS] is Literal(_),
             g.v.nodes[b - @ir.SLOTS] is Literal(_),
+            preference=products[a] - products[b],
           )
         } else {
           let r : Binary32 = { unit: output.unit, top: output.top - 1, }
