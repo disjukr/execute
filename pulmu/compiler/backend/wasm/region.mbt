@@ -1858,6 +1858,8 @@ pub fn emit(
   let mut x87_groups = 0
   let mut x87_steps = 0
   let mut single_groups = 0
+  let mut wide_groups = 0
+  let mut wide_steps = 0
   let mut single_steps = 0
   let mut single_reads = 0
   let mut pointer_loops = 0
@@ -2763,6 +2765,7 @@ pub fn emit(
                   x87~,
                   comparison_tail=traced || c.short_access,
                   fixed_cells=baseline_x87,
+                  wide_math=pe32 && !optimize && !traced && c.cells is None,
                 )
             })
             is Some((until, plan)) {
@@ -2783,6 +2786,10 @@ pub fn emit(
             x87_steps += until - i
             single_groups += 1
             single_steps += until - i
+            if plan.wide_arithmetic {
+              wide_groups += 1
+              wide_steps += until - i
+            }
             processed = until
             continue
           }
@@ -3517,6 +3524,8 @@ pub fn emit(
     mark(132, private_records)
     mark(133, private_checks_saved)
     mark(134, private_spans.length())
+    mark(135, wide_groups)
+    mark(136, wide_steps)
     mark(106, c.range_reads)
     mark(107, c.range_scans)
     mark(93, single_groups)

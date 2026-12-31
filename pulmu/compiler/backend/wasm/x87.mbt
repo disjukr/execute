@@ -110,7 +110,7 @@ fn Code::remember_float(
     ((bits * 65537) >> ((-2 * s.height) & 14)) & 65535
   }
   c.float_facts = Some({
-    mode: if s.arithmetic {
+    mode: if s.arithmetic && !double {
       2
     } else {
       prior.mode.max(1)
@@ -657,7 +657,7 @@ fn single_checks(
   optimize : Bool,
   counts : FixedArray[Int32]?,
 ) -> FixedArray[@optimize.SingleCheck]? {
-  guard optimize else { return None }
+  guard optimize && !plan.wide_arithmetic else { return None }
   let checks = plan.normal_checks()
   if counts is Some(stats) {
     for i, v in plan.values {
@@ -692,6 +692,7 @@ fn Code::fp_result(
   prior : (Int32, Int32)?,
   window : FloatWindow?,
   checks : FixedArray[@optimize.SingleCheck]?,
+  strict : Int32?,
 ) -> Unit {
   let typed = checks is Some(row) && row[i] is FloatProduct
   let slot = if typed {
@@ -723,6 +724,9 @@ fn Code::fp_result(
       c.fp_convert(fmt, if loaded { FP_VALUE + i } else { FP_BITS }, double)
     }
     Calculate(op, left, right) => {
+      if double {
+        return c.fp_wide_result(i, op, left, right, strict)
+      }
       c.fp_calculation(op, left, right)
       if typed {
         c.product = Some((i, slot))
@@ -777,9 +781,21 @@ fn Code::fp_result(
 /// Rotate the physical tag bits into the incoming logical order once.
 /// A 3 denotes an empty cell, so both bits must be set for each push
 /// and at least one must be clear for each live input.
-fn Code::fp_guard(c : Code, plan : @optimize.SingleStage) -> Unit {
+fn Code::fp_guard(
+  c : Code,
+  plan : @optimize.SingleStage,
+  wide_math : Bool,
+) -> Unit {
   let prior = c.float_facts.unwrap_or(unknown_float)
-  if prior.mode < 1 + plan.arithmetic.to_int() {
+  if wide_math {
+    // PC=10 or 11, RC=nearest, all exceptions masked. The single
+    // precision guard also requires sticky PE and cannot be reused.
+    c.value(@ir.FCW)
+    c.lit(0xe3fUL)
+    c.op(0x83)
+    c.lit(0x23fUL)
+    c.raw(b"\x52\x0d\x00")
+  } else if prior.mode < 1 + plan.arithmetic.to_int() {
     if @ir.x87_observation() {
       c.fp_reason(1)
     }
@@ -1096,11 +1112,12 @@ fn Code::fp_commit(
   address : Int32?,
   double : Bool,
 ) -> Unit {
-  if !(stage.exit is Test(_, _, false)) {
+  if !(stage.exit is Test(_, _, false)) &&
+    !(double && stage.exit is Write(_, @fp.F32, _)) {
     c.value(@ir.FSW)
     c.lit(0xfdffUL)
     c.op(0x83)
-    if stage.exit is Rounded(result, op, left, right) {
+    if !double && stage.exit is Rounded(result, op, left, right) {
       c.fp_increment(result, op, left, right)
       c.op(0x84)
     } else if stage.exit is Write(_, @fp.I16 | @fp.I32 | @fp.I64, id) {
@@ -1328,7 +1345,7 @@ fn Code::fp_expression(
   // A preceding fragment's single-page proof describes its own IR
   // pointers. A split repair must validate both pages of each operand.
   c.single_page = None
-  let double = plan.double_transfers()
+  let double = plan.wide_arithmetic || plan.double_transfers()
   let mut shared_reads = 0
   let mut dead = 0
   c.held = false
@@ -1337,11 +1354,25 @@ fn Code::fp_expression(
   let saved = FP_VALUE + plan.values.length()
   let changed = saved + 1
   c.raw(b"\x02\x40\x02\x40")
-  c.fp_guard(plan.stages[last])
+  c.fp_guard(plan.stages[last], plan.wide_arithmetic)
+  let strict = if plan.wide_arithmetic &&
+    !(plan.stages[last].exit is Rounded(_, _, _, _)) {
+    let flag = c.slot(changed + 1)
+    c.value(@ir.FCW)
+    c.lit(0x100UL)
+    c.op(0x83)
+    c.value(@ir.FSW)
+    c.raw(b"\x42\x20\x83\x50\xad\x84")
+    c.set(flag)
+    Some(flag)
+  } else {
+    None
+  }
+  let pointer = changed + 1 + (strict is Some(_)).to_int()
   let window = if prune_stores {
     None
   } else {
-    c.fp_window(plan, changed + 1, copies)
+    c.fp_window(plan, pointer, copies)
   }
   if window is Some(w) {
     shared_reads += w.saved_reads
@@ -1360,7 +1391,6 @@ fn Code::fp_expression(
     } else {
       None
     }
-    let pointer = changed + 1
     let pairs = if window is Some(_) {
       None
     } else {
@@ -1425,7 +1455,7 @@ fn Code::fp_expression(
         shared_reads += span.loads.length() - 1
         loaded = c.fp_read_span(step, id, span, plan.values)
       }
-      c.fp_result(i, v, i <= loaded, double, prior, window, checks)
+      c.fp_result(i, v, i <= loaded, double, prior, window, checks, strict)
       if v is Memory(_, _, _) {
         memory = Some(FP_ADDRESS)
       }
@@ -1457,6 +1487,8 @@ fn Code::fp_expression(
           }
           let trunc = stage.last.x87 is Some((Store(_, _, true), _))
           c.fp_integer(id, fmt, trunc)
+        } else if fmt == @fp.F32 && plan.wide_arithmetic {
+          c.fp_wide_store(id)
         } else if fmt == @fp.F64 && !double {
           c.fp_number(id)
           c.raw(b"\xbb\xbd")
@@ -1465,6 +1497,9 @@ fn Code::fp_expression(
         }
         c.set(c.slot(FP_BITS))
         c.fp_memory(stage.last, addr, fmt, true, overwritten~, window~)
+        if plan.wide_arithmetic && fmt == @fp.F32 {
+          c.fp_wide_status(id)
+        }
         memory = Some(FP_ADDRESS)
       }
       Test(left, right, integer) => {

@@ -25,6 +25,7 @@ pub(all) enum SingleExit {
 pub(all) struct SingleExpression {
   values : Array[SingleValue]
   stages : Array[SingleStage]
+  wide_arithmetic : Bool
   status_before_pop : Bool
 }
 
@@ -323,6 +324,7 @@ pub fn single_x87(
   x87~ : Map[UInt64, Int32]? = None,
   comparison_tail~ : Bool = false,
   fixed_cells~ : Bool = false,
+  wide_math~ : Bool = false,
 ) -> (Int32, SingleExpression)? {
   guard first >= 0 && first < parts.length() else { return None }
   let start = parts[first].start
@@ -349,7 +351,14 @@ pub fn single_x87(
   let mut pending = None
   let mut wide = false
   let mut constant = None
-  let width = 12
+  // A wide run can keep intermediate values in binary64 through
+  // its stores. Avoid splitting a longer expression at a point where
+  // an inexact arithmetic instruction would have to publish C1.
+  let use_wide = wide_math &&
+    x87 is Some(table) &&
+    table.get(steps[start].pc) is Some(mode) &&
+    (mode & @ir.X87_WIDE) != 0
+  let width = if use_wide { 24 } else { 12 }
   let limit = first + width
   let mut cut : ComparisonCut? = None
   // Inspect at most one more group, even in an unbroken run without
@@ -417,7 +426,7 @@ pub fn single_x87(
       }
       Arithmetic(kind, dst, arg, reverse, pop) if kind
         is (@fp.ADD | @fp.SUB | @fp.MUL | @fp.DIV | @fp.SQRT) => {
-        if wide {
+        if wide && !use_wide {
           break
         }
         let a = s.read(dst)
@@ -450,6 +459,11 @@ pub fn single_x87(
       Store(Real(_, fmt), pop, _) if fmt
         is (@fp.F32 | @fp.F64 | @fp.I16 | @fp.I32 | @fp.I64) => {
         let addr = data_address(step)
+        // The integer conversion currently consumes a binary32 value.
+        // Transfer-only groups can still use their ordinary input guard.
+        if use_wide && s.arithmetic && fmt is (@fp.I16 | @fp.I32 | @fp.I64) {
+          break
+        }
         let v = s.read(0)
         guard v >= 0 && addr >= 0 else { break }
         if pop && !s.pop_value() {
@@ -537,14 +551,24 @@ pub fn single_x87(
     return Some(
       (
         first + end.count,
-        { values: s.values, stages, status_before_pop: true, },
+        {
+          values: s.values,
+          stages,
+          wide_arithmetic: use_wide && last.arithmetic,
+          status_before_pop: true,
+        },
       ),
     )
   }
   Some(
     (
       first + last.count,
-      { values: s.values, stages, status_before_pop: false, },
+      {
+        values: s.values,
+        stages,
+        wide_arithmetic: use_wide && last.arithmetic,
+        status_before_pop: false,
+      },
     ),
   )
 }
