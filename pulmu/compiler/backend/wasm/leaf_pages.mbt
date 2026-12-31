@@ -103,12 +103,11 @@ fn Code::span_probe(
   resident~ : Bool = false,
 ) -> Unit {
   let width = span.high - span.low
-  if resident &&
-    c.low_index() &&
-    span.narrow &&
-    (span.rights == 1 || span.rights == 3) {
+  if resident && c.low_index() && span.narrow && span.rights is (1 | 2 | 3) {
     // MOVE_ADDRESS has already wrapped at 32 bits. This route
     // also computes the stripe when the reader isn't exclusive.
+    // A resident RW page covers a write-only output buffer. On a
+    // miss the permission tag must still include the write bit.
     c.array_probe(width, span.rights, word, cache~, fail~, resident=true)
   } else if c.low_index() && span.narrow {
     c.raw(b"\x02\x7e\x02\x40")
