@@ -2149,6 +2149,8 @@ export class PagedCpu {
         if (delivery) {
           // Only a proven additional pass earns incremental credit.
           quote.gain+=delivery.extra;
+          quote.extra=delivery.extra;
+          quote.selection=result.selection;
           quote.priced=true;
           if (internal && !(quote.gain*remaining*1e-6>setup+result.wasmBytes*1e-6)) return;
         }
@@ -2159,7 +2161,7 @@ export class PagedCpu {
           return;
         }
         const source = current(head);
-        proposal = {source,shape,a,b,ends:quote.ends,gain:quote.gain,bytes:result.wasmBytes,
+        proposal = {source,shape,a,b,ends:quote.ends,gain:quote.gain,extra:quote.extra,bytes:result.wasmBytes,
           replaced:displaced.length!==0 || source.rejectedPeer!==undefined};
       }
       // An overlapping promotion has just paid for each additional

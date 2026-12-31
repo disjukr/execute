@@ -340,6 +340,30 @@ export function bypassedSteps(old,next) {
   if (omitted) return {total,omitted};
 }
 
+// Only the part of the new pass that was not already running earns
+// extra credit. The public head of a closed loop can remain live even
+// when the new rotation now executes some of its blocks privately.
+// Use the smaller estimate for the common instruction prefixes. Never
+// debit an unrelated pass or assume that a planned pass was applied.
+export function rotationCost(old,next) {
+  const lost=bypassedSteps(old.shape,next.shape);
+  if (!lost) return;
+  const cost={...lost,bypassNs:old.gain*lost.omitted/lost.total};
+  const pass=old.selection?.applied;
+  if (!pass || pass!==next.selection?.applied || !(old.extra>0 && next.extra>0)) return cost;
+  const counts=new Map(old.shape.blocks.map(b=>[b.pc,b.steps]));
+  let common=0,total=0;
+  for (const {pc,steps} of next.shape.blocks) {
+    common+=Math.min(steps,counts.get(pc) ?? 0);
+    total+=steps;
+  }
+  if (common) {
+    cost.common=common;
+    cost.overlapNs=Math.min(old.extra*common/lost.total,next.extra*common/total);
+  }
+  return cost;
+}
+
 // A new head can subsume an already installed prefix at the other
 // end of the crossing. Keep unrelated branches and other loops intact.
 // Lowering cost, lost work during delivery, expected exits, and growth
@@ -356,8 +380,8 @@ export function replacePath(quote,remaining,setupMs,bytes) {
         return;
       // Several rotations can describe the same work. Debit the
       // largest lost share even though its public binding survives.
-      const loss=quote.priced && bypassedSteps(old.shape,quote.shape);
-      if (loss) bypass=Math.max(bypass,old.gain*loss.omitted/loss.total);
+      const cost=quote.priced && rotationCost(old,quote);
+      if (cost) bypass=Math.max(bypass,cost.bypassNs+(cost.overlapNs ?? 0));
       continue;
     }
     if (old.shape.closed && !quote.shape.closed) return;

@@ -3,7 +3,7 @@
 import {existsSync,readFileSync} from "node:fs";
 import {join} from "node:path";
 import {pathToFileURL} from "node:url";
-import {bypassedSteps} from "../../pulmu/tier2/promotion/candidates.mjs";
+import {rotationCost} from "../../pulmu/tier2/promotion/candidates.mjs";
 
 const id=row=>row.thread+"/"+row.pc;
 const binding=row=>row.thread+"/"+row.instance;
@@ -255,12 +255,12 @@ export function rotations(entries) {
     if (!byThread.has(thread)) byThread.set(thread,new Map());
     const prior=byThread.get(thread);
     const blocks=t.blocks.map(([pc,steps])=>({pc,steps}));
-    const next={closed:true,head:pc,blocks,labels:new Set(blocks.map(b=>b.pc)),bodyId,quote:t.quote};
-    for (const label of next.labels) {
+    const shape={closed:true,head:pc,blocks,labels:new Set(blocks.map(b=>b.pc))};
+    const next={shape,bodyId,gain:t.quote.gainNs,extra:t.quote.extra,selection:t.selection};
+    for (const label of shape.labels) {
       const old=prior.get(label);
-      const loss=old && bypassedSteps(old,next);
-      if (loss) rows.push({thread,prior:label,pc,priorBody:old.bodyId,bodyId,...loss,
-        bypassNs:old.quote.gainNs*loss.omitted/loss.total,gainNs:t.quote.gainNs});
+      const cost=old && rotationCost(old,next);
+      if (cost) rows.push({thread,prior:label,pc,priorBody:old.bodyId,bodyId,...cost,gainNs:next.gain});
     }
     prior.set(pc,next);
   }

@@ -12,6 +12,19 @@ test("rotation estimates follow install time, thread and decoded step counts",()
     {thread:"a",prior:"20",pc:"10",priorBody:4,bodyId:5,total:10,omitted:7,bypassNs:35,gainNs:50}]);
 });
 
+test("rotations charge shared prefixes only with delivered pass credit",()=>{
+  const row=(pc,bodyId,blocks,extra)=>({thread:"a",pc,bodyId,pathTiming:{
+    installedMs:bodyId,blocks,closed:true,selection:{applied:"feasible"},
+    quote:{gainNs:100,extra,expectedExtraNs:90}}});
+  const first=row("1",1,[["1",1],["2",1],["3",8]],40);
+  const second=row("2",2,[["2",4],["1",2],["4",2]],80);
+  const cost={thread:"a",prior:"1",pc:"2",priorBody:1,bodyId:2,total:10,omitted:8,
+    bypassNs:80,gainNs:100};
+  assert.deepEqual(rotations([first,second]),[{...cost,common:2,overlapNs:8}]);
+  second.pathTiming.quote.extra=0;
+  assert.deepEqual(rotations([first,second]),[cost]);
+});
+
 const common={thread:"one",tier:"tier1",image:"program",calls:10,retired:60};
 test("tail excludes the most expensive entries of both tiers before classifying",()=>{
   const rows=Array.from({length:100},(_,i)=>({...common,pc:String(i),samples:10,
