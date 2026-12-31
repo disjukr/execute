@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import test from "node:test";
 import assert from "node:assert/strict";
-import {audit,installations,observedBlocks,promotionStage,rotations,traffic} from "./audit-tier1.mjs";
+import {audit,installations,observedBlocks,promotionStage,rotations,traffic,unlinkedWork} from "./audit-tier1.mjs";
 
 test("rotation estimates follow install time, thread and decoded step counts",()=>{
   const row=(thread,pc,installedMs,blocks)=>({thread,pc,bodyId:installedMs,
@@ -91,6 +91,21 @@ test("one advice record per block is weighted by interval visits across pages",(
   assert.deepEqual(observedBlocks(costs,{end:{promotions:[row]}}),{
     blocks:1,visits:10,steps:30,checks:30,writers:10,branches:0,cycles:10,mixed:{address:10}});
   assert.throws(()=>observedBlocks(costs,{end:{promotions:[row,row]}}),/Duplicate/);
+});
+
+test("unlinked blocks use interval visits once per body, even across several public PCs",()=>{
+  const first={thread:"x",instance:4,pc:"4",bodyId:7,retired:"30"};
+  const second={...first,instance:5,pc:"88",retired:"13"};
+  const row={...first,retired:"67",unlinkedBlocks:[["8200",4,100,-1,0]]};
+  const trace={start:{promotions:[first]},end:{promotions:[row,second]}};
+  const block={thread:"x",body:7,pc:"8200",size:4,visits:10};
+  const costs={blocks:[block,{...block,thread:"y"},{...block,body:8},{...block,pc:"4",size:1}]};
+  assert.deepEqual(unlinkedWork(costs,trace),{bodies:1,visits:10,steps:40,top:[
+    {thread:"x",body:7,entries:2,head:{pc:"4",retired:37},retired:50,visits:10,steps:40,localSteps:10,
+      blocks:[{pc:"8200",size:4,visits:10}]}]});
+  assert.equal(unlinkedWork(costs,{...trace,end:{promotions:[first]}}),undefined);
+  trace.end.promotions.push(row);
+  assert.throws(()=>unlinkedWork(costs,trace),/Duplicate/);
 });
 
 test("aggregate transfer counters exclude high water marks",()=>{

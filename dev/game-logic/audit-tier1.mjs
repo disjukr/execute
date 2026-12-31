@@ -135,6 +135,44 @@ export function observedBlocks(costs,trace) {
   return result;
 }
 
+// A single binding can include blocks on another page, without a
+// dispatcher crossing or a timed entry there. These are completed
+// block counts for the entire body. Never reassign entry times.
+export function unlinkedWork(costs,{start,end}) {
+  const bodies=new Map(),prior=new Map(start.promotions?.map(e=>[binding(e),e]));
+  const key=(thread,body)=>thread+"/"+body;
+  for (const e of end.promotions) {
+    if (!e.unlinkedBlocks?.length) continue;
+    const id=key(e.thread,e.bodyId);
+    const pcs=new Set(e.unlinkedBlocks.map(b=>b[0]));
+    if (bodies.has(id) || pcs.size!==e.unlinkedBlocks.length) throw Error("Duplicate unlinked block");
+    bodies.set(id,{thread:e.thread,body:e.bodyId,pcs,entries:0,retired:0,
+      visits:0,steps:0,localSteps:0,blocks:[]});
+  }
+  if (!bodies.size) return;
+  for (const e of end.promotions) {
+    const row=bodies.get(key(e.thread,e.bodyId));
+    if (!row) continue;
+    const retired=delta(e,prior.get(binding(e)),"retired");
+    if (!retired) continue;
+    row.entries++;
+    row.retired+=retired;
+    if (retired>(row.head?.retired??0)) row.head={pc:e.pc,retired};
+  }
+  for (const {thread,body,pc,size,visits} of costs.blocks) {
+    const row=bodies.get(key(thread,body));
+    if (!row) continue;
+    if (row.pcs.has(pc)) {
+      row.visits+=visits;
+      row.steps+=visits*size;
+      row.blocks.push({pc,size,visits});
+    } else row.localSteps+=visits*size;
+  }
+  const active=[...bodies.values()].filter(b=>b.visits).sort((a,b)=>b.steps-a.steps);
+  return {bodies:active.length,steps:sum(active,"steps"),visits:sum(active,"visits"),
+    top:active.slice(0,15).map(({pcs,...rest})=>rest)};
+}
+
 function layout(parts) {
   const known=parts.filter(e=>e.slots!==undefined);
   const calls=sum(known,"calls"),slots=known.reduce((s,e)=>s+e.calls*e.slots,0);
@@ -200,7 +238,7 @@ export function audit(costs,trace) {
   const rows=costs.entries.toSorted((a,b)=>b.estimatedMs-a.estimatedMs);
   const bindings=trace && installations(costs,trace);
   return {all:summary(rows,bindings),after100:summary(rows.slice(100),bindings),
-    ...(trace && costs.blocks && {advice:observedBlocks(costs,trace)})};
+    ...(trace && costs.blocks && {advice:observedBlocks(costs,trace),unlinked:unlinkedWork(costs,trace)})};
 }
 
 // Post-run snapshots do not establish that an earlier binding was
