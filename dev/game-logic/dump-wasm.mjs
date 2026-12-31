@@ -151,7 +151,7 @@ for(const [name,id,lengths] of [["plane","022",[58,79]],["triangle","020",[58,11
     const result=name==="field"?benchCalls(mod,sample,{...timed,mode:"shared",caller:0xeeb77an,target:0xee7830n,consumer:0xeeb7ban,via:0xeeb790n,shareWith:0xeeb650n,control:calculation(name),save:emit,inspect:verifyChannels}):
       lengths?benchCycles(mod,sample,{...(name==="scan"?timed:options),groups:name==="scan"?undefined:groups,lengths,mode:name==="scan"?"shared":"exclusive",limit:128,extra:calculation(name),inspect:name==="scan"?verifyScan:undefined,
       save:rows=>Object.entries(rows).forEach(([key,bytes])=>emit(key,bytes))}):
-      benchCalls(mod,sample,{...options,mode:"shared",caller:0x9c079dn,target:0x569980n,consumer:0x9c07afn,control:calculation(name),save:emit});
+      benchCalls(mod,sample,{...options,mode:"shared",abi:"adaptive",caller:0x9c079dn,target:0x569980n,consumer:0x9c07afn,control:calculation(name),save:emit});
     const pages=lengths?result.tier1.map(t=>seen.get(t.sha256)):[...seen.values()];
     pages.forEach((bytes,i)=>emit("tier1-"+(i+1),bytes));
     if(name==="field"||name==="scan"){

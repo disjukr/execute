@@ -14,8 +14,11 @@ const {cases}=data;
 if(process.argv.includes("--auto")){
   const audit=JSON.parse(readFileSync("build/a01-auto-exclusive.json"));
   assert.equal(audit.compiler,data.compiler);
-  for(const {name,timed} of audit.rows){
+  for(const {name,input,timed} of audit.rows){
     const group=cases[name];
+    assert.equal(createHash("sha256").update(readFileSync("build/tiers/"+group.recording+".json")).digest("hex"),input);
+    assert.equal(group.trips,timed.trips);
+    assert.equal(group.modules[name].sha256,timed.gap.sha256);
     assert.equal(group.modules.tier2.sha256,timed.tier2.sha256);
     const {bytes,sha256,selection}=timed.candidate.tier2;
     const file=name+"-auto";
