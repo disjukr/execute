@@ -1189,6 +1189,7 @@ export class PagedCpu {
       this.#engine.markJit(base, start, run, threshold, entry.tier, packed, !!entry.blocks,
         layout?.labels?.get(offset) ?? 0, !!entry.polls);
       const sample = this.#note(start, entry.tier, artifact.cache, run, artifact.wasmBytes, layout);
+      if (sample && artifact.repair) sample.repair = artifact.repair;
       if (sample?.body && entry.completions) sample.body.completions = entry.completions;
     }
     this.#options.onInstall?.({ base, tier: artifact.tier, starts: artifact.starts, ms: performance.now() - begin });
@@ -2932,7 +2933,15 @@ export class PagedCpu {
     const compileMs = performance.now() - begin;
     this.#recordCost(compileMs, starts.length);
     for (const start of starts) region.entries.delete(start);
-    this.#install(base, region, { module, starts: starts.map(start => Number(start - base)), tier: 1,
+    // One entry can fail on behalf of an interior expression. Keep
+    // the reason on this specific replacement, even if another module
+    // later reuses the same PC. Never retain the old body in a trace.
+    const repair = this.#samples && {
+      reason:expression !== undefined ? "x87" : split ? "split" : "guard",
+      fromTier:entry.tier, owner:pc.toString(), failures:record.count,
+      ...(expression !== undefined && {resume:expression.toString()}),
+    };
+    this.#install(base, region, { module, starts: starts.map(start => Number(start - base)), tier: 1, repair,
       cache: "repair", compileMs, wasmBytes:bytes.length, splitRepair, deopt:numeric && !splitRepair,
       rank: split && entry.rank === 1 ? undefined : entry.rank });
     if (retry) {
