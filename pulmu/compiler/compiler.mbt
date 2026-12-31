@@ -767,6 +767,11 @@ pub fn compile(
       },
       call_state~,
       cycle_limit~,
+      cycle_pages=if private_path && requested {
+        Some(region_pages)
+      } else {
+        None
+      },
       function_pages=if private_path &&
         (path_kind & 67108864) != 0 &&
         ((path_kind >> 27) & 3) != 2 {

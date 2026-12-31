@@ -889,6 +889,7 @@ pub fn emit(
   count_passes~ : Bool = false,
   loop_bodies~ : Int32 = 0,
   float_functions~ : Int32 = 0,
+  cycle_pages~ : Map[UInt64, @ir.Image]? = None,
   function_pages~ : Map[UInt64, @ir.Image]? = None,
   call_state~ : Int32 = 0,
   cycle_limit~ : Int32 = 1,
@@ -1169,16 +1170,25 @@ pub fn emit(
     series is None &&
     (segments & @optimize.CS_LIMIT_GUARD) != 0 &&
     loop_edges is Some(edges) {
-    (
-      @optimize.float_cycle(
-        blocks,
-        edges,
-        limit=cycle_limit,
-        commit_at_ret=attempt == 21,
-        automatic=cycle,
-      ),
-      segments,
-    )
+    if attempt == 18 &&
+      edges.is_empty() &&
+      cycle_pages is Some(pages) &&
+      cycle_callee(blocks, pages) is Some((complete, mask)) &&
+      @optimize.float_cycle(complete, edges, limit=cycle_limit, automatic=true)
+      is Some(plan) {
+      (Some(plan), segments | mask)
+    } else {
+      (
+        @optimize.float_cycle(
+          blocks,
+          edges,
+          limit=cycle_limit,
+          commit_at_ret=attempt == 21,
+          automatic=cycle,
+        ),
+        segments,
+      )
+    }
   } else if try_leaf &&
     !mapped &&
     !batch &&
