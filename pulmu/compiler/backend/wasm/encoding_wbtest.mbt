@@ -246,6 +246,51 @@ test "frame placement excludes PC and values written on a self edge" {
 }
 
 ///|
+test "unprofiled PE32 frame placement counts active entries and protects a self edge" {
+  // MOV EAX,ECX on the common entries. MOV EDI,EBX occurs at just
+  // two labels. MOV ESI,EDX on the last label can repeat in place.
+  let image = @ir.Image::new(
+    b"\x89\xc8\x89\xc8\x89\xc8\x89\xc8\x89\xc8\x89\xc8\x89\xc8\x89\xc8\x89\xc8\x89\xdf\x89\xdf\x89\xd6\xeb\xfc\x90",
+    0UL,
+    long_mode=false,
+  )
+  let blocks : Array[@cfg.Block] = Array::makei(12, i => {
+    let pc = (i * 2).to_uint64()
+    let steps = [image.step(pc)]
+    if i == 11 {
+      steps.push(image.step(24UL))
+    }
+    {
+      pc,
+      root: true,
+      steps,
+      successors: if i == 11 {
+        [pc]
+      } else {
+        [pc + 2UL]
+      },
+    }
+  })
+  let c = Code::new()
+  let dirty = c.plan_slots(blocks, sparse=true, profile=None, baseline32=true)
+  assert_eq(dirty[7], 2)
+  assert_eq(dirty[3], 0)
+  assert_true(c.in_frame(3) && c.in_frame(7))
+  for slot in [0, 1, 2, 6, @ir.PC] {
+    assert_false(c.in_frame(slot))
+  }
+  let plain = Code::new()
+  ignore(plain.plan_slots(blocks, sparse=true, profile=None))
+  assert_false(plain.in_frame(3) || plain.in_frame(7))
+  for i in 0..<9 {
+    blocks[i] = { ..blocks[i], steps: [image.step(26UL)], }
+  }
+  let padded = Code::new()
+  ignore(padded.plan_slots(blocks, sparse=true, profile=None, baseline32=true))
+  assert_false(padded.in_frame(3) || padded.in_frame(7))
+}
+
+///|
 test "profiled frame placement changes cold inputs without hiding dirty registers" {
   let image = @ir.Image::new(
     b"\x48\x89\xd1\x48\x89\xd1\x48\x89\xde\xeb\xfb\x90", 0UL,

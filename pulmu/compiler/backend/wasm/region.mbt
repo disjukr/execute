@@ -872,10 +872,59 @@ fn Code::guard_segments(
 }
 
 ///|
+/// Large PE32 baselines collect unrelated public entries. With no
+/// measured visits yet, keep a slot in the frame when even two direct
+/// accesses per mention would be cheaper than one per active block.
+/// A self loop can repeat a use arbitrarily often. Trap-only labels
+/// and NOP padding cannot make the remaining slots look colder.
+fn baseline_slots32(
+  blocks : Array[@cfg.Block],
+  writes : FixedArray[Int32],
+) -> FixedArray[Int32] {
+  let hits = FixedArray::make(@ir.SLOTS, 0)
+  let mut active = 0
+  for block in blocks {
+    let cost = if block.successors.contains(block.pc) {
+      blocks.length()
+    } else {
+      1
+    }
+    let mut touched = false
+    fn visit(slot : Int32) -> Unit {
+      if slot >= 0 && slot < @ir.SLOTS && slot != @ir.PC {
+        touched = true
+        hits[slot] += cost
+      }
+    }
+    for step in block.steps {
+      step.each_input(visit)
+      for (slot, _) in step.writes {
+        visit(slot)
+      }
+    }
+    active += touched.to_int()
+  }
+  guard active >= 8 else { return writes }
+  // Leave the shared arithmetic flag bank to the flag analysis.
+  // Reuse scratch space and retain the independent dirty set.
+  for slot in 0..<@ir.SLOTS {
+    hits[slot] = if (slot < 8 || slot > @ir.OF) &&
+      hits[slot] > 0 &&
+      hits[slot] * 2 < active {
+      FRAME_WRITE_LIMIT
+    } else {
+      writes[slot]
+    }
+  }
+  hits
+}
+
+///|
 fn Code::plan_slots(
   c : Code,
   blocks : Array[@cfg.Block],
   sparse~ : Bool,
+  baseline32~ : Bool = false,
   profile~ : Map[UInt64, @ir.BlockWeight]?,
 ) -> FixedArray[Int32] {
   let writes = FixedArray::make(@ir.SLOTS, 0)
@@ -895,6 +944,8 @@ fn Code::plan_slots(
     c.sparse = Some(
       match profile {
         Some(rows) => profiled_slots(blocks, writes, rows)
+        None if baseline32 && blocks.length() >= 12 =>
+          baseline_slots32(blocks, writes)
         None => writes
       },
     )
@@ -1539,6 +1590,7 @@ pub fn emit(
   }
   let dirty = c.plan_slots(
     blocks,
+    baseline32=pe32 && !optimize,
     profile=weights,
     sparse=!traced &&
       short_access &&
