@@ -108,6 +108,58 @@ fn Code::flag_values(
 }
 
 ///|
+/// Both a completed code-aliasing store and a failed next operand
+/// arrive here. At either exit the same prefix has committed.
+fn Code::retire_prefix(
+  c : Code,
+  plan : @optimize.Prefix32,
+  pc : UInt64,
+  depth : Int32,
+) -> Unit {
+  c.raw(b"\x0c\x01\x0b")
+  c.address(pc)
+  c.set(VALUE + @ir.PC)
+  c.retire(plan.count)
+  c.with_index(0x0c, if plan.pending { 1 } else { depth + 1 })
+  c.op(0x0b)
+  if plan.restore is Some(program) {
+    // This cold expression has its own SSA numbering. Only frozen
+    // operands reach it, before the next definition can replace them.
+    let constants = c.constants
+    let stack = c.stack
+    c.constants = None
+    c.stack = None
+    c.raw(b"\x0c\x01\x0b")
+    c.flag_values(program, FLAG_COPY)
+    c.with_index(0x0c, depth + 1)
+    c.op(0x0b)
+    c.constants = constants
+    c.stack = stack
+  }
+}
+
+///|
+fn Code::begin_prefix(
+  c : Code,
+  plan : @optimize.Prefix32,
+  s : @ir.Step,
+) -> Unit {
+  let writes = match plan.flags {
+    Some(flags) => {
+      for i, id in flags.capture {
+        c.value(id)
+        c.set(FLAG_COPY + i)
+      }
+      c.raw(b"\x02\x40\x02\x40")
+      flags.live
+    }
+    None => s.writes
+  }
+  c.assign(writes.filter(w => w.0 != @ir.PC))
+  c.raw(b"\x02\x40\x02\x40")
+}
+
+///|
 /// Keep the actual PC for faults and side exits. A proved Jcc can use
 /// its live predicate instead of comparing two relocated addresses.
 fn Code::compare_pc(

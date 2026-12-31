@@ -47,6 +47,7 @@ fn Code::step(
   cycle~ : @optimize.Cycle? = None,
   flags~ : @optimize.ExitFlags? = None,
   deferred~ : @optimize.DeferredFlags? = None,
+  prefix~ : @optimize.Prefix32? = None,
   widths~ : @optimize.WordPlan? = None,
   returned~ : Bool = false,
   stack_word~ : @optimize.SavedWord? = None,
@@ -57,6 +58,8 @@ fn Code::step(
   span~ : (Int32, Int32)? = None,
   looping~ : Bool = false,
 ) -> Unit {
+  let outer = depth
+  let depth = if prefix is Some(p) && p.count > 0 { 0 } else { outer }
   if self.float_facts is Some(state) {
     // A scalar x87 operation, MMX or a state save may read the raw
     // exponent, or write just one half of a register pair.
@@ -133,7 +136,11 @@ fn Code::step(
     (Some(plan), _, _) => Some(plan.early)
     (_, Some(plan), _) => Some(plan.early)
     (_, _, Some(plan)) => Some(plan.early)
-    _ => None
+    _ =>
+      match prefix {
+        Some({ flags: Some(plan), .. }) => Some(plan.early)
+        _ => None
+      }
   }
   if cursor is Some(plan) {
     i = self.range_read(step, plan, depth)
@@ -570,6 +577,13 @@ fn Code::step(
     }
   }
   self.held = false
+  let count = if prefix is Some(p) && p.count > 0 {
+    self.retire_prefix(p, step.pc, outer)
+    count + p.count
+  } else {
+    count
+  }
+  let depth = outer
   if cycle is Some(plan) {
     // Only skip exit values if a full, non-faulting iteration follows.
     // The committed PC of a back edge is already the loop header.
@@ -599,7 +613,10 @@ fn Code::step(
     self.raw(b"\x0c\x01\x0b\x0b")
     self.exit_values(step, plan.early, depth)
   }
-  if flags is Some(plan) {
+  let postpone = prefix is Some({ defer_pc: true, .. })
+  if prefix is Some(p) && p.defer_pc {
+    self.begin_prefix(p, step)
+  } else if flags is Some(plan) {
     // Keep direct register copies live across the optional flag writes.
     self.push_values(plan.live)
     self.get(FUEL)
@@ -628,7 +645,9 @@ fn Code::step(
   } else {
     self.assign(step.writes)
   }
-  self.retire(count)
+  if !postpone {
+    self.retire(count)
+  }
   self.constants = None
   self.stack = None
   if self.typed is Some(temps) {
@@ -653,7 +672,7 @@ fn Code::step(
         self.release()
       }
     }
-    self.check_alias(depth)
+    self.check_alias(if postpone { 0 } else { depth })
   }
 }
 
@@ -1700,7 +1719,21 @@ pub fn emit(
         None => None
       }
   }
-  if private_flags is Some(_) ||
+  let lazy_inputs = pe32 &&
+    short_access &&
+    !optimize &&
+    !traced &&
+    outline &&
+    !mapped &&
+    parameters == 0 &&
+    series is None &&
+    call_group is None &&
+    blocks.length() >= 2 &&
+    region is None &&
+    !c.in_frame(@ir.PF) &&
+    @optimize.no_input_flags32(blocks)
+  if lazy_inputs ||
+    private_flags is Some(_) ||
     (
       region is Some(plan) &&
       (
@@ -1928,6 +1961,8 @@ pub fn emit(
   let mut skipped_arrays = 0
   let mut vector_reductions = 0
   let mut loop_packs = 0
+  let mut later_pc = 0
+  let mut later_flags = 0
   let mut record_paths = 0
   let mut record_blocks = 0
   let mut record_calls = 0
@@ -2724,6 +2759,32 @@ pub fn emit(
       } else {
         enclosing_stack
       }
+      let prefixes = if pe32 &&
+        short_access &&
+        !optimize &&
+        !traced &&
+        outline &&
+        !mapped &&
+        !cycle &&
+        !c.batch &&
+        parameters == 0 &&
+        series is None &&
+        call_group is None &&
+        block.steps.length() >= 3 &&
+        region is None &&
+        block.steps.all(s => s.x87 is None && !(s.writes is [(@ir.FIP, _), ..])) &&
+        compare is None &&
+        search is None &&
+        motion is None &&
+        combined is None &&
+        record is None &&
+        known is None &&
+        body is None &&
+        repeated is None {
+        @optimize.prefixes32(parts)
+      } else {
+        None
+      }
       for i, fragment in parts {
         if i < processed {
           continue
@@ -2950,10 +3011,16 @@ pub fn emit(
         } else {
           None
         }
+        let prefix = prefixes.map(ps => ps[i])
+        if prefix is Some(p) {
+          later_pc += p.defer_pc.to_int()
+          later_flags += (p.flags is Some(_)).to_int()
+        }
         c.step(
           fragment.step,
           depth,
           count,
+          prefix~,
           // The range already missed. Let the ordinary move helper
           // decide each individual operand on this path.
           inline_moves=!private_miss,
@@ -3383,8 +3450,8 @@ pub fn emit(
     }
     mark(102, cold)
   }
-  let untouched = c.recipes is Some(_) &&
-    region is Some({ input_flags: false, .. })
+  let untouched = lazy_inputs ||
+    (c.recipes is Some(_) && region is Some({ input_flags: false, .. }))
   let repair = match call_group {
     Some(group) => c.flag_helper(group)
     None => None
@@ -3542,6 +3609,9 @@ pub fn emit(
     mark(134, private_spans.length())
     mark(135, wide_groups)
     mark(136, wide_steps)
+    mark(137, later_pc)
+    mark(138, later_flags)
+    mark(139, lazy_inputs.to_int())
     mark(106, c.range_reads)
     mark(107, c.range_scans)
     mark(93, single_groups)

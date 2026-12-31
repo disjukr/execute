@@ -186,6 +186,154 @@ fn delayed_flags(
 }
 
 ///|
+/// A prefix can retire together only after a block-wide budget check.
+/// Each side exit still owns a precise PC and a count of committed
+/// instructions. A single flag recipe may cover several such exits.
+pub(all) struct Prefix32 {
+  count : Int32
+  defer_pc : Bool
+  pending : Bool
+  restore : FlagRecovery?
+  flags : DeferredFlags?
+}
+
+///|
+fn flag_mask(s : @ir.Step) -> Int32 {
+  let mut mask = 0
+  for (slot, _) in s.writes {
+    if arithmetic_flag(slot) {
+      mask = mask | (1 << slot)
+    }
+  }
+  mask
+}
+
+///|
+/// A fault precedes the assignments of this fragment. Code writes
+/// signal a separate exit after all the assignments. Disallow special
+/// exits, scalar restarts, and reads of an intermediate PC.
+fn prefix_step(part : Fragment) -> Bool {
+  let s = part.step
+  guard !part.grouped_reads &&
+    !part.grouped_stores &&
+    !s.barrier &&
+    s.event is None &&
+    s.x87 is None &&
+    s.nodes.all(n => pure_integer(n) || n is (Check(_, _, _, _) | Load(_, _, _))) &&
+    s.writes.any(w => w.0 == @ir.PC) else {
+    return false
+  }
+  let mut reads = false
+  s.each_input(id => if id == @ir.PC { reads = true })
+  !reads
+}
+
+///|
+/// The first subsequent flag writer closes the interval. Defer only
+/// bits that die there without being read, including by that writer.
+fn replaced_flags32(
+  parts : Array[Fragment],
+  link : FixedArray[Bool],
+  i : Int32,
+) -> (Int32, DeferredFlags)? {
+  let s = parts[i].step
+  guard s.writes.any(w => w.0 == @ir.PF) else { return None }
+  let mut used = 0
+  for j in (i + 1)..<parts.length() {
+    if !link[j - 1] {
+      break
+    }
+    let t = parts[j].step
+    t.each_input(id => if arithmetic_flag(id) { used = used | (1 << id) })
+    let written = flag_mask(t)
+    if written != 0 {
+      let dead = written & used.lnot()
+      guard dead.popcnt() >= 3 &&
+        split_flags(s, slot => (dead & (1 << slot)) != 0, covered=true)
+        is Some(flags) else {
+        return None
+      }
+      return Some((j, flags))
+    }
+  }
+  None
+}
+
+///|
+pub fn prefixes32(parts : Array[Fragment]) -> Array[Prefix32]? {
+  let n = parts.length()
+  guard n >= 2 else { return None }
+  let link = FixedArray::make(n, false)
+  let mut prev = false
+  let mut any = false
+  for i, part in parts {
+    let eligible = prefix_step(part)
+    if prev && eligible {
+      let s = parts[i - 1].step
+      if !s.branches &&
+        s.writes.any(w => {
+          w.0 == @ir.PC &&
+          w.1 >= @ir.SLOTS &&
+          s.nodes[w.1 - @ir.SLOTS] is CodeAddress(pc) &&
+          pc == part.step.pc
+        }) {
+        link[i - 1] = true
+        any = true
+      }
+    }
+    prev = eligible
+  }
+  guard any else { return None }
+  let plans = []
+  let mut count = 0
+  let mut until = 0
+  let mut recovery = None
+  for i, part in parts {
+    let pending = recovery is Some(_)
+    let restore = if i == until {
+      let value = recovery
+      recovery = None
+      value
+    } else {
+      None
+    }
+    let flags = if link[i] &&
+      recovery is None &&
+      replaced_flags32(parts, link, i) is Some((end, plan)) {
+      until = end
+      recovery = Some(plan.recover)
+      Some(plan)
+    } else {
+      None
+    }
+    plans.push({ count, defer_pc: link[i], pending, restore, flags, })
+    count = if link[i] { count + part.end - part.start } else { 0 }
+  }
+  Some(plans)
+}
+
+///|
+/// Each public label can be the first one executed. An early exit
+/// before the first complete assignment can leave flags in the frame.
+pub fn no_input_flags32(blocks : Array[@cfg.Block]) -> Bool {
+  let mut any = false
+  for b in blocks {
+    for s in b.steps {
+      let mut read = false
+      s.each_input(id => if arithmetic_flag(id) { read = true })
+      guard !read && !s.barrier && s.event is None else { return false }
+      let mask = flag_mask(s)
+      if mask != 0 {
+        guard mask.popcnt() == @ir.OF - @ir.CF + 1 else { return false }
+        any = true
+        break
+      }
+    }
+  }
+  any
+}
+
+///|
 /// Reuse the normal SSA recovery graph across a private function
 /// boundary. The mask excludes every incoming bit the consumer uses.
 pub fn defer_return_flags(s : @ir.Step, mask : Int32) -> DeferredFlags? {
