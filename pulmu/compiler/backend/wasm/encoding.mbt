@@ -482,6 +482,7 @@ fn Code::finish(
   preface~ : Int32 = 0,
   shortcut~ : Code? = None,
   call_group~ : CallGroup? = None,
+  cfg~ : Array[@cfg.Block]? = None,
   route~ : (Map[UInt64, Int32], Array[@cfg.Block], Array[@ir.LoopEdge])? = None,
   regional~ : Bool = false,
   polls~ : Bool = false,
@@ -1046,6 +1047,21 @@ fn Code::finish(
     m.op(facts)
     m.op(attempt)
     m.op(actual)
+  }
+  if cfg is Some(selected) && self.relocate is Some((origin, _)) {
+    // Distinct from a path spine. Cold arms need no request ordinal.
+    // Record the single entry and the size of its checked graph.
+    let steps = selected.fold(init=0, (n, b) => n + b.steps.length())
+    let head = (selected[0].pc - origin).to_int()
+    m.op(0)
+    m.uint(16)
+    m.raw(b"\x09pulmu:cfg")
+    m.op(1)
+    m.op(head & 255)
+    m.op(head >> 8)
+    m.op(selected.length())
+    m.op(steps & 255)
+    m.op(steps >> 8)
   }
   if route is Some((roots, selected, edges)) {
     // Charge only emitted transitions. Use request ordinals, including

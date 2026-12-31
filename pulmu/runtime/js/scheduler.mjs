@@ -25,7 +25,7 @@ export function pulmuGuestLoad(processes) {
 function pulmuPriority({reason, tier}) {
   if (reason === "hot") return 0;
   if (reason === "startup") return 1;
-  return tier === "tier3" ? 3 : 2;
+  return tier === "tier2" ? 4 : tier === "tier3" ? 3 : 2;
 }
 
 // A profitable translation can move at most half a priority class.
@@ -48,7 +48,7 @@ export function createPulmuCompiler(start, {
   if (maxWorkers !== Infinity && (!Number.isSafeInteger(maxWorkers) || maxWorkers < 1))
     throw RangeError("Invalid compiler worker limit");
   const pool = new Set(), pending = new Map();
-  const queues = [new Set(), new Set(), new Set(), new Set()];
+  const queues = Array.from({length:5},()=>new Set());
   const compiling = new Map();
   let serial = 0, running = 0, queued = 0, failed = false, canGrow = true;
   let peak = 0;
