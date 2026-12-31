@@ -499,7 +499,11 @@ fn Code::finish(
   let version_index = assist_index +
     (if self.assists.is_empty() { 0 } else { 1 })
   let probe_index = version_index + (!self.version_calls.is_empty()).to_int()
-  let move_index = probe_index + (!self.probe_calls.is_empty()).to_int()
+  // In compact baselines the ordinary path can use move helpers
+  // exclusively while the separate transaction needs a read probe.
+  let probe_used = !self.probe_calls.is_empty() ||
+    (shortcut is Some(fast) && !fast.probe_calls.is_empty())
+  let move_index = probe_index + probe_used.to_int()
   let mut imported = move_index
   let move_ids = FixedArray::make(10, -1)
   for (offset, index, _) in self.move_calls {
@@ -592,7 +596,7 @@ fn Code::finish(
       self.bytes[offset] = version_index.to_byte()
     }
   }
-  if !self.probe_calls.is_empty() {
+  if probe_used {
     types.raw(b"\x60\x02\x7e\x7e\x01\x7e")
     imports.raw(b"\x03env\x05probe\x00")
     imports.op(probe_index + 1)
@@ -879,7 +883,7 @@ fn Code::finish(
     // for normal PC lookup and is safe for cold or unlinked callers.
     let entry = Code::new()
     entry.raw(b"\x00\x20\x00\x20\x01\x20\x02\x42\x00\x20\x04")
-    entry.with_index(0x10, imported)
+    entry.with_index(0x10, entry_index)
     entry.op(0x0b)
     functions.payload(entry)
   }

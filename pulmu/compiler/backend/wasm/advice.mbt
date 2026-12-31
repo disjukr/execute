@@ -70,7 +70,14 @@ fn Code::observe_transfer(
   index : Int32,
   cycle : Bool,
   record_return : Bool,
+  actual~ : UInt64? = None,
 ) -> Unit {
+  fn transfer_pc() -> Unit {
+    match actual {
+      Some(pc) => c.address(pc)
+      None => c.value(@ir.PC)
+    }
+  }
   let id = c.imported_globals() + index
   c.with_index(0x23, id)
   let fallthrough = block.steps[block.steps.length() - 1].next
@@ -99,7 +106,7 @@ fn Code::observe_transfer(
     // Cancel pairs of unlike return addresses. With an empty high
     // word, the next completed RET starts a new candidate. A rare
     // exit cannot overwrite a strong candidate just before sampling.
-    c.value(@ir.PC)
+    transfer_pc()
     c.with_index(0x23, id + 1)
     c.with_index(0x23, id)
     c.lit(0x100000000UL)
@@ -108,8 +115,10 @@ fn Code::observe_transfer(
     c.lit(0x100000001UL)
     c.lit(0xffffffff00000001UL)
     c.with_index(0x23, id + 1)
-    c.value(@ir.PC)
+    transfer_pc()
     c.raw(b"\x51\x1b")
+  } else if branch && actual is Some(pc) {
+    c.lit(if pc != fallthrough { 0x200000001UL } else { 0x100000001UL })
   } else if branch {
     c.lit(0x200000001UL)
     c.lit(0x100000001UL)

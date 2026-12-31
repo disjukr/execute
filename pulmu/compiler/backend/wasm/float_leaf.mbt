@@ -451,6 +451,7 @@ fn Code::float_leaf(
   exit_depth~ : Int32 = 0,
   check_epoch~ : Bool = false,
   count_crossings~ : Int32? = None,
+  on_commit~ : ((LeafHomes) -> Unit)? = None,
 ) -> Unit {
   c.publish_word()
   c.raw(b"\x02\x40")
@@ -958,6 +959,9 @@ fn Code::float_leaf(
   // PC. Budget exhaustion takes precedence over the external transfer.
   // Only a completely committed transfer has avoided both dispatches.
   // A failed speculation leaves the ordinary wrapper to charge its own.
+  if on_commit is Some(observe) {
+    observe(homes)
+  }
   if count_crossings is Some(slot) {
     c.increment_crossing(slot)
     c.increment_crossing(slot + 1)

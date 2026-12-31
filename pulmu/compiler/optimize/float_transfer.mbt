@@ -8,6 +8,7 @@ pub fn float_transfer(
   caller : @cfg.Block,
   body : Array[@cfg.Block],
   continuation : @cfg.Block,
+  visits~ : Array[(UInt64, UInt64, UInt64?)]? = None,
 ) -> FloatLeaf? {
   guard caller.steps.last() is Some(call) &&
     @cfg.call(call) &&
@@ -36,6 +37,15 @@ pub fn float_transfer(
     check_ranges=true,
     track_inputs=true,
   )
+  // For a baseline, preserve each original block's transfer. The
+  // depth-first walk gives every subtree a consecutive set of exits.
+  // A missing destination uses the final PC only for the outer RET.
+  fn remember(pc : UInt64, first : Int32, target : UInt64?) -> Unit {
+    if visits is Some(rows) {
+      let mask = (1UL << g.exits.length()) - (1UL << first)
+      rows.push((pc, mask, target))
+    }
+  }
   // Bound duplication at forks. cycle_step also bounds the total
   // decoded work and each arm to one publication interval.
   fn path(
@@ -51,6 +61,7 @@ pub fn float_transfer(
       g.cycle_step(state, b, checks) else {
       return None
     }
+    let first = g.exits.length()
     if @cfg.returns(last) {
       // Only forward RET if the lifted store/load chain supplies
       // exactly the return address of this CALL.
@@ -61,10 +72,16 @@ pub fn float_transfer(
         !state.rounded else {
         return None
       }
-      return Some(Guarded(checks, g.finish_path(state)))
+      let out = g.finish_path(state)
+      remember(pc, first, Some(continuation.pc))
+      return Some(Guarded(checks, out))
     }
     if @cfg.fixed_target(last) is Some(next) {
-      return path(next, state, depth + 1, checks)
+      guard path(next, state, depth + 1, checks) is Some(flow) else {
+        return None
+      }
+      remember(pc, first, None)
+      return Some(flow)
     }
     let id = state.regs[@ir.PC]
     guard @cfg.two_targets(b) &&
@@ -74,10 +91,13 @@ pub fn float_transfer(
       z >= @ir.SLOTS &&
       g.v.nodes[a - @ir.SLOTS] is CodeAddress(left) &&
       g.v.nodes[z - @ir.SLOTS] is CodeAddress(right) &&
-      path(left, state.fork(), depth + 1, []) is Some(yes) &&
-      path(right, state, depth + 1, []) is Some(no) else {
+      path(left, state.fork(), depth + 1, []) is Some(yes) else {
       return None
     }
+    remember(pc, first, Some(left))
+    let other = g.exits.length()
+    guard path(right, state, depth + 1, []) is Some(no) else { return None }
+    remember(pc, other, Some(right))
     // A conditional jump only observes whether its predicate is zero.
     // Peel inversions without changing the two already built arms.
     let mut predicate = flag
@@ -110,6 +130,8 @@ pub fn float_transfer(
     g.finish_leaf(flow, None, lazy_spans=true, reuse=1) is Some(plan) else {
     return None
   }
+  remember(caller.pc, 0, None)
+  remember(continuation.pc, 0, None)
   // Coalesce stamps inside this invocation only. There is no backedge
   // across which page translations or input values could stay live.
   Some({

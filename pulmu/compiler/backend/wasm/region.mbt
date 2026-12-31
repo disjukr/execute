@@ -3343,7 +3343,19 @@ pub fn emit(
     group.pieces.push(c)
     return b""
   }
-  let shortcut = if cycle &&
+  let shortcut = if !optimize &&
+    deopt &&
+    pe32 &&
+    across &&
+    call_group is None &&
+    !batch &&
+    series is None &&
+    parameters == 0 &&
+    relocate is Some((origin, _)) &&
+    region_order is Some(order) &&
+    summary is Some(words) {
+    c.baseline_transfer(blocks, words, order, origin, segments)
+  } else if cycle &&
     !indexed &&
     call_group is None &&
     parameters == 0 &&
