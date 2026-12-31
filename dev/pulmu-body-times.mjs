@@ -7,9 +7,9 @@ export function captureBodyTimes({session,capturedMs,threads,entries}) {
     session,capturedMs,
     // Even an untimed binding can receive its first sample after this cut.
     ...(entries.some(e=>e.promotion) && {promotions:entries.filter(e=>e.tier==="tier1")
-      .map(({thread,instance,pc,bodyId,cache,frameInputs,frameOutputs,links,blockCounts,
+      .map(({thread,instance,pc,bodyId,cache,frameInputs,frameOutputs,links,blockCounts,unlinkedBlocks,
         promotion,timing,calls,retired})=>({thread,instance,pc,bodyId,cache,frameInputs,
-        frameOutputs,links,blockCounts,promotion,timing,calls,retired}))}),
+        frameOutputs,links,blockCounts,unlinkedBlocks,promotion,timing,calls,retired}))}),
     threads:threads.filter(t=>t.timings?.length===21).map(({thread,timings:t})=>({
       thread,clock:t[20],tier1:t[1],tier2:t[2],
     })),
@@ -23,8 +23,14 @@ export function captureBodyTimes({session,capturedMs,threads,entries}) {
       ({thread,instance,bodyId:body,pc,callGroup})=>({thread,instance,body,pc,...callGroup})),
     functions:entries.filter(e=>e.functionCommits!==undefined)
       .map(e=>[e.thread,e.bodyId,e.pc,e.functionCommits,...(e.functionPaths ? [e.functionPaths] : [])]),
-    blocks:entries.flatMap(e=>(e.blockCounts??[]).map(([offset,size,visits,direction])=>
-      [e.thread,e.bodyId,String((BigInt(e.pc)&-4096n)+BigInt(offset)),size,visits,direction])),
+    // A page with no retired entry can acquire one between snapshots.
+    // Key both representations by the original body and absolute PC.
+    blocks:entries.flatMap(e=>[
+      ...(e.blockCounts??[]).map(([offset,size,visits,direction])=>
+        [e.thread,e.bodyId,String((BigInt(e.pc)&-4096n)+BigInt(offset)),size,visits,direction]),
+      ...(e.unlinkedBlocks??[]).map(([pc,size,visits,direction])=>
+        [e.thread,e.bodyId,pc,size,visits,direction]),
+    ]),
     entries:entries.filter(e=>e.timing && (e.tier==="tier1" || e.tier==="tier2")).map(
       ({thread,tier,instance,image,rva,pc,timing})=>({thread,tier,instance,image,rva,pc,...timing})),
   };

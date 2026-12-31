@@ -17,11 +17,15 @@ test("profile snapshots retain nomination evidence separately from the public PC
       instance,pc:256n,bodyId:instance,tier:"tier1",calls:10n,retired:60n,misses:0n,
       promotion:{eligible:1,edges:9-i*8,self:0,run:i?1:8,pairs:i?0:1},
       blockCounts:[[256,6,10,-1,0x101]],
+      ...(!i && {unlinkedBlocks:[["8589934848",3,8,-1,0x121]]}),
     }))});
   const {promotions,blocks}=captureBodyTimes({threads:[],entries:stats.pulmuFunctions()});
   assert.deepEqual(promotions.map(e=>[e.instance,e.pc,e.promotion.pairs,e.blockCounts[0][4]]),
     [[3,"256",1,0x101],[7,"256",0,0x101]]);
   assert.deepEqual(blocks[0],["1/2/3",3,"256",6,10,-1]);
+  assert.equal(blocks.length,3);
+  assert.deepEqual(blocks[1],["1/2/3",3,"8589934848",3,8,-1]);
+  assert.deepEqual(promotions.flatMap(e=>e.unlinkedBlocks??[]),[["8589934848",3,8,-1,0x121]]);
 });
 
 test("direct call and checked return counters survive worker collection and binding replacement",()=>{
@@ -87,6 +91,10 @@ test("body intervals keep actual work separate from timing samples and active bl
   const {entries:[cost],blocks}=bodyTimes(end,start);
   assert.deepEqual([cost.samples,cost.calls,cost.retired,cost.misses,cost.shortBudget],[1,5,320,0,1]);
   assert.deepEqual(blocks.map(b=>[b.pc,b.size,b.visits,b.taken]),[["8200",8,40,39],["8208",3,1,undefined]]);
+  const prior=run({entries:[{...entry,unlinkedBlocks:[["16392",5,88,-1,0]]}],ms:1});
+  const next=run({entries:[final,{...entry,instance:8,pc:"16392",blockCounts:[[8,5,90,-1,0]]}],ms:2});
+  assert.deepEqual(bodyTimes(next,prior).blocks.at(-1),
+    {thread:"x",body:41,pc:"16392",size:5,visits:2,taken:undefined});
   assert.throws(()=>bodyTimes(run({entries:[{...final,calls:"90"}],ms:2}),start),/cumulative calls/);
   assert.throws(()=>bodyTimes(run({entries:[{...final,blockCounts:[[8,8,2000,1996]]}],ms:2}),start),/block counts/);
   assert.throws(()=>bodyTimes(run({entries:[{...final,pc:"8192"}],ms:2}),start),/counter identity/);

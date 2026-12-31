@@ -301,6 +301,9 @@ export type PulmuEvent = {group:number; pid:number} & (
         * branches (-1 for a block without a conditional transfer), and
         * optionally the high 12 bits of the baseline advice word. */
        blockCounts?:[number,number,number,number,number?][];
+       /** As above, with an absolute PC on a page without a retired
+        * binding of this body. Shared across all its public entries. */
+       unlinkedBlocks?:[string,number,number,number,number][];
        /** Completed trips in this instrumented body's shared q global. */
        functionCommits?:number;
        functionPaths?:{started:number;ready:number;arms:[number,number][];reasons?:Record<string,number>};

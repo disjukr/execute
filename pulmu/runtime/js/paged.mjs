@@ -123,12 +123,22 @@ function attachBlockCounts(rows, readers, returns, hints) {
         if (hints) block.push(word >>> 20);
         blocks.push(block);
       });
-      if (pages.size) counts.set(bodyId, pages);
+      if (pages.size) counts.set(bodyId, {pages,first:row});
     }
-    const pages = counts.get(bodyId);
+    const pages = counts.get(bodyId)?.pages;
     if (pages?.has(base)) {
       row.blockCounts = pages.get(base);
       pages.delete(base);
+    }
+  }
+  if (!hints) return;
+  // A region can execute blocks on a page with no retired public
+  // binding of this body. Preserve them once for the promotion trace.
+  // Keep the page-relative counters used for offline profiles intact.
+  for (const {pages,first} of counts.values()) {
+    for (const [page,blocks] of pages) {
+      for (const [offset,...rest] of blocks)
+        (first.unlinkedBlocks ??= []).push([String(page+BigInt(offset)),...rest]);
     }
   }
 }
