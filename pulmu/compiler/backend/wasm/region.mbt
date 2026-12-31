@@ -2472,6 +2472,39 @@ pub fn emit(
     }
     let depth = count - pos + 1 + cycle.to_int()
 
+    // Automatic PE32 paths have exactly one public entry. Compile
+    // the call cycle from the original blocks, never from facts
+    // valid only at an independently entered interior label.
+    if pos == 0 &&
+      !cycle &&
+      optimize &&
+      short_access &&
+      shared &&
+      versioned &&
+      !batch &&
+      c.low_index() &&
+      c.epoch_global &&
+      across &&
+      series is None &&
+      leaf is None &&
+      parameters == 0 &&
+      call_group is None &&
+      order is None &&
+      pass_budget == 3 &&
+      path_pages is Some(pages) &&
+      loop_edges is Some(edges) &&
+      edges.length() == count &&
+      plans is Some(flow) &&
+      flow[0].guards.is_empty() &&
+      @optimize.return_cycle32(blocks, edges, suffix, pages, segments)
+      is Some(words) {
+      // The verified continuation can define registers outside
+      // the original prefix, even on its last indirect transfer.
+      for (slot, _) in words.step.writes {
+        dirty[slot] = 1
+      }
+      c.return_cycle32(words, edges[count - 1], depth, epoch_address)
+    }
     let mut branch = None
     // At an interior self edge the regular cycle emitter supplies
     // the backedge, local budget guard and loop-invariant motion.

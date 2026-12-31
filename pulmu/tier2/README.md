@@ -41,6 +41,24 @@ can run with just its own budget. On a matching return, the caller's
 suffix checks the remaining allowance at its first block. A different
 return address leaves immediately with the committed PC and ESP.
 
+An automatic PE32 path can return into a caller that ends with an
+indirect CALL at the same continuation. The private entry can run another
+iteration only after that CALL has pushed its return address and the
+computed PC matches the head. If the sampled path ends earlier at a
+direct CALL, the compiler can check a short sequence of balanced direct
+calls and returns within the same verified code pages. The public entry
+and the measured path description stay unchanged. A complete path can
+therefore retire more instructions than the measured prefix in one visit.
+
+This optimization requires exclusive access, the low page index and a
+code epoch. It validates the control flow and memory operands in program
+order before committing each iteration. Dword loads can consume the most
+recent store to the same physical address. Partial overlaps and missing
+translations leave before publication. A first miss resumes the precise
+path. A later miss returns to dispatch at the committed PC, since the
+original stack projection could be stale. The ordinary shared and short
+budget paths keep their original guards.
+
 While preparing a private job the CPU can read observations from
 up to two more Tier 1 bodies. A frequent observed handoff or a
 return vote can nominate an owner. All selected pages enter the

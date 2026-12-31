@@ -9,6 +9,7 @@ fn Code::guard_prior_store(
   store : @ir.Store,
   pointer : Int32,
   width : Int32,
+  allow_exact~ : Bool = false,
 ) -> Unit {
   c.value(store.address)
   c.value(pointer)
@@ -18,7 +19,13 @@ fn Code::guard_prior_store(
     c.op(0x7c)
   }
   c.lit((store.bytes + width - 1).to_uint64())
-  c.raw(b"\x54\x0d\x00")
+  c.op(0x54)
+  if allow_exact && store.bytes == width {
+    c.value(store.address)
+    c.value(pointer)
+    c.raw(b"\x52\x71")
+  }
+  c.raw(b"\x0d\x00")
 }
 
 ///|
@@ -30,11 +37,12 @@ fn Code::trip_pointer(
   id : Int32,
   addr : Int32,
   width : Int32,
-  floats : @optimize.TripFloats?,
+  probes : Map[Int32, @optimize.TripProbe]?,
+  read_cache~ : Bool = false,
 ) -> Unit {
   let mut shift = 0
   let mut size = width
-  if floats is Some(fp) && fp.probes.get(id) is Some(group) {
+  if probes is Some(table) && table.get(id) is Some(group) {
     if group.anchor != id {
       c.value(group.anchor)
       if group.delta != 0 {
@@ -52,7 +60,7 @@ fn Code::trip_pointer(
     c.op(0x7d)
   }
   c.set(MOVE_ADDRESS)
-  c.indexed_pointer(size, TARGET)
+  c.indexed_pointer(size, TARGET, read_cache~)
   if shift != 0 {
     c.lit(shift.to_uint64())
     c.op(0x7c)
@@ -141,6 +149,7 @@ fn Code::branch_trip(
   // Move invariant translation probes ahead of the loop, preserving
   // the original order of guest reads. A miss before the loop falls
   // through to the public header with the entire budget intact.
+  let probes = plan.floats.map(fp => fp.probes)
   fn emit(preheader : Bool) -> Unit {
     for i, node in step.nodes {
       let id = @ir.SLOTS + i
@@ -159,7 +168,7 @@ fn Code::branch_trip(
       }
       match node {
         Literal(_) | CodeAddress(_) => continue
-        Check(addr, width, _, _) => c.trip_pointer(id, addr, width, plan.floats)
+        Check(addr, width, _, _) => c.trip_pointer(id, addr, width, probes)
         Load(pointer, _, width) => {
           if plan.floats is Some(fp) {
             for store in fp.hazards[pointer] {
