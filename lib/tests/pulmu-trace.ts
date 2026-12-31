@@ -58,6 +58,7 @@ export function collectPulmu(target: object) {
         thread, instance:e.instance ?? instance, image:e.image, rva:e.rva, pc:String(e.pc), tier:e.tier, cache:e.cache,
         ...(e.pageKey && {pageKey:e.pageKey}),
         ...(e.pathTiming && {pathTiming:e.pathTiming}),
+        ...(e.promotion && {promotion:e.promotion}),
         ...(e.callGroup && {callGroup:e.callGroup}),
         ...(e.bodyId!==undefined && {bodyId:e.bodyId, bodyBytes:e.bodyBytes, links:e.links, linkIndex:e.linkIndex}),
         ...(e.frameInputs!==undefined && {frameInputs:e.frameInputs,frameOutputs:e.frameOutputs,wasmLocals:e.wasmLocals}),

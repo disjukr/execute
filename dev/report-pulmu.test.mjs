@@ -10,6 +10,20 @@ import { collectPulmu } from "../lib/tests/pulmu-trace.ts";
 import { comparePasses } from "./pulmu-passes.mjs";
 import {captureBodyTimes,bodyTimes} from "./pulmu-body-times.mjs";
 
+test("profile snapshots retain nomination evidence separately from the public PC",()=>{
+  const stats={},send=collectPulmu(stats);
+  send({kind:"pulmuStats",group:1,pid:2,tid:3,
+    entries:[3,7].map((instance,i)=>({
+      instance,pc:256n,bodyId:instance,tier:"tier1",calls:10n,retired:60n,misses:0n,
+      promotion:{eligible:1,edges:9-i*8,self:0,run:i?1:8,pairs:i?0:1},
+      blockCounts:[[256,6,10,-1,0x101]],
+    }))});
+  const {promotions,blocks}=captureBodyTimes({threads:[],entries:stats.pulmuFunctions()});
+  assert.deepEqual(promotions.map(e=>[e.instance,e.pc,e.promotion.pairs,e.blockCounts[0][4]]),
+    [[3,"256",1,0x101],[7,"256",0,0x101]]);
+  assert.deepEqual(blocks[0],["1/2/3",3,"256",6,10,-1]);
+});
+
 test("direct call and checked return counters survive worker collection and binding replacement",()=>{
   function capture(ms,...rows) {
     const stats={},send=collectPulmu(stats);

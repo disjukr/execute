@@ -288,6 +288,8 @@ export type PulmuEvent = {group:number; pid:number} & (
        pageKey?:string;
        /** Per-thread function and installation order. Reinstalls count as new links. */
        bodyId?:number; bodyBytes?:number; links?:number; linkIndex?:number;
+       /** Cumulative automatic promotion evidence for this baseline binding. */
+       promotion?:Record<string,number>;
        callGroup?:{policy:string; target:string; site:string; size:number; visits:number;
          via?:string; prefix?:number; direct?:number; resumed?:number};
        /** Worker-local times. A short call that retired nothing has no firstMs.
@@ -296,8 +298,9 @@ export type PulmuEvent = {group:number; pid:number} & (
           requestedMs?:number; visits?:number; taken?:number; costMs?:number; savedMs?:number;
           compileMs?:number; queueMs?:number};
        /** Page offset, instructions per block, completed visits and taken
-        * branches (-1 for a block without a conditional transfer). */
-       blockCounts?:[number,number,number,number][];
+        * branches (-1 for a block without a conditional transfer), and
+        * optionally the high 12 bits of the baseline advice word. */
+       blockCounts?:[number,number,number,number,number?][];
        /** Completed trips in this instrumented body's shared q global. */
        functionCommits?:number;
        functionPaths?:{started:number;ready:number;arms:[number,number][];reasons?:Record<string,number>};

@@ -414,6 +414,11 @@ async function run(call,training) {
         // after the measured drive. No additional sampling in the game.
         writeFileSync(join(out,"pulmu-start-costs.json"),JSON.stringify(bodyTimes(driveSamples))+"\n");
         writeFileSync(join(out,"pulmu-drive-costs.json"),JSON.stringify(times)+"\n");
+        if (samples.promotions) {
+          const stage=({session,capturedMs,promotions})=>({session,capturedMs,promotions});
+          writeFileSync(join(out,"pulmu-drive-promotions.json"),
+            JSON.stringify({start:stage(driveSamples),end:stage(samples)})+"\n");
+        }
       }
     }
   }

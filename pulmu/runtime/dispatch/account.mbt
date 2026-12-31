@@ -188,6 +188,14 @@ pub fn sample_edge(
     }
   }
   guard targets[slot] is Some(e) && links[slot * LINE] == from else { return }
+  // The bounded edge log can drop samples between snapshots. Keep the
+  // nomination evidence with the exact baseline binding, even after a join.
+  if tier == 1 && e.sample is Some(row) {
+    row[10] += 1UL
+    if from == to {
+      row[11] += 1UL
+    }
+  }
   if e.prefix is Some(Call(steps, target)) {
     // The vote is for restoring the sender, never for installing a
     // new target. Consecutive misses on different callbacks agree.
@@ -231,6 +239,12 @@ pub fn sample_edge(
     e.samples_left = STABLE_SAMPLES
   }
   e.samples_left -= 1
+  if tier == 1 && from != to && e.sample is Some(row) {
+    row[12] = row[12].max((STABLE_SAMPLES - e.samples_left).to_uint64())
+    if e.samples_left == 0 {
+      row[13] += 1UL
+    }
+  }
   if timing.paths &&
     e.samples_left == STABLE_SAMPLES / 2 &&
     from != to &&
@@ -255,6 +269,15 @@ pub fn sample_edge(
 #export_name("jitMetric")
 pub fn jit_metric(index : Int32, slot : Int32) -> UInt64 {
   records[index][slot]
+}
+
+///|
+/// Eligibility, outgoing samples, self samples, longest external run
+/// towards a nomination and queued pairs, per installation. A separate
+/// export lets the trace reader consume older execution images too.
+#export_name("pairMetric")
+pub fn pair_metric(index : Int32, slot : Int32) -> UInt64 {
+  records[index][9 + slot]
 }
 
 ///|

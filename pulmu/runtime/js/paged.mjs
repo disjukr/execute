@@ -100,7 +100,7 @@ function forEachTransfer({module, read}, version, accept) {
 // compiler's completed-block counters, once per body and source page.
 // A private region needs its original entry order. With no such order,
 // forEachTransfer rejects a version 2 table instead of guessing PCs.
-function attachBlockCounts(rows, readers, returns) {
+function attachBlockCounts(rows, readers, returns, hints) {
   if (!readers.size) return;
   const counts = new Map();
   for (const row of rows) {
@@ -118,7 +118,9 @@ function attachBlockCounts(rows, readers, returns) {
         const page = at & MASK;
         let blocks = pages.get(page);
         if (!blocks) pages.set(page, blocks = []);
-        blocks.push([Number(at - page), size, visits, branch ? branch - visits : -1]);
+        const block = [Number(at - page), size, visits, branch ? branch - visits : -1];
+        if (hints) block.push(word >>> 20);
+        blocks.push(block);
       });
       if (pages.size) counts.set(bodyId, pages);
     }
@@ -369,6 +371,14 @@ class PageEntries {
   }
 }
 
+// Mark the installation that proposed work, not whichever translation
+// happens to be active when the worker replies.
+function promotionEvent(sample, key) {
+  if (!sample) return;
+  const counts = sample.promotion ??= {};
+  counts[key] = (counts[key] ?? 0) + 1;
+}
+
 // Each region starts with one executable page plus the prefix needed for
 // a final instruction of up to 15 bytes. Loading never makes the tail an
 // independent entry. No extra execute permission is needed for a RET at
@@ -379,6 +389,7 @@ export class PagedCpu {
   #regions = new Map();
   #pending = new Map();
   #samples;
+  #promotionRows;
   #bodies;
   #active;
   #decoded = false;
@@ -483,6 +494,7 @@ export class PagedCpu {
     const paths = !!(this.#offload && options.pages?.hotPaths);
     this.#autoPasses = !!(paths && options.pages.autoPasses && epochAddress &&
       shared===VERSIONED_LOCKS && !options.soleThread);
+    if (this.#autoPasses && this.#measured) this.#promotionRows = new Map();
     this.#loopBodies = !!((this.#autoPasses || options.loopBodies) && paths && this.#warmGroups && this.#longMode &&
       shared===VERSIONED_LOCKS && !options.soleThread);
     this.#timed = !!(this.#linked && (paths || options.pages?.promotions) && options.promotionClock !== false);
@@ -548,6 +560,16 @@ export class PagedCpu {
     // describe a replacement mapping or an already evicted translation.
     const pageKey = body && this.#regions.get(pc & MASK)?.channel?.key;
     const sample = {pc, tier, cache, body, linkIndex:body && body.links++, pageKey};
+    if (this.#promotionRows) {
+      const previous = this.#promotionRows.get(pc);
+      if (tier === 1) {
+        if (cache === "joined") promotionEvent(previous, "merged");
+        this.#promotionRows.set(pc, sample);
+      } else {
+        if (tier === 2) promotionEvent(previous, "promoted");
+        this.#promotionRows.delete(pc);
+      }
+    }
     this.#samples.push(sample);
     return sample;
   }
@@ -572,6 +594,14 @@ export class PagedCpu {
       if (!calls && !(usage && (sample.pathTiming || sample.callGroup))) continue;
       const count = this.#measured && Number(unsigned(this.#engine.jitMetric(i, 5)));
       const {body,crossings,...row}=sample;
+      if (this.#promotionRows && sample.tier === 1 && this.#engine.pairMetric) {
+        const edges = Number(this.#engine.pairMetric(i, 1));
+        if (edges || count || sample.promotion) row.promotion = {
+          eligible:Number(this.#engine.pairMetric(i, 0)), edges,
+          self:Number(this.#engine.pairMetric(i, 2)), run:Number(this.#engine.pairMetric(i, 3)),
+          pairs:Number(this.#engine.pairMetric(i, 4)), ...sample.promotion,
+        };
+      }
       if(crossings)row.callGroup={...sample.callGroup,
         direct:Number(crossings[0].value),resumed:Number(crossings[1].value)};
       const retired = unsigned(this.#engine.jitMetric(i, 1));
@@ -619,7 +649,7 @@ export class PagedCpu {
           }
         }
       }
-      attachBlockCounts(result, readers, returns);
+      attachBlockCounts(result, readers, returns, !!this.#promotionRows);
       for (const body of active) backups.delete(body);
       for (const body of all) recordBaselineUse(usage, body);
       const sum=(set,key)=>{
@@ -1612,6 +1642,7 @@ export class PagedCpu {
       offer=observedIndirectCaller(a,b,rows,returns,page.code);
     }
     if (!offer) return;
+    promotionEvent(this.#promotionRows?.get(a), "caller");
     if (priced) {
       const root=rows.find(r=>r.pc===a);
       const continuation=rows.find(r=>r.pc===offer.site)?.visits;
@@ -1626,6 +1657,7 @@ export class PagedCpu {
         blocks:(offer.prefix?.length ?? 0)+2+(two.blocks?.length ?? 1),
         depth:this.#baseline.depth?.() ?? 0,interval});
       if (!bid) {
+        promotionEvent(this.#promotionRows?.get(a), "callPrice");
         if (this.#samples) ++this.#selectionStats().passCallsSkipped;
         return;
       }
@@ -1745,6 +1777,7 @@ export class PagedCpu {
     }
     for(const [i,row] of sites.entries()) {
       const {pc,source}=row;
+      promotionEvent(this.#promotionRows?.get(pc), "callJob");
       claims.set(pc,{...row,index:plan ? sharedCallIndex(plan,row) : i});
       (source.callJobs??=new Set()).add(pc);
       chunks.set(pc&MASK,this.#regions.get(pc&MASK));
@@ -1839,6 +1872,7 @@ export class PagedCpu {
     const bid=demand.independent(head,rows,this.#baseline.depth?.() ?? 0,this.#prior(region,site));
     if (!bid) return;
     (source.functions ??= new Set()).add(pc);
+    promotionEvent(this.#promotionRows?.get(pc), "functionJob");
     const message=this.#regionJob(base,chunks,roots,[],"tier2");
     message.passPlan=bid.passPlan;
     message.forecast=bid.forecast;
@@ -1894,6 +1928,8 @@ export class PagedCpu {
       (internal ? this.#callTarget(b, true) === a : this.#callTarget(a) === b || this.#callTarget(b) === a);
     if (internal && (!callLoop || !pages.hotPaths || !one.observer)) return;
     const lookup = pc => this.#regions.get(pc & MASK)?.entries.get(pc);
+    const trace = this.#promotionRows?.get(a);
+    promotionEvent(trace, "considered");
     let path, extra, pairCount, counts, evidence, interior;
     const planning = pages.hotPaths && one.observer && two.observer;
     const beginAnalysis = planning && performance.now();
@@ -1961,7 +1997,7 @@ export class PagedCpu {
       } else extra = undefined;
     }
     if (!callLoop) {
-      if (!path) return;
+      if (!path) return promotionEvent(trace, !planning ? "unobserved" : counts ? "fewVisits" : "noRows");
       roots = path.selected.map(row => row.pc);
     }
     const chunks = new Map();
@@ -1969,7 +2005,7 @@ export class PagedCpu {
       const base = pc & MASK;
       if (chunks.has(base)) continue;
       const region = this.#regions.get(base);
-      if (!region || chunks.size === 8) return;
+      if (!region || chunks.size === 8) return promotionEvent(trace, "pages");
       chunks.set(base, region);
     }
     const origin = a & MASK;
@@ -1985,7 +2021,7 @@ export class PagedCpu {
         longMode:this.#longMode,callLoop,internal,path,visits:crosses,interval,
         roots,rows:evidence,depth:this.#baseline.depth?.() ?? 0,incumbent,
         callee:site=>this.#callTarget(site,true),prior:this.#prior(chunks.get(origin),site)});
-      if (!bid) return;
+      if (!bid) return promotionEvent(trace, "passPrice");
     }
     const returns = path ? returnLinks(path.selected) : [];
     const message = this.#regionJob(origin, chunks, roots, returns, "tier2");
@@ -1999,7 +2035,8 @@ export class PagedCpu {
         message.fpFunctions=functions;
     }
     const pending = pool && pool.start(a, b, one, two, roots.length, crosses, evidence, roots);
-    if (pool && !pending) return;
+    if (pool && !pending) return promotionEvent(trace, "pending");
+    promotionEvent(trace, "pathJob");
     // A second worker can extend the same seed before this reply.
     // Price exactly the votes used to produce this request.
     const branches=bid ? new Map(pending.seed.branches) : undefined;
@@ -2038,12 +2075,16 @@ export class PagedCpu {
       return true;
     };
     this.#compileRegion(origin, chunks, message, result => {
-      if (!live()) return pool && pool.stale(pending);
+      if (!live()) {
+        promotionEvent(trace, "stale");
+        return pool && pool.stale(pending);
+      }
       // Only the head changes. All side exits and all pre-existing
       // interior entry points retain their exact baseline bindings.
       const head = BigInt.asUintN(this.#longMode ? 64 : 32, origin + result.starts[0]);
       const begin = (planning || this.#paths) && performance.now();
       let proposal, displaced;
+      if (head !== a) promotionEvent(trace, "otherHead");
       const compileMs = result.compileMs ?? result.elapsed;
       const layout = planning || this.#measured ? entryLayout(result.module) : undefined;
       let spent = 0;
@@ -2057,6 +2098,7 @@ export class PagedCpu {
       }
       const delivery=bid && this.#passDemand.delivery(bid,result,spent,launched-beginAnalysis);
       if (bid && !delivery) {
+        promotionEvent(trace, "late");
         if (this.#passStats) ++this.#passStats.passLate;
         return;
       }
@@ -2087,6 +2129,7 @@ export class PagedCpu {
         }
         displaced = internal ? [] : replacePath(quote,remaining,setup,result.wasmBytes);
         if (!displaced) {
+          promotionEvent(trace, "replacement");
           if (path) this.#pathDemand.settle(compileMs,0,performance.now()-launched,path.blocks);
           return;
         }
@@ -2136,6 +2179,8 @@ export class PagedCpu {
         this.#paths.pathInstallMs += performance.now() - begin;
       }
     }, rejected => {
+      if (rejected) promotionEvent(trace, rejected.missing?.length ? "missing" :
+        rejected.waitingForLabels ? "labels" : rejected.unsupported ? "unsupported" : "declined");
       if (pending) {
         const width = this.#longMode ? 64 : 32;
         let missing;
@@ -2201,14 +2246,16 @@ export class PagedCpu {
         else this.#singleEntry(a,b,left,right,[...new Set([a,b,...left.blocks,...right.blocks])]);
       };
     }
-    if (!one?.blocks || !two || one === two) return;
+    const trace = this.#promotionRows?.get(a);
+    if (!one?.blocks || !two || one === two)
+      return promotionEvent(trace, one === two ? "sameBody" : "missingPeer");
     if (this.#autoPasses && this.#candidates?.reviewCoverage(a,b,
         pc=>this.#regions.get(pc & MASK)?.entries.get(pc),this.#engine.publicCycle) && this.#passStats)
       ++this.#passStats.passReviewed;
     if (one.tier === 1 && one.observer && this.#options.pages?.hotPaths &&
         ((two.tier === 1 && two.blocks) || two.retry))
       this.#observeHandoff(one,a,b);
-    if (!two.blocks || one.tier !== two.tier) return;
+    if (!two.blocks || one.tier !== two.tier) return promotionEvent(trace, "peerTier");
     const busy = one.joining || two.joining;
     if (busy && !(this.#offload && this.#options.pages?.hotPaths && this.#options.pages.callLoops &&
         one.tier === 1 && one.observer && two.observer && one.run !== two.run)) return;
@@ -2216,7 +2263,8 @@ export class PagedCpu {
       // Never republish the same losing pair or merge a restored PC
       // into a new Tier 1 body to bypass its cooldown. A new crossing
       // still has to earn a fresh private compilation.
-      if (busy || one.rejectedPeer === b || two.rejectedPeer === a || one.run === two.run) return;
+      if (busy || one.rejectedPeer === b || two.rejectedPeer === a || one.run === two.run)
+        return promotionEvent(trace, "suppressed");
       return this.#singleEntry(a, b, one, two);
     }
     // Keep measured graphs available for Tier 2 path selection.
@@ -2303,6 +2351,7 @@ export class PagedCpu {
       // including their remaining promotion budgets and measurements.
       one.joining = two.joining = true;
       ++this.#joinsRequested;
+      if (tier === 1) promotionEvent(trace, "mergeJob");
       this.#compileRegion(origin, chunks, message, result => {
         if (chunks.get(origin).entries.get(a) !== one || chunks.get(b & MASK).entries.get(b) !== two) return;
         if ((path || merge) && !this.#ownsPath(roots, one, two)) return;
@@ -3144,6 +3193,7 @@ export class PagedCpu {
       for (let i = count; i; --i) {
         const to = unsigned(this.#engine.takePair());
         const from = unsigned(this.#engine.takePair());
+        promotionEvent(this.#promotionRows?.get(to), "incoming");
         if (direct) this.#caller(from,to,this.#regions.get(from&MASK)?.entries.get(from),
           this.#regions.get(to&MASK)?.entries.get(to),direct);
         if (pairs?.get(to) === from) continue;
