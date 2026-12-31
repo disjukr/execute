@@ -271,7 +271,12 @@ fn Code::span_bounds(
   c.set(cache)
   c.lit((4096 - width).to_uint64())
   c.set(cache + 1)
-  c.span_start(other, definitions, writer)
+  c.get(other)
+  let bias = span_bias(definitions, writer)
+  if bias != 0UL {
+    c.lit(bias)
+    c.op(0x7c)
+  }
   c.tee(TARGET)
   c.get(pointer)
   c.op(0x85)
@@ -308,24 +313,16 @@ fn Code::span_bounds(
 ///|
 /// Alias checks use the actual first byte even when a read offset
 /// has been folded into its Wasm memory instruction.
-fn Code::span_start(
-  c : Code,
-  ptr : Int32,
+fn span_bias(
   definitions : (@optimize.FloatLeaf, FixedArray[Bool])?,
   i : Int32,
-) -> Unit {
-  c.get(ptr)
-  if definitions is Some((plan, _)) {
-    let low = match plan.written {
-      Some((index, bias, _)) if index == i => bias
-      _ => 0
-    }
-    let bias = low + plan.field_bias(i)
-    if bias != 0 {
-      c.lit(bias.to_uint64())
-      c.op(0x7c)
-    }
+) -> UInt64 {
+  guard definitions is Some((plan, _)) else { return 0UL }
+  let low = match plan.written {
+    Some((index, bias, _)) if index == i => bias
+    _ => 0
   }
+  (low + plan.field_bias(i)).to_uint64()
 }
 
 ///|

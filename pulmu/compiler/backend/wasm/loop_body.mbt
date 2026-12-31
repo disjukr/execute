@@ -259,14 +259,23 @@ fn Code::loop_spans(
         if old.stride != span.stride && window is Some(w) {
           c.loop_convergence(w, pointer, other)
         }
-        c.span_start(pointer, definitions, i)
-        c.span_start(other, definitions, j)
-        c.lit(overlap_length(definitions, j, old.high - old.low))
-        c.raw(b"\x7c\x54")
-        c.span_start(other, definitions, j)
-        c.span_start(pointer, definitions, i)
-        c.lit(overlap_length(definitions, i, width))
-        c.raw(b"\x7c\x54\x71")
+        // Positive, validated physical spans [a, a + n) and [b, b + m)
+        // overlap exactly when 1 - n <= a - b < m. Shift this interval
+        // to zero so a too-small difference wraps above the unsigned
+        // bound. The offsets include any folded field or partial write.
+        let n = overlap_length(definitions, i, width)
+        let m = overlap_length(definitions, j, old.high - old.low)
+        let delta = span_bias(definitions, i) - span_bias(definitions, j)
+        let bias = n - 1UL + delta
+        c.get(pointer)
+        c.get(other)
+        c.op(0x7d)
+        if bias != 0UL {
+          c.lit(bias)
+          c.op(0x7c)
+        }
+        c.lit(n + m - 1UL)
+        c.op(0x54)
         c.trip_abort(TRIP_OVERLAP, depth)
       }
     }
