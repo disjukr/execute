@@ -1785,10 +1785,14 @@ pub fn emit(
     series is None {
     let result = Map([])
     for i, b in blocks {
-      if b.successors.contains(b.pc) &&
-        !arrays.contains(i) &&
-        @optimize.invariant_record32(b.steps) is Some(group) {
+      if !b.successors.contains(b.pc) || arrays.contains(i) {
+        continue
+      }
+      if @optimize.invariant_record32(b.steps) is Some(group) {
         result[i] = group
+        c.leased = true
+      } else if @optimize.private_walk32(b) is Some(walk) {
+        bodies[i] = walk
         c.leased = true
       }
     }
@@ -2251,7 +2255,7 @@ pub fn emit(
     let mut terminal = block.steps[block.steps.length() - 1]
     let link_depth = depth
     if body is Some(program) {
-      let vectors = if (loop_bodies & 64) != 0 {
+      let vectors = if !pe32 && (loop_bodies & 64) != 0 {
         program.vectors(VECTOR_TEMPS)
       } else {
         None
@@ -2259,7 +2263,13 @@ pub fn emit(
       if vectors is Some(v) {
         loop_packs += v.packs.length()
       }
-      hoisted += c.loop_body(program, loop_bodies, block.pc, vectors)
+      hoisted += c.loop_body(
+        program,
+        loop_bodies,
+        block.pc,
+        vectors,
+        private32=pe32,
+      )
       forwarded_loads += program.forwarded
       reused_loads += program.reused
       dead_stores += program.eliminated
@@ -3534,7 +3544,7 @@ pub fn emit(
     } else {
       None
     },
-    trip_counter=((loop_bodies & 2) != 0 && !bodies.is_empty()) ||
+    trip_counter=(!pe32 && (loop_bodies & 2) != 0 && !bodies.is_empty()) ||
       (float_functions == 2 && leaf is Some(_)) ||
       (!optimize && count_passes && region_order is Some(_) && shortcut is Some(_)),
     route=if entry_layout &&

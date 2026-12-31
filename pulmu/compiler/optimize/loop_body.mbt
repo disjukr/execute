@@ -175,8 +175,38 @@ pub fn loop_body(
 ) -> LoopBody? {
   guard block.successors.contains(block.pc) &&
     block.steps.any(s => s.nodes.any(n => n is FloatEval(_, _, _, _, _, _))) &&
-    walk_spans(block.steps, true, true) is Some(walk) &&
-    region_graph([{ ..block, root: true, }], [walk.parts], []) is Some(g) else {
+    walk_spans(block.steps, true, true) is Some(walk) else {
+    return None
+  }
+  form_body(block, walk, fields, carry)
+}
+
+///|
+/// The private PE32 backend has no version snapshot or floating-point
+/// recovery. Prove that every access is a fixed field and that the
+/// whole trip can run without a trap or a helper after the page probes.
+pub fn private_walk32(block : @cfg.Block) -> LoopBody? {
+  guard block.successors.contains(block.pc) &&
+    block.steps.all(s => {
+      s.nodes.all(n => {
+        pure_integer(n) || n is (Check(_, _, false, _) | Load(_, _, _))
+      })
+    }) &&
+    walk_spans(block.steps, false, true, private32=true) is Some(walk) &&
+    !walk.partial else {
+    return None
+  }
+  form_body(block, walk, false, false)
+}
+
+///|
+fn form_body(
+  block : @cfg.Block,
+  walk : ArrayWalk,
+  fields : Bool,
+  carry : Bool,
+) -> LoopBody? {
+  guard region_graph([{ ..block, root: true, }], [walk.parts], []) is Some(g) else {
     return None
   }
   let steps = g.code[0]

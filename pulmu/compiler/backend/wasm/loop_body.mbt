@@ -9,6 +9,7 @@ fn loop_homes(
   scratch : Int32,
   carry : Bool,
   vectors : @optimize.LoopVectors?,
+  separate~ : Bool = false,
 ) -> FixedArray[Int32] {
   let end = plan.nodes.length()
   let last = FixedArray::make(end, -1)
@@ -62,8 +63,9 @@ fn loop_homes(
     if homes[i] != 0 || last[i] < 0 || node is (Literal(_) | CodeAddress(_)) {
       continue
     }
-    if vectors is Some(v) && v.outputs.contains(i + @ir.SLOTS) {
-      // First defined just before commit, with no earlier consumers.
+    // Exit-only work runs after the latch. Its operands and vector
+    // outputs must outlive the original last-use order.
+    if separate || (vectors is Some(v) && v.outputs.contains(i + @ir.SLOTS)) {
       homes[i] = next
       next += 1
       continue
@@ -148,6 +150,7 @@ fn Code::loop_spans(
   window : LoopWindow?,
   anchors~ : Map[Int32, (Int32, Int32)]? = None,
   definitions~ : (@optimize.FloatLeaf, FixedArray[Bool])? = None,
+  private32~ : Bool = false,
   opening~ : UInt64? = None,
   opened~ : UInt64 = 0UL,
   fail~ : Int32 = 0,
@@ -219,6 +222,8 @@ fn Code::loop_spans(
           c.span_probe(span, s.words[i].0, depth, cache~, resident~)
         }
       }
+    } else if private32 {
+      c.indexed_pointer(width, TARGET)
     } else {
       c.range_pointer(width, span.rights)
     }
@@ -355,27 +360,11 @@ fn Code::loop_index(
 }
 
 ///|
-/// Enclose the ordinary precise emitter in the remaining outer block.
-/// Every miss branches out of the inner block with no guest effects.
-/// Success joins the original link, polling and budget accounting.
-fn Code::loop_body(
+fn Code::loop_fp_guard(
   c : Code,
   plan : @optimize.LoopBody,
-  flags : Int32,
-  pc : UInt64,
-  vectors : @optimize.LoopVectors?,
-) -> Int32 {
-  let mut lifted = 0
-  let snapshot = if (flags & 4) != 0 {
-    c.publish_word()
-    Some(c.loop_snapshot(plan.spans))
-  } else {
-    None
-  }
-  c.raw(b"\x02\x40\x02\x40")
-  c.get(FUEL)
-  c.lit(plan.count.to_uint64())
-  c.raw(b"\x54\x0d\x00")
+  snapshot : LoopSnapshot?,
+) -> Unit {
   if snapshot is None {
     c.with_index(0x23, c.epoch_global.to_int())
     c.raw(b"\x45\x0d\x00")
@@ -397,13 +386,46 @@ fn Code::loop_body(
     c.lit(0x40800000UL - 0x2e000000UL)
     c.raw(b"\xa7\x4b\x0d\x00")
   }
+}
+
+///|
+/// Enclose the ordinary precise emitter in the remaining outer block.
+/// Every miss branches out of the inner block with no guest effects.
+/// Success joins the original link, polling and budget accounting.
+fn Code::loop_body(
+  c : Code,
+  plan : @optimize.LoopBody,
+  flags : Int32,
+  pc : UInt64,
+  vectors : @optimize.LoopVectors?,
+  private32~ : Bool = false,
+) -> Int32 {
+  let mut lifted = 0
+  let snapshot = if private32 {
+    c.publish_word()
+    None
+  } else if (flags & 4) != 0 {
+    c.publish_word()
+    Some(c.loop_snapshot(plan.spans))
+  } else {
+    None
+  }
+  c.raw(b"\x02\x40\x02\x40")
+  c.get(FUEL)
+  c.lit(plan.count.to_uint64())
+  c.raw(b"\x54\x0d\x00")
+  if private32 {
+    c.indexed_guard()
+  } else {
+    c.loop_fp_guard(plan, snapshot)
+  }
   let n = plan.spans.length()
   let scratch = if snapshot is Some(_) {
     @ir.SLOTS + n + 2 + (n + 2) / 2
   } else {
     @ir.SLOTS + n + 1
   }
-  let window = if snapshot is Some(_) && (flags & 8) != 0 {
+  let window = if private32 || (snapshot is Some(_) && (flags & 8) != 0) {
     c.loop_window(plan, scratch)
   } else {
     None
@@ -412,13 +434,24 @@ fn Code::loop_body(
     c.lit(4096UL)
     c.set(w.room)
   }
-  c.loop_spans(plan.spans, snapshot, window)
+  c.loop_spans(plan.spans, snapshot, window, private32~)
   if snapshot is Some(s) {
     c.loop_sample(s, 0, n)
   }
   let tiled = window is Some(_)
-  let homes = loop_homes(plan, scratch + tiled.to_int(), tiled, vectors)
-  if tiled {
+  let homes = loop_homes(
+    plan,
+    scratch + tiled.to_int(),
+    tiled,
+    vectors,
+    separate=private32 && tiled,
+  )
+  let repeat = if private32 && tiled {
+    Some(walk_carry(plan, homes, pc))
+  } else {
+    None
+  }
+  if tiled && repeat is None {
     // Initial words are read only after all fixed spans and versions
     // are known. Each has its own home across the entire inner loop.
     for id, cell in plan.cells {
@@ -431,7 +464,12 @@ fn Code::loop_body(
       }
     }
   }
-  if window is Some(w) {
+  if repeat is Some(_) {
+    c.get(FUEL)
+    c.set(ACQUIRED_FUEL)
+    c.loop_limit(plan.count)
+    c.raw(b"\x03\x40")
+  } else if window is Some(w) {
     c.lit(0UL)
     c.set(w.done)
     c.raw(b"\x03\x40\x02\x40")
@@ -441,6 +479,7 @@ fn Code::loop_body(
   let mut first = true
   for i, node in plan.nodes {
     if homes[i] == 0 ||
+      (repeat is Some(schedule) && !schedule.early[i + @ir.SLOTS]) ||
       (tiled && plan.cells.contains(@ir.SLOTS + i)) ||
       (vectors is Some(v) && v.outputs.contains(@ir.SLOTS + i)) {
       continue
@@ -511,6 +550,10 @@ fn Code::loop_body(
   }
   if window is None && snapshot is Some(s) {
     c.loop_publish(s)
+  }
+  if repeat is Some(schedule) && window is Some(w) {
+    c.walk_exit(plan, schedule, homes, pc, w)
+    return lifted
   }
   // Push the new versions before changing *any* header parameter.
   // A source may be a guest register, another cell or the old word.

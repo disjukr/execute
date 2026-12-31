@@ -98,6 +98,7 @@ fn walk_spans(
   steps : Array[@ir.Step],
   partial : Bool,
   independent : Bool,
+  private32~ : Bool = false,
 ) -> ArrayWalk? {
   guard steps.length() >= 4 &&
     steps.length() <= (if partial { 192 } else { 20 }) &&
@@ -141,7 +142,8 @@ fn walk_spans(
       }
     }
   }
-  guard checks >= 3 && checks <= (if partial { 48 } else { 8 }) else {
+  guard checks >= (if private32 { 2 } else { 3 }) &&
+    checks <= (if partial { 48 } else { 8 }) else {
     return None
   }
   // Each part begins at its only faultable instruction. Share the
@@ -189,7 +191,11 @@ fn walk_spans(
           field.address == @ir.SLOTS + j &&
           field.bytes == width &&
           field.offset == 0 &&
-          (if update { partial } else { s.nodes[j + 1:].all(pure_integer) }) else {
+          (if update {
+            partial || private32
+          } else {
+            s.nodes[j + 1:].all(pure_integer)
+          }) else {
           return None
         }
       } else {
@@ -251,9 +257,10 @@ fn walk_spans(
   }
   // A missed guard still pays for the preheader. Avoid a speculative
   // prefix for sparse fields or an entirely invariant set of bases.
+  // A private PE32 walk amortizes even one probe per field over the
+  // following trips. It must account for every check up front.
   guard distance > 0 &&
-    spans.length() >= 2 &&
-    spans.length() < covered &&
+    (private32 || (spans.length() >= 2 && spans.length() < covered)) &&
     (covered == checks || (covered >= 4 && 2 * covered >= checks)) else {
     return None
   }

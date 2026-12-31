@@ -90,6 +90,27 @@ fn Code::loop_convergence(
 }
 
 ///|
+fn Code::advance_pointers(
+  c : Code,
+  w : LoopWindow,
+  plan : @optimize.LoopBody,
+) -> Unit {
+  c.get(w.room)
+  c.lit(w.step.to_uint64())
+  c.op(0x7d)
+  c.set(w.room)
+  for i, span in plan.spans {
+    if span.stride != 0 {
+      let ptr = c.slot(@ir.SLOTS + i)
+      c.get(ptr)
+      c.lit(span.stride.to_int64().reinterpret_as_uint64())
+      c.op(0x7c)
+      c.set(ptr)
+    }
+  }
+}
+
+///|
 /// A successful trip has committed its entire CPU state. Repeat only
 /// for the same header, deferring no poll or service. The shared path
 /// publishes before consuming more than PUBLISH_INTERVAL instructions.
@@ -116,19 +137,7 @@ fn Code::loop_advance(
   c.get(w.room)
   c.lit(w.step.to_uint64())
   c.raw(b"\x58\x0d\x00")
-  c.get(w.room)
-  c.lit(w.step.to_uint64())
-  c.op(0x7d)
-  c.set(w.room)
-  for i, span in plan.spans {
-    if span.stride != 0 {
-      let ptr = c.slot(@ir.SLOTS + i)
-      c.get(ptr)
-      c.lit(span.stride.to_int64().reinterpret_as_uint64())
-      c.op(0x7c)
-      c.set(ptr)
-    }
-  }
+  c.advance_pointers(w, plan)
   c.raw(b"\x0c\x01\x0b\x0b")
   // A miss on trip one owns no lock. A later miss publishes the
   // committed prefix and rejoins the original budget and PC checks.
