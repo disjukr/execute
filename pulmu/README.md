@@ -702,7 +702,8 @@ reconstructs the physical registers and tags relative to the actual TOP.
 
 The [PE32 self-loop planner](compiler/optimize/float_trip.mbt) can
 combine integer index updates and x87 products and sums on this layout.
-It requires a private mapping lease, an empty stack, 24-bit precision,
+Both synchronous and worker baselines require an active private
+mapping lease, an empty stack, 24-bit precision,
 nearest rounding, masked exceptions and sticky PE. Input bounds and
 exponent propagation rule out exceptional intermediate results. Before
 a backedge commits, all accesses must hit resident private pages and

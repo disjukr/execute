@@ -2103,21 +2103,30 @@ pub fn emit(
   // Split repair changes the memory contract, not the per-block x87
   // stack. Retain the exact same grouping and range proofs while
   // leaving each fallback operand on the two-page path.
-  let pe32_float = pe32 &&
+  let baseline_float = pe32 &&
     !optimize &&
     !traced &&
     (short_access || split_repair) &&
     call_group is None &&
     parameters == 0 &&
     !mapped &&
-    series is None &&
-    (if batch {
-      shared && blocks.any(b => b.successors.contains(b.pc) && dense_x87(b))
-    } else {
+    series is None
+  // A sole-thread CPU does not batch shared stripes. It can still
+  // prove the same balanced layout and probe the exclusive index.
+  let float_cycles = baseline_float &&
+    (
+      (batch && shared) ||
+      (!shared && short_access && invariant_records is Some(_))
+    ) &&
+    blocks.any(b => b.successors.contains(b.pc) && dense_x87(b))
+  let pe32_float = float_cycles ||
+    (
+      baseline_float &&
+      !batch &&
       blocks.any(b => {
         b.steps.length() >= 4 && b.steps.any(s => s.x87 is Some(_))
       })
-    })
+    )
   // Share the baseline fragments between the layout proof and lowering.
   // The persistent memo is not present for every compilation.
   let float_parts : Map[Int32, Array[@optimize.Fragment]]? = if pe32_float &&
@@ -2141,7 +2150,7 @@ pub fn emit(
           body
         },
         x87,
-        cycles=batch,
+        cycles=float_cycles,
       )
     None => None
   }
@@ -2187,7 +2196,7 @@ pub fn emit(
     let trips = @optimize.private_branches32(blocks, labels, summary is Some(_))
     // Only the public baseline owns this relative stack layout.
     // A diagnostic build must observe each individual operation.
-    if batch && baseline_x87 && cells is Some(_) && !@ir.x87_observation() {
+    if float_cycles && cells is Some(_) && !@ir.x87_observation() {
       for i, b in blocks {
         if b.successors.contains(b.pc) &&
           dense_x87(b) &&
