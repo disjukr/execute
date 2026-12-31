@@ -737,14 +737,41 @@ fn Code::indexed_guard(c : Code) -> Unit {
 }
 
 ///|
-fn Code::indexed_pointer(c : Code, bytes : Int32, scratch : Int32) -> Unit {
+fn Code::indexed_pointer(
+  c : Code,
+  bytes : Int32,
+  scratch : Int32,
+  read_cache~ : Bool = false,
+) -> Unit {
   let tags = c.epoch_global.to_int()
   c.get(MOVE_ADDRESS)
   c.lit(0xffffffff00000fffUL)
   c.op(0x83)
   c.lit((4096 - bytes).to_uint64())
   c.raw(b"\x56\x0d\x00")
+  if read_cache {
+    // Read-only constants are absent from the private RW index. On a
+    // miss accept only a live tag for this exact readable page. Never
+    // call the page service between preflight and the last trip.
+    c.raw(b"\x02\x7e\x02\x40")
+  }
   c.low_frame(tags + 1, scratch, 0, address=MOVE_ADDRESS)
+  if read_cache {
+    c.raw(b"\x0c\x01\x0b")
+    c.cached_frame(
+      RUNTIME_TAGS,
+      scratch,
+      Some(1),
+      lease_tags=Some(tags),
+      address=MOVE_ADDRESS,
+      depth=1,
+    )
+    c.tee(scratch)
+    c.lit(4095UL)
+    c.raw(b"\x83\x50\x45\x0d\x01")
+    c.get(scratch)
+    c.op(0x0b)
+  }
   c.get(MOVE_ADDRESS)
   c.lit(4095UL)
   c.raw(b"\x83\x7c")

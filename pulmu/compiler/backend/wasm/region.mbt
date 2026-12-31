@@ -1776,12 +1776,12 @@ pub fn emit(
   // the multi-base one-shot blocks from the repeating bodies.
   let private_spans : Map[Int32, Bool] = Map([])
   let mut private_checks_saved = 0
+  let repair_segments = Map([])
   let invariant_records = if pe32 &&
     !optimize &&
     !traced &&
     !mapped &&
-    outline &&
-    short_access &&
+    ((outline && short_access) || split_repair) &&
     (versioned || !shared) &&
     parameters == 0 &&
     series is None {
@@ -1793,10 +1793,19 @@ pub fn emit(
       let repeats = b.successors.contains(b.pc)
       // A local PE32 CPU can also bind the dispatcher's mapping
       // lease. Only repeat a complete guarded trip in that mode.
-      if !shared && !repeats {
+      if (!shared || split_repair) && !repeats {
         continue
       }
-      if repeats && @optimize.invariant_record32(b.steps) is Some(group) {
+      // A repaired loop must keep the original segmented steps on a
+      // miss. Limit this projection and its guards to the private arm.
+      let (b, mask) = if split_repair {
+        @optimize.flat_block(b, true)
+      } else {
+        (b, 0)
+      }
+      if !split_repair &&
+        repeats &&
+        @optimize.invariant_record32(b.steps) is Some(group) {
         result[i] = group
         c.leased = true
       } else if @optimize.private_body32(b) is Some((plan, saved, ordered)) {
@@ -1805,6 +1814,9 @@ pub fn emit(
           private_checks_saved += saved
         }
         bodies[i] = plan
+        if mask != 0 {
+          repair_segments[i] = mask
+        }
         c.leased = true
       }
     }
@@ -2324,6 +2336,7 @@ pub fn emit(
         vectors,
         private32=pe32,
         ordered=ordered.unwrap_or(false),
+        segments=repair_segments.get(index).unwrap_or(0),
       )
       forwarded_loads += program.forwarded
       reused_loads += program.reused

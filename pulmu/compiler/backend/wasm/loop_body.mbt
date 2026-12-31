@@ -226,7 +226,11 @@ fn Code::loop_spans(
         }
       }
     } else if private32 {
-      c.indexed_pointer(width, TARGET)
+      c.indexed_pointer(
+        width,
+        TARGET,
+        read_cache=window is Some(_) && span.rights == 1,
+      )
     } else {
       c.range_pointer(width, span.rights)
     }
@@ -403,6 +407,7 @@ fn Code::loop_body(
   vectors : @optimize.LoopVectors?,
   private32~ : Bool = false,
   ordered~ : Bool = false,
+  segments~ : Int32 = 0,
 ) -> Int32 {
   let mut lifted = 0
   let snapshot = if private32 {
@@ -419,6 +424,7 @@ fn Code::loop_body(
   c.lit(plan.count.to_uint64())
   c.raw(b"\x54\x0d\x00")
   if private32 {
+    c.guard_segments(segments, fallback=true)
     c.indexed_guard()
   } else {
     c.loop_fp_guard(plan, snapshot)
@@ -439,6 +445,15 @@ fn Code::loop_body(
     c.set(w.room)
   }
   c.loop_spans(plan.spans, snapshot, window, private32~, ordered~)
+  for i, offset in plan.aligned {
+    c.get(c.slot(@ir.SLOTS + i))
+    if offset != 0 {
+      c.lit(offset.to_uint64())
+      c.op(0x7c)
+    }
+    c.lit(15UL)
+    c.raw(b"\x83\x50\x45\x0d\x00")
+  }
   if snapshot is Some(s) {
     c.loop_sample(s, 0, n)
   }

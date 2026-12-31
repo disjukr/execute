@@ -112,6 +112,42 @@ pub fn array_walk(
 }
 
 ///|
+/// Packed integer operations have neither a floating-point environment
+/// nor an exceptional exit. Keep their two halves in the ordinary SSA graph.
+fn packed_integer(n : @ir.Node) -> Bool {
+  n
+  is (Lanes(_, _, _, _)
+  | Shuffle(_, _, _, _, _)
+  | Swizzle(_, _, _)
+  | PackedShift(_, _, _, _)
+  | Narrow(_, _, _, _)
+  | MoveMask(_, _, _))
+}
+
+///|
+/// A single page check covers exactly two adjacent projections. No
+/// other effect may intervene between the check and the transfer.
+fn vector_field(s : @ir.Step, j : Int32, write : Bool) -> Bool {
+  let ptr = @ir.SLOTS + j
+  if write {
+    guard s.stores is [low, high] else { return false }
+    low.address == ptr &&
+    low.offset == 0 &&
+    low.bytes == 8 &&
+    high.address == ptr &&
+    high.offset == 8 &&
+    high.bytes == 8 &&
+    s.nodes[j + 1:].all(n => pure_integer(n) || packed_integer(n))
+  } else {
+    j + 2 < s.nodes.length() &&
+    s.nodes[j + 1] is Load(a, 0, 8) &&
+    a == ptr &&
+    s.nodes[j + 2] is Load(b, 8, 8) &&
+    b == ptr
+  }
+}
+
+///|
 /// The pointer-walk backend counts bytes and needs one common
 /// absolute stride. A Region SSA loop advances each span separately
 /// and bounds its inner loop by the shortest remaining trip count.
@@ -127,7 +163,7 @@ fn walk_spans(
   // compact limits on one-shot blocks and existing pointer walks.
   let displaced = private32 && !once
   guard steps.length() >= 4 &&
-    steps.length() <= (if partial { 192 } else if displaced { 40 } else { 20 }) &&
+    steps.length() <= (if partial { 192 } else if displaced { 80 } else { 20 }) &&
     (once || steps.any(s => !s.stores.is_empty())) else {
     return None
   }
@@ -137,7 +173,7 @@ fn walk_spans(
     guard !s.barrier &&
       s.x87 is None &&
       s.event is None &&
-      s.stores.length() <= 1 &&
+      s.stores.length() <= (if displaced { 2 } else { 1 }) &&
       (!s.branches || k == steps.length() - 1) else {
       return None
     }
@@ -152,13 +188,14 @@ fn walk_spans(
     }
     for n in s.nodes {
       match n {
-        Check(_, _, aligned, _) => {
-          if private32 && aligned {
+        Check(_, size, aligned, _) => {
+          if private32 && aligned && !(displaced && size == 16) {
             return None
           }
           checks += 1
         }
         Load(_, _, _) => ()
+        n if displaced && packed_integer(n) => ()
         // The numeric evaluator operates on bits and MXCSR only.
         // A lane trap still exits at the original in-order instruction.
         // The PE32 integer path has no speculative floating-point exit.
@@ -193,10 +230,16 @@ fn walk_spans(
     let s = part.step
     let mut checked = false
     for j, node in s.nodes {
-      guard node is Check(a, width, false, write) else {
+      guard node is Check(a, width, aligned, write) else {
         // Only a load from this exact check may consume its pointer.
-        if node is Check(_, _, _, _) {
-          return None
+        // A high half must belong to the same immediately preceding check.
+        if displaced &&
+          node is Load(ptr, offset, 8) &&
+          offset is (0 | 8) &&
+          ptr >= @ir.SLOTS &&
+          ptr == @ir.SLOTS + j - 1 - offset / 8 &&
+          s.nodes[ptr - @ir.SLOTS] is Check(_, 16, _, false) {
+          continue
         }
         if node is Load(ptr, offset, bytes) &&
           (
@@ -210,13 +253,15 @@ fn walk_spans(
         continue
       }
       guard !checked &&
-        width is (1 | 2 | 4 | 8) &&
+        ((!aligned && width is (1 | 2 | 4 | 8)) || (displaced && width == 16)) &&
         write == !s.stores.is_empty() else {
         return None
       }
       checked = true
       let update = write && s.single_update()
-      if write {
+      if width == 16 {
+        guard vector_field(s, j, write) else { return None }
+      } else if write {
         // Only a private, validated read/write page can replace the
         // ordinary locked read-modify-write. No barriers or traps.
         guard s.stores is [field] &&

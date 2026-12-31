@@ -31,6 +31,9 @@ pub(all) struct LoopBody {
   writes : Array[(Int32, Int32)]
   guards : Array[Int32]
   cells : Map[Int32, LoopCell]
+  // Map a span to the low four displacement bits of any aligned
+  // vector operand. They must agree throughout the window.
+  aligned : Map[Int32, Int32]
   reused : Int32
   forwarded : Int32
   eliminated : Int32
@@ -183,7 +186,7 @@ pub fn loop_body(
 
 ///|
 /// The private PE32 backend has no version snapshot or floating-point
-/// recovery. Prove that every access is a fixed field and that the
+/// recovery. Packed integer operations have no such dependencies. Prove that every access is a fixed field and that the
 /// whole trip can run without a trap or a helper after the page probes.
 pub fn private_body32(block : @cfg.Block) -> (LoopBody, Int32, Bool)? {
   let once = !block.successors.contains(block.pc)
@@ -248,6 +251,7 @@ fn form_body(
       Map([])
     },
   }
+  let aligned = Map([])
   let zero = v.add(Literal(0UL))
   let mut effects = steps[0].before.slots[@ir.SLOTS]
   for index, part in steps {
@@ -261,7 +265,17 @@ fn form_body(
     let mut access = None
     for j, node in s.nodes {
       let id = match node {
-        Check(a, _, false, _) => {
+        Check(a, size, align, _) => {
+          if align {
+            guard size == 16 &&
+              walk.fields[index] is Some((i, d)) &&
+              (walk.spans[i].stride & 15) == 0 else {
+              return None
+            }
+            let low = (d - walk.spans[i].low) & 15
+            guard aligned.get(i).unwrap_or(low) == low else { return None }
+            aligned[i] = low
+          }
           access = Some(
             match walk.fields[index] {
               Some((i, d)) => LoopRead::Field(i, d - walk.spans[i].low)
@@ -270,10 +284,13 @@ fn form_body(
           )
           zero
         }
-        Load(_, 0, width) => {
-          guard access is Some(source) && mem.read(v, source, width) is Some(id) else {
-            return None
+        Load(_, off, width) => {
+          let source = match access {
+            Some(Field(i, d)) => LoopRead::Field(i, d + off)
+            Some(Indexed(a)) if off == 0 => LoopRead::Indexed(a)
+            _ => return None
           }
+          guard mem.read(v, source, width) is Some(id) else { return None }
           id
         }
         FloatEval(code, a, hi, b, bh, ctrl) => {
@@ -298,7 +315,7 @@ fn form_body(
           guard input(cond) == zero else { return None }
           zero
         }
-        n if pure_integer(n) || n is Lanes(_, _, _, _) =>
+        n if pure_integer(n) || packed_integer(n) =>
           v.fold(map_inputs(n, input))
         _ => return None
       }
@@ -308,7 +325,7 @@ fn form_body(
       guard access is Some(Field(span, offset)) else { return None }
       mem.stores.push({
         span,
-        offset,
+        offset: offset + store.offset,
         bytes: store.bytes,
         value: input(store.value),
       })
@@ -348,6 +365,7 @@ fn form_body(
   }
   Some({
     spans: walk.spans,
+    aligned,
     nodes: v.nodes,
     reads: mem.reads,
     stores,
