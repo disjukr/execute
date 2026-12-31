@@ -263,6 +263,37 @@ test "shared factors use the low exponent slack in both product orders" {
 }
 
 ///|
+test "checked x87 values restart the normal grid proof without narrowing unrelated inputs" {
+  let (g, _) = begin_leaf(Map([]), true, check_ranges=true)
+  let x = g.v.add(Parameter(0))
+  let y = g.v.add(Parameter(1))
+  let z = g.v.add(Parameter(2))
+  for id in [x, y, z] {
+    g.reals[id] = id
+    g.ranges[id] = { unit: -55, top: 24, }
+  }
+  ignore(g.arithmetic(@fp.MUL, x, y, None).unwrap())
+  ignore(g.arithmetic(@fp.MUL, z, x, None).unwrap())
+  let guards = []
+  let q = g.arithmetic(@fp.DIV, y, z, Some(guards)).unwrap()
+  assert_eq(g.ranges[q].input_limits(), (0x2b800000UL, 0x28000000UL))
+  // A product of two guarded quotients just fits at 2^-126.
+  let square = g.arithmetic(@fp.MUL, q, q, Some(guards)).unwrap()
+  ignore(g.arithmetic(@fp.MUL, q, y, Some(guards)).unwrap())
+  assert_eq(guards.length(), 1)
+  assert_true(g.arithmetic(@fp.MUL, square, q, None) is None)
+  ignore(g.arithmetic(@fp.MUL, square, q, Some(guards)).unwrap())
+  assert_eq(guards.length(), 2)
+  // Common subexpression elimination cannot drop a path-local guard.
+  let other = []
+  assert_eq(g.arithmetic(@fp.DIV, y, z, Some(other)), Some(q))
+  assert_eq(other, [guards[0]])
+  let limits = g.leaf_bounds(weighted=true).unwrap()
+  assert_eq(limits[x].0, 0x27800000UL)
+  assert_eq(limits[y].0, 0x2f800000UL)
+}
+
+///|
 test "a constant quotient can guard a scaled stack index" {
   // mov eax,7 / xor edx,edx / mov ecx,3 / div ecx / fld [esp+edx*4+8]
   let b = ssa_block(

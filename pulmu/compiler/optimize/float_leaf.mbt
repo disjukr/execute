@@ -94,6 +94,7 @@ priv struct LeafBuilder {
   reals : Map[Int32, Int32]
   fields : Map[Int32, UInt64]?
   ranges : Map[Int32, Binary32]
+  checked : Map[Int32, Bool]?
   exits : Array[LeafExit]
   mut visits : Int32
   mut forwarded : Int32
@@ -623,9 +624,17 @@ fn LeafBuilder::arithmetic(
   }
   let result = v.add(FloatBinary(action, 32, x, y))
   v.facts[result - @ir.SLOTS] = { must: 0UL, may: 0xffffffffUL, }
-  // The smallest normal has grid spacing 2^-149, and the largest
-  // finite result is below 2^128. Do not propagate a tighter grid.
-  g.ranges[result] = { unit: -149, top: 128, }
+  // Narrow a checked intermediate once so later operations can
+  // resume static proofs. Two grid spacings of 2^-63 still have an
+  // exact product on the normal grid. Keep this guard on every path
+  // producing the value, even when the SSA node is shared.
+  let range : Binary32 = if g.checked is Some(checked) {
+    checked[result] = true
+    { unit: -63, top: 40, }
+  } else {
+    { unit: -149, top: 128, }
+  }
+  g.ranges[result] = range
   let mask = v.add(Literal(0x7fffffffUL))
   let zero = v.add(Literal(0UL))
   fn is_zero(id : Int32) -> Int32 {
@@ -634,12 +643,17 @@ fn LeafBuilder::arithmetic(
   // A sum or difference of finite binary32 values cannot lose a
   // nonzero result to zero. Products and quotients can. Reject
   // rounding up to the smallest normal as in the short x87 stage.
-  let low = if kind is (@fp.MUL | @fp.DIV) { 0x800001UL } else { 0x800000UL }
+  let (low, width) = if g.checked is Some(_) {
+    range.input_limits()
+  } else {
+    let first = if kind is (@fp.MUL | @fp.DIV) { 0x800001UL } else { 0x800000UL }
+    (first, 0x7f7fffffUL - first)
+  }
   let mag = v.binary(And, result, mask)
   let normal = v.binary(
     Lt,
     v.binary(Sub, mag, v.add(Literal(low))),
-    v.add(Literal(0x7f800000UL - low)),
+    v.add(Literal(width + 1UL)),
   )
   let exact_zero = match kind {
     @fp.DIV => v.binary(And, is_zero(result), is_zero(x))
@@ -768,6 +782,7 @@ fn begin_leaf(
   more_paths~ : Bool = false,
   long_calls~ : Bool = false,
   track_inputs~ : Bool = false,
+  check_ranges~ : Bool = false,
 ) -> (LeafBuilder, LeafState) {
   let g : LeafBuilder = {
     v: {
@@ -794,6 +809,7 @@ fn begin_leaf(
       None
     },
     ranges: Map([]),
+    checked: if check_ranges { Some(Map([])) } else { None },
     exits: [],
     visits: 0,
     forwarded: 0,

@@ -69,8 +69,13 @@ fn LeafBuilder::leaf_bounds(
   }
   let products = FixedArray::make(@ir.SLOTS + g.v.nodes.length(), 0)
   if weighted {
+    // Compare direct inputs with their peers. Reusing a guard on a
+    // computed value must not change which original factor gets slack.
     for i, node in g.v.nodes {
       if node is FloatBinary(FMul, 32, x, y) &&
+        inputs.contains(x) &&
+        inputs.contains(y) &&
+        !(g.checked is Some(checked) && checked.contains(@ir.SLOTS + i)) &&
         g.ranges.get(@ir.SLOTS + i) is Some(r) &&
         r.fits_normal() {
         products[x] += 1
@@ -93,7 +98,9 @@ fn LeafBuilder::leaf_bounds(
   }
   for i = g.v.nodes.length() - 1; i >= 0; i = i - 1 {
     let id = @ir.SLOTS + i
-    guard g.ranges.get(id) is Some(old) && !inputs.contains(id) else {
+    guard g.ranges.get(id) is Some(old) &&
+      !inputs.contains(id) &&
+      !(g.checked is Some(checked) && checked.contains(id)) else {
       continue
     }
     let requested = needs.get(id)
@@ -122,8 +129,10 @@ fn LeafBuilder::leaf_bounds(
             output,
             x,
             y,
-            g.v.nodes[a - @ir.SLOTS] is Literal(_),
-            g.v.nodes[b - @ir.SLOTS] is Literal(_),
+            g.v.nodes[a - @ir.SLOTS] is Literal(_) ||
+            (g.checked is Some(c) && c.contains(a)),
+            g.v.nodes[b - @ir.SLOTS] is Literal(_) ||
+            (g.checked is Some(c) && c.contains(b)),
             preference=products[a] - products[b],
           )
         } else {

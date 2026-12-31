@@ -464,6 +464,7 @@ fn lift_cycles(
       more_paths=limit >= 3,
       long_calls=limit >= 5,
       track_inputs=limit == 15,
+      check_ranges=automatic && limit == 18,
     )
     let guards = []
     if g.cycle_path(blocks, paths, 0, state, guards, limit >= 18, entry)
