@@ -276,6 +276,14 @@ instrumented build. AOT totals include host shortcuts, which have their
 own image rows. Compare the sample counts before drawing conclusions
 about small differences. Worker times overlap and can include stalls.
 
+The PE32 process runner can yield at a committed block boundary once
+it has retired at least 64 instructions and has 64 or fewer left in
+its quantum. The scheduler charges exactly the work done. The next
+slice starts at the saved PC. `budgetYields` counts these early returns
+and `budgetUnused` sums the unused allowance. `shortBudget` includes
+both yields and actual short-budget retries. Only `runQuantum` can
+return early for this reason. `PagedCpu.run` still honors exact cuts.
+
 The `retries` rows count exits to Tier 0 for a short remaining budget
 (`budget`), a failed specialization (`guard`) or a cross-page operand
 (`split`). One exit can retire several instructions or fault before the

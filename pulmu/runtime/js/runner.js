@@ -75,7 +75,9 @@ export function createProcessor(module, core, memory, maximum, location, options
     } else machine.bindFrame(frame);
     let retired;
     running = true;
-    try { retired = machine.run(budget, advanced, epoch); }
+    try {
+      retired = compat ? machine.runQuantum(budget, advanced, epoch) : machine.run(budget, advanced, epoch);
+    }
     finally { running = false; }
     if (trace) charged += retired;
     const reason = Number(machine.frame[STOP]);

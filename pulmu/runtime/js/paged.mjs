@@ -498,7 +498,7 @@ export class PagedCpu {
       const retry = () => ({exits:0, retired:0, retryMs:0});
       const repair = () => ({...retry(), eligible:0, recompiled:0, compileMs:0});
       const guard = {...repair(), restored:0, facts:0, redirected:0, available:0, short:0, attempts:0, tier1Retired:0, stalled:0, again:0};
-      this.#retries = {budget:retry(), guard, split:repair(), x87:repair()};
+      this.#retries = {budget:{...retry(), yields:0, unused:0}, guard, split:repair(), x87:repair()};
     }
     if (this.#warmup > 0 && (options.tier ?? 1) === 1) this.#baseline = options.baseline;
     this.#offload = this.#baseline?.offload && this.#warmGroups && options.deopt;
@@ -775,6 +775,8 @@ export class PagedCpu {
         result[reason+"CompileMs"] = row.compileMs;
       }
     }
+    result.budgetYields = this.#retries.budget.yields;
+    result.budgetUnused = this.#retries.budget.unused;
     result.guardRestored = this.#retries.guard.restored;
     const g = this.#retries.guard;
     Object.assign(result, {factExits:g.facts, factRedirected:g.redirected, factAvailable:g.available, factShort:g.short,
@@ -2996,6 +2998,17 @@ export class PagedCpu {
   get warmChain() { return this.#linked ? this.#engine.runWarm : undefined; }
 
   run(budget, advanced, generation) {
+    return this.#run(budget, advanced, generation, false);
+  }
+
+  // A process time slice is an upper bound. End it at a committed
+  // block boundary instead of interpreting a short tail. The caller
+  // charges only retired instructions and resumes at the saved PC.
+  runQuantum(budget, advanced, generation) {
+    return this.#run(budget, advanced, generation, true);
+  }
+
+  #run(budget, advanced, generation, quantum) {
     if (budget < 0n || budget >= BUDGET_LIMIT) throw new RangeError("Invalid instruction budget");
     // The native runner can supply a linked prefix. Direct callers
     // can use the same table and epoch check before looking up JS
@@ -3009,10 +3022,10 @@ export class PagedCpu {
         generation = this.#engine.sliceEpoch();
       }
     }
-    return this.#resume(budget,advanced,generation);
+    return this.#resume(budget,advanced,generation,quantum);
   }
 
-  #resume(budget, advanced, generation) {
+  #resume(budget, advanced, generation, quantum) {
     if (advanced !== undefined && (advanced < 0n || advanced > budget))
       throw new RangeError("Invalid linked instruction count");
     const installing = this.#pending.size > 0;
@@ -3106,6 +3119,17 @@ export class PagedCpu {
         if (retired === budget || ((this.#env.epochAddress || assumption) && this.#space.epoch() !== epoch)) {
           f[STOP] = f[FAULT] = 0n;
           continue slice;
+        }
+        // Never yield on a guard, a fault, an epoch change or an
+        // unproductive entry. A small quantum must still make progress.
+        if (quantum && f[STOP] === DEOPT && !attempted && retired >= 64n && budget-retired <= 64n) {
+          ++this.#shortBudget;
+          if (this.#retries) {
+            ++this.#retries.budget.yields;
+            this.#retries.budget.unused += Number(budget-retired);
+          }
+          f[STOP] = f[FAULT] = 0n;
+          break slice;
         }
         // The owner of a register assumption may be a different
         // entry from both the chain head and the committed resume PC.
