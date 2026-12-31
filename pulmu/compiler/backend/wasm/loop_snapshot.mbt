@@ -9,6 +9,7 @@ priv struct LoopSnapshot {
   writers : Array[Int32]
   pages : Int32
   held : Int32
+  active : Int32
   roots : Array[@optimize.LeafPage?]
 }
 
@@ -18,6 +19,7 @@ fn Code::loop_snapshot(
   spans : Array[@optimize.ArraySpan],
   pages~ : Int32 = -1,
   held~ : Int32 = -1,
+  active~ : Int32 = -1,
   roots~ : Array[@optimize.LeafPage?] = [],
 ) -> LoopSnapshot {
   let n = spans.length()
@@ -31,7 +33,7 @@ fn Code::loop_snapshot(
     }
   }
   words.push((c.slot(@ir.SLOTS + n + 1), base + n))
-  { words, writers, pages, roots, held, }
+  { words, writers, pages, roots, held, active, }
 }
 
 ///|

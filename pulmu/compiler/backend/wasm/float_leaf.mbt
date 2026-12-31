@@ -105,6 +105,7 @@ priv struct LeafHomes {
   mask : Int32
   first : Int32
   active : Int32
+  batch : LeafBatch?
 }
 
 ///|
@@ -199,7 +200,7 @@ fn Code::leaf_choose(
       c.op(0x0b)
     }
     Return(arm) => {
-      c.get(FUEL)
+      c.get(if homes.batch is Some(b) { b.remaining } else { FUEL })
       c.lit(plan.counts[arm].to_uint64())
       if plan.prefix is Some(p) && p.extra >= 0 {
         c.value(p.extra)
@@ -217,13 +218,27 @@ fn Code::leaf_choose(
         c.leaf_output(homes, i, id)
       }
       if !c.arm_steps.is_empty() && !(plan.prefix is Some(p) && p.extra >= 0) {
-        c.lit(arm.to_uint64())
-        c.set(homes.active + 1)
+        if homes.batch is Some(b) {
+          c.get(b.arms + arm)
+          c.raw(b"\x42\x01\x7c")
+          c.set(b.arms + arm)
+        } else {
+          c.lit(arm.to_uint64())
+          c.set(homes.active + 1)
+        }
       }
       c.lit(1UL << arm)
+      if homes.batch is Some(_) {
+        c.get(homes.mask)
+        c.op(0x84)
+      }
       c.set(homes.mask)
       if schedule is Some((_, opened)) {
         c.lit(opened)
+        if homes.batch is Some(_) {
+          c.get(homes.active)
+          c.op(0x84)
+        }
         c.set(homes.active)
       }
     }
@@ -383,6 +398,7 @@ fn Code::float_leaf(
     mask: output + 1,
     first: output + 2,
     active: output + 2 + plan.outputs.length(),
+    batch: None,
   }
   // Only this inner loop has an uninterrupted mapping reader.
   // Re-entry after a precision miss, service or budget stop can
@@ -422,6 +438,10 @@ fn Code::float_leaf(
   // Frozen operands survive the preparation of the next trip,
   // including a failed guard after a partial output calculation.
   let seed = homes.active + 2 + 2 * n
+  let batch = if window is Some(w) && c.sparse is None && w.can_batch(plan, entry) {
+    Some(leaf_batch(seed + 8, c.arm_steps.length()))
+  } else { None }
+  let homes = { ..homes, batch, }
   if recovery is Some(_) {
     c.get(FUEL)
     c.set(seed)
@@ -462,6 +482,7 @@ fn Code::float_leaf(
     plan.spans,
     pages~,
     held~,
+    active=if batch is Some(_) { homes.active } else { -1 },
     roots=if plan.share_stamps { plan.pages } else { [] },
   )
   if plan.prefix is None && plan.pages.is_empty() && plan.span_masks.is_empty() {
@@ -530,6 +551,9 @@ fn Code::float_leaf(
           c.leaf_define(plan, id, ready)
         }
       }
+      if batch is Some(b) {
+        c.batch_begin(b, plan, homes, shortest)
+      }
       c.raw(b"\x03\x40\x02\x40")
     } else if pinned != 0UL {
       // Check invariant addresses and their pairwise disjointness on
@@ -596,7 +620,9 @@ fn Code::float_leaf(
     if out.common {
       let id = out.values[0]
       c.leaf_define(plan, id, ready)
-      c.leaf_output(homes, i, id)
+      if batch is None {
+        c.leaf_output(homes, i, id)
+      }
     }
   }
   c.leaf_choose(
@@ -608,6 +634,9 @@ fn Code::float_leaf(
     initial.map(bits => (snapshot, bits)),
     inputs.unwrap_or(0UL),
   )
+  if batch is Some(b) && window is Some(w) {
+    c.batch_next(b, w, plan, homes, first)
+  }
   c.constants = None
   c.aliases = None
   let stores = if c.typed is Some(temps) && temps.graph is Some(graph) {
@@ -627,7 +656,7 @@ fn Code::float_leaf(
   }
   if !c.arm_steps.is_empty() {
     c.count_aborts = false
-    c.trip_tick(2)
+    if batch is Some(b) { c.batch_tick(b, false) } else { c.trip_tick(2) }
   }
   c.loop_claim(
     snapshot,
@@ -636,7 +665,7 @@ fn Code::float_leaf(
     deferred=initial.map(bits => (bits, homes.active)),
   )
   let mut open = 0UL
-  if window is Some(w) {
+  if window is Some(w) && batch is None {
     // A common dword cannot overlap any other stack output. Until
     // publication its last committed value supplies the next load.
     for (id, i) in w.carry {
@@ -660,7 +689,7 @@ fn Code::float_leaf(
   }
   for i, out in plan.outputs {
     if out.target is Word(span, d) {
-      if window is Some(w) && w.once.contains(i) {
+      if batch is None && window is Some(w) && w.once.contains(i) {
         continue
       }
       c.leaf_group(homes, open, out.arms)
@@ -678,7 +707,11 @@ fn Code::float_leaf(
   }
   c.leaf_group(homes, open, 0UL)
   open = 0UL
-  c.leaf_publish(snapshot, homes.count, plan.counts)
+  if batch is Some(_) {
+    c.loop_publish(snapshot)
+  } else {
+    c.leaf_publish(snapshot, homes.count, plan.counts)
+  }
   let mut pending = 0UL
   fn flush_images(next : UInt64) -> Unit {
     if pending != 0UL {
@@ -722,7 +755,9 @@ fn Code::float_leaf(
   }
 
   flush_images(0UL)
-  if count {
+  if batch is Some(b) && count {
+    c.batch_tick(b, true)
+  } else if count {
     let variable = plan.prefix is Some(p) && p.extra >= 0
     c.trip_commit(homes.active + 1, if variable { homes.count } else { -1 })
   }
@@ -768,7 +803,22 @@ fn Code::float_leaf(
     c.get(FUEL)
     c.lit(shortest.to_uint64())
     c.raw(b"\x5a\x71")
-    if window is Some(_) {
+    if batch is Some(_) {
+      c.raw(b"\x45\x0d\x00")
+      c.get(homes.active + 1)
+      c.raw(b"\x50\x0d\x00")
+      // Keep the pinned translations, but require the *next* even
+      // generation on the next claim. Stop before saturation.
+      let stamp = snapshot.words[snapshot.writers[0]].1
+      c.get(stamp)
+      c.raw(b"\x42\x02\x7c")
+      c.tee(stamp)
+      c.raw(b"\x42\x7e\x51\x0d\x00")
+      if !c.arm_steps.is_empty() {
+        c.trip_tick(1)
+      }
+      c.raw(b"\x0c\x01\x0b\x0b")
+    } else if window is Some(_) {
       // Every successful backedge returns to an empty x87 stack
       // without changing FCW, TOP, sticky PE or exception summary.
       // Reopen all spans after publishing the shared writer.

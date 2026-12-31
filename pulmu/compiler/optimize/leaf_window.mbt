@@ -13,6 +13,49 @@ pub(all) struct LeafWindow {
 }
 
 ///|
+/// Simulate more than one trip before claiming the writer only when
+/// all reads of written words have exact feedback and the final words
+/// can be published in any order, even across mutually exclusive arms.
+pub fn LeafWindow::can_batch(w : LeafWindow, p : FloatLeaf, entry : UInt64) -> Bool {
+  guard p.prefix is Some(prefix) && prefix.return_pc == entry &&
+    !w.carry.is_empty() && !p.span_masks.is_empty() &&
+    p.pages.all(page => !(page is Some(root) &&
+      (w.fixed & (1UL << root.source)) == 0UL)) else { return false }
+  for i, span in p.spans {
+    if (w.fixed & (1UL << i)) == 0UL &&
+      (!span.narrow || span.rights != 1 || p.field_bias(i) != 0) {
+      return false
+    }
+  }
+  for id, (index, _) in p.reads {
+    if index == 0 && !w.loads.contains(id) && !w.carry.any(t => t.0 == id) &&
+      !w.checks.any(t => t.0 == id) {
+      return false
+    }
+  }
+  let words = []
+  let mut returns = false
+  for out in p.outputs {
+    match out.target {
+      Register(@ir.PC) => {
+        let id = out.values[0]
+        returns = out.common && id >= @ir.SLOTS &&
+          p.nodes[id - @ir.SLOTS] is CodeAddress(pc) && pc == entry
+      }
+      Word(0, offset) => {
+        for d in words {
+          if d < offset + 4 && offset < d + 4 { return false }
+        }
+        words.push(offset)
+      }
+      Word(_, _) => return false
+      _ => ()
+    }
+  }
+  returns
+}
+
+///|
 /// A dword accessed through SP is stable if no reaching store touches
 /// it. An exact overwrite with the same definition on every return can
 /// also be guarded, but an overlapping or optional store cannot.

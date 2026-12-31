@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: MIT
+
+///|
+/// Tentative trips advance only private locals. No frame, guest page,
+/// flag recipe, x87 cell or fuel change is visible before validation.
+priv struct LeafBatch {
+  remaining : Int32
+  floor : Int32
+  arms : Int32
+  shadow : Int32
+  saved : Array[(Int32, Int32, Int32)]
+}
+
+///|
+fn leaf_batch(start : Int32, n : Int32) -> LeafBatch {
+  {
+    remaining: start,
+    floor: start + 1,
+    arms: start + 2,
+    shadow: start + 2 + n,
+    saved: [],
+  }
+}
+
+///|
+/// Redirect the register inputs of the inner loop to shadow locals.
+/// The outer definitions still dominate the rollback path. End the
+/// redirection before emitting any frame transfers or flag recovery.
+fn Code::batch_begin(
+  c : Code,
+  b : LeafBatch,
+  plan : @optimize.FloatLeaf,
+  homes : LeafHomes,
+  shortest : Int32,
+) -> Unit {
+  c.raw(b"\x03\x40\x02\x40")
+  c.get(FUEL)
+  c.set(b.remaining)
+  // Leave room for the longest next trip unless the entire
+  // remaining budget already fits within one publication.
+  let mut longest = shortest
+  for cost in plan.counts {
+    longest = longest.max(cost)
+  }
+  c.get(FUEL)
+  c.lit(@ir.PUBLISH_INTERVAL - longest.to_uint64())
+  c.op(0x7d)
+  c.lit(shortest.to_uint64())
+  c.get(FUEL)
+  c.lit(@ir.PUBLISH_INTERVAL)
+  c.op(0x56)
+  c.with_index(0x23, c.epoch_global.to_int())
+  c.raw(b"\x45\x71\x1b")
+  c.set(b.floor)
+  c.lit(0UL)
+  c.set(homes.mask)
+  c.lit(0UL)
+  c.set(homes.active)
+  // Only a page turn or a full window retries from the next head.
+  // A real guard failure must take the ordinary path exactly once.
+  c.lit(0UL)
+  c.set(homes.active + 1)
+  for i, _ in c.arm_steps {
+    c.lit(0UL)
+    c.set(b.arms + i)
+  }
+  for i, out in plan.outputs {
+    if out.target is Register(r) {
+      let slot = VALUE + r
+      let old = c.local_index(slot)
+      c.get(slot)
+      c.set(b.shadow + r)
+      let next = c.local_index(b.shadow + r)
+      c.locals[slot] = next
+      b.saved.push((r, i, old))
+    }
+  }
+}
+
+///|
+/// Finish one speculative iteration. A guard on the next iteration
+/// may still end the group, so its common outputs must not overwrite
+/// the last successful ones. Optional outputs retain their last value.
+fn Code::batch_next(
+  c : Code,
+  b : LeafBatch,
+  w : @optimize.LeafWindow,
+  plan : @optimize.FloatLeaf,
+  homes : LeafHomes,
+  first : Int32,
+) -> Unit {
+  for i, out in plan.outputs {
+    if out.common {
+      c.leaf_output(homes, i, out.values[0])
+    }
+  }
+  for (id, i) in w.carry {
+    c.get(homes.first + i)
+    c.raw(b"\xa7\xad")
+    c.set(c.slot(first + id - @ir.SLOTS))
+  }
+  for (r, i, old) in b.saved {
+    c.get(homes.first + i)
+    c.set(b.shadow + r)
+    c.locals[VALUE + r] = old
+  }
+  c.get(b.remaining)
+  c.get(homes.count)
+  c.op(0x7d)
+  c.tee(b.remaining)
+  c.get(b.floor)
+  c.op(0x5a)
+  if !c.arm_steps.is_empty() {
+    c.raw(b"\x04\x40")
+    c.trip_tick(1)
+    c.raw(b"\x0c\x02\x0b")
+  } else {
+    c.raw(b"\x0d\x01")
+  }
+  c.lit(1UL)
+  c.set(homes.active + 1)
+  c.raw(b"\x0b\x0b")
+  // A failing first iteration has no state to publish.
+  c.get(FUEL)
+  c.get(b.remaining)
+  c.op(0x7d)
+  c.tee(homes.count)
+  c.raw(b"\x50\x0d\x00")
+}
+
+///|
+fn Code::batch_tick(c : Code, b : LeafBatch, success : Bool) -> Unit {
+  let base = c.imported_globals()
+  let slot = base + (if success { 0 } else { 2 })
+  c.with_index(0x23, slot)
+  for i, _ in c.arm_steps {
+    c.get(b.arms + i)
+    c.op(0x7c)
+    if success {
+      c.with_index(0x23, base + 3 + i)
+      c.get(b.arms + i)
+      c.op(0x7c)
+      c.with_index(0x24, base + 3 + i)
+    }
+  }
+  c.with_index(0x24, slot)
+}
