@@ -137,6 +137,22 @@ fn operation(
 }
 
 ///|
+/// Return the two result words and the optional diagnostic route
+/// together. A common FLD, FST or arithmetic operation must not
+/// allocate a temporary tuple in the execution engine.
+#valtype
+pub(all) struct X87Result {
+  lo : UInt64
+  hi : UInt64
+  route : Int32
+}
+
+///|
+fn X87Result::new(lo : UInt64, hi : UInt64, route : Int32) -> X87Result {
+  { lo, hi, route, }
+}
+
+///|
 /// A zero route identifies stack-only work. Arithmetic helpers report
 /// their actual path to the optional x87 instruction trace.
 pub fn x87(
@@ -147,6 +163,19 @@ pub fn x87(
   yh : UInt64,
   control : UInt64,
 ) -> (UInt64, UInt64, Int32) {
+  let { lo, hi, route, } = x87_result(desc, x, xh, y, yh, control)
+  (lo, hi, route)
+}
+
+///|
+pub fn x87_result(
+  desc : Int32,
+  x : UInt64,
+  xh : UInt64,
+  y : UInt64,
+  yh : UInt64,
+  control : UInt64,
+) -> X87Result {
   let op = desc & 31
   if op == EXPONENT || op == SIGNIFICAND {
     return extract_part(op, x, xh)
@@ -170,7 +199,7 @@ pub fn x87(
     return x87_binary(desc, x, xh, y, yh, control)
   }
   let (lo, hi) = precise(desc, x, xh, y, yh, control)
-  (lo, hi, 4)
+  X87Result::new(lo, hi, 4)
 }
 
 ///|
@@ -186,7 +215,7 @@ pub fn apply(
 ) -> (UInt64, UInt64) {
   let op = desc & 31
   if (desc & 16384) == 0 {
-    let (lo, hi, _) = x87(desc, x, xh, y, yh, control)
+    let { lo, hi, .. } = x87_result(desc, x, xh, y, yh, control)
     return (lo, hi)
   }
   if op >= ADD &&

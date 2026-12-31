@@ -3,6 +3,7 @@
 ///|
 /// Integer representation with a normalized explicit integer bit. Keep
 /// exponent range independent from the format selected for rounding.
+#valtype
 priv struct Value {
   neg : Bool
   exp : Int32
@@ -40,6 +41,7 @@ const INEXACT = 32
 const INCREMENT = 512
 
 ///|
+#valtype
 priv struct Format {
   precision : Int32
   limit : Int32

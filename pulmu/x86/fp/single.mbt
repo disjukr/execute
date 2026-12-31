@@ -110,7 +110,7 @@ fn x87_binary(
   y : UInt64,
   yh : UInt64,
   control : UInt64,
-) -> (UInt64, UInt64, Int32) {
+) -> X87Result {
   let op = desc & 31
   let mut route = 5
   if (control & 0xf3fUL) == 0x3fUL {
@@ -122,9 +122,9 @@ fn x87_binary(
         let exp = (packed >> 23) & 255UL
         let high = ((packed >> 16) & 0x8000UL) | (packed >> 32 << 16)
         if exp == 0UL {
-          return (0UL, high, 6)
+          return X87Result::new(0UL, high, 6)
         }
-        return (TOP | (packed << 40), high | (exp + 16256UL), 6)
+        return X87Result::new(TOP | (packed << 40), high | (exp + 16256UL), 6)
       }
       route = 8
     } else {
@@ -132,5 +132,5 @@ fn x87_binary(
     }
   }
   let (lo, hi) = precise(desc, x, xh, y, yh, control)
-  (lo, hi, route)
+  { lo, hi, route, }
 }

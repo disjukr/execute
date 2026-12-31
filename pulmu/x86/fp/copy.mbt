@@ -10,7 +10,7 @@ fn x87_copy(
   x : UInt64,
   xh : UInt64,
   control : UInt64,
-) -> (UInt64, UInt64, Int32) {
+) -> X87Result {
   let src = (desc >> 5) & 7
   let dst = (desc >> 11) & 7
   if dst == EXT {
@@ -25,23 +25,27 @@ fn x87_copy(
         let exp = (x >> (63 - shift)).to_int() & (2 * bias + 1)
         let sig = (x << shift) | TOP
         if exp > 0 && exp <= 2 * bias {
-          return (sig, sign | (exp + 16383 - bias).to_uint64(), 1)
+          return X87Result::new(sig, sign | (exp + 16383 - bias).to_uint64(), 1)
         }
         if exp == 0 && sig == TOP {
-          return (0UL, sign, 1)
+          return X87Result::new(0UL, sign, 1)
         }
       }
       I16 | I32 | I64 => {
         let offset = 64 - integer_bits(src)
         let bits = x << offset
         if bits == 0UL {
-          return (0UL, 0UL, 1)
+          return X87Result::new(0UL, 0UL, 1)
         }
         let neg = bits >= TOP
         let mag = if neg { 0UL - bits } else { bits }
         let n = mag.clz()
         let sign = if neg { 32768UL } else { 0UL }
-        return (mag << n, sign | (16383 + 63 - offset - n).to_uint64(), 1)
+        return X87Result::new(
+          mag << n,
+          sign | (16383 + 63 - offset - n).to_uint64(),
+          1,
+        )
       }
       _ => ()
     }
@@ -54,14 +58,14 @@ fn x87_copy(
     let s = (xh & 32768UL) << sign
     let exp = xh.to_int() & 32767
     if exp == 0 && x == 0UL {
-      return (s, 0UL, 2)
+      return X87Result::new(s, 0UL, 2)
     }
     let out = exp - 16383 + bias
     if out >= 1 && out <= 2 * bias && x >= TOP {
       let bits = s | (out.to_uint64() << (63 - shift)) | ((x ^ TOP) >> shift)
       let tail = x << (64 - shift)
       if tail == 0UL {
-        return (bits, 0UL, 2)
+        return X87Result::new(bits, 0UL, 2)
       }
       // A carry out of the largest exponent can also signal overflow.
       // Only the ordinary range can round by incrementing the encoding.
@@ -69,12 +73,16 @@ fn x87_copy(
         let mode = (control.to_int() >> 10) & 3
         let inc = up(mode, s != 0UL, tail, (bits & 1UL) != 0UL)
         let flags = if inc { INEXACT | INCREMENT } else { INEXACT }
-        return (bits + inc.to_uint64(), flags.to_uint64() << 16, 12)
+        return X87Result::new(
+          bits + inc.to_uint64(),
+          flags.to_uint64() << 16,
+          12,
+        )
       }
     }
   }
   let (lo, hi) = precise(desc, x, xh, 0UL, 0UL, control)
-  (lo, hi, 3)
+  X87Result::new(lo, hi, 3)
 }
 
 ///|
@@ -97,13 +105,13 @@ fn x87_compare(
   b : UInt64,
   bh : UInt64,
   control : UInt64,
-) -> (UInt64, UInt64, Int32) {
+) -> X87Result {
   let right = (desc >> 8) & 7
   if ordered_extended(a, ah) {
     let (y, yh, valid) = if right == EXT {
       (b, bh, ordered_extended(b, bh))
     } else {
-      let (sig, high, route) = x87_copy(
+      let { lo: sig, hi: high, route, } = x87_copy(
         code(COPY, right, right, EXT),
         b,
         bh,
@@ -113,7 +121,7 @@ fn x87_compare(
     }
     if valid {
       if (ah == yh && a == y) || (a == 0UL && y == 0UL) {
-        return (0UL, 0x40000000UL, 9)
+        return X87Result::new(0UL, 0x40000000UL, 9)
       }
       let negative = ah >= 32768UL
       let below = if negative != (yh >= 32768UL) {
@@ -121,11 +129,11 @@ fn x87_compare(
       } else {
         negative != (ah < yh || (ah == yh && a < y))
       }
-      return (0UL, below.to_uint64() << 24, 9)
+      return X87Result::new(0UL, below.to_uint64() << 24, 9)
     }
   }
   let (lo, hi) = precise(desc, a, ah, b, bh, control)
-  (lo, hi, 10)
+  X87Result::new(lo, hi, 10)
 }
 
 ///|
@@ -137,10 +145,10 @@ fn x87_integer(
   x : UInt64,
   xh : UInt64,
   control : UInt64,
-) -> (UInt64, UInt64, Int32) {
+) -> X87Result {
   let e = (xh & 32767UL).to_int()
   if e == 0 && x == 0UL {
-    return (0UL, 0UL, 11)
+    return X87Result::new(0UL, 0UL, 11)
   }
   if e > 0 && e < 32767 && x >= TOP {
     let mode = if (desc & 31) == TRUNCATE {
@@ -156,8 +164,8 @@ fn x87_integer(
       dst,
       mode,
     )
-    return (lo, flags.to_uint64() << 16, 11)
+    return X87Result::new(lo, flags.to_uint64() << 16, 11)
   }
   let (lo, hi) = precise(desc, x, xh, 0UL, 0UL, control)
-  (lo, hi, 3)
+  X87Result::new(lo, hi, 3)
 }

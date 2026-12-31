@@ -126,11 +126,24 @@ pub fn x87_trig(
   yh : UInt64,
   ctrl : UInt64,
 ) -> (UInt64, UInt64, Int32) {
+  let { lo, hi, route, } = x87_trig_result(desc, x, xh, y, yh, ctrl)
+  (lo, hi, route)
+}
+
+///|
+pub fn x87_trig_result(
+  desc : Int32,
+  x : UInt64,
+  xh : UInt64,
+  y : UInt64,
+  yh : UInt64,
+  ctrl : UInt64,
+) -> X87Result {
   if x == y && xh == yh {
     let (lo, hi) = angle_result(desc, x, xh, ctrl)
     if lo != 0UL {
-      return (lo, hi, 4)
+      return X87Result::new(lo, hi, 4)
     }
   }
-  x87(desc, x, xh, y, yh, ctrl)
+  x87_result(desc, x, xh, y, yh, ctrl)
 }

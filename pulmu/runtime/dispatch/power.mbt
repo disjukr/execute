@@ -24,7 +24,7 @@ fn power_result(
   y : UInt64,
   yh : UInt64,
   ctrl : UInt64,
-) -> (UInt64, UInt64, Int32) {
+) -> @fp.X87Result {
   // Mix both ends of each significand. Values loaded from f32 or f64
   // have many trailing zeros. Every field is still compared on a hit.
   let sig = x ^ ((y << 23) | (y >> 41))
@@ -48,10 +48,14 @@ fn power_result(
       table[i + 5] == ctrl {
       // Both words are observable. The second includes the condition
       // codes and exceptions, also for unmasked source exceptions.
-      return (table[i + 6], table[i + 7], (key >> 32).to_int())
+      return {
+        lo: table[i + 6],
+        hi: table[i + 7],
+        route: (key >> 32).to_int(),
+      }
     }
   }
-  let (lo, hi, route) = @fp.x87_power(desc, x, xh, y, yh, ctrl)
+  let { lo, hi, route, } = @fp.x87_power_result(desc, x, xh, y, yh, ctrl)
   let victim = table[base].to_int()
   table[base] = ((victim + 1) % POWER_WAYS).to_uint64()
   let i = base + 1 + victim * POWER_WORDS
@@ -63,5 +67,5 @@ fn power_result(
   table[i + 5] = ctrl
   table[i + 6] = lo
   table[i + 7] = hi
-  (lo, hi, route)
+  { lo, hi, route, }
 }
