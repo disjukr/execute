@@ -161,7 +161,7 @@ pub fn leaf_recovery(plan : FloatLeaf) -> (FlagRecovery, Array[LeafOutput])? {
     live.push({
       target: Register(@ir.CF + i),
       values: ids,
-      bit: 0UL,
+      arms: 0UL,
       common: ids.all(id => id == ids[0]),
     })
   }

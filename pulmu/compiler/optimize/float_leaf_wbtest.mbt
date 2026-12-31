@@ -18,7 +18,14 @@ test "whole x87 functions require closed returns and observable status" {
   assert_eq(plan.counts, [10, 8])
   assert_eq(plan.comparisons, 1)
   assert_eq(plan.forwarded, 1)
-  assert_true(plan.outputs.any(o => o.target is Word(_, 12) && o.bit != 0UL))
+  assert_true(plan.outputs.any(o => o.target is Word(_, 12) && o.arms == 1UL))
+  let pair = right(b"\xd9\x44\x24\x08\xd9\x54\x24\x10\xd9\x5c\x24\x0c\xc3")
+  let grouped = float_leaf([head, left, pair], 0UL).unwrap()
+  for o in grouped.outputs {
+    if o.target is Word(_, d) {
+      assert_eq(o.arms, if d == 8 { 0UL } else { 1UL })
+    }
+  }
   assert_true(plan.outputs.any(o => o.target is Word(_, 8) && o.common))
   assert_true(float_leaf([head, left], 0UL) is None)
   assert_true(float_leaf([head, tail], 0UL) is None)

@@ -99,7 +99,7 @@ fn Code::leaf_inputs(
 
 ///|
 /// The two locals following the graph hold the exact step count
-/// and the subset of optional outputs produced along this path.
+/// and a one-hot mask identifying the selected arm.
 priv struct LeafHomes {
   count : Int32
   mask : Int32
@@ -208,13 +208,11 @@ fn Code::leaf_choose(
       c.tee(homes.count)
       c.op(0x54)
       c.trip_abort(TRIP_BUDGET, depth)
-      let mut mask = 0UL
       for i, out in plan.outputs {
         let id = out.values[arm]
         if out.common || id < 0 {
           continue
         }
-        mask = mask | out.bit
         c.leaf_define(plan, id, ready)
         c.leaf_output(homes, i, id)
       }
@@ -222,7 +220,7 @@ fn Code::leaf_choose(
         c.lit(arm.to_uint64())
         c.set(homes.active + 1)
       }
-      c.lit(mask)
+      c.lit(1UL << arm)
       c.set(homes.mask)
       if schedule is Some((_, opened)) {
         c.lit(opened)
@@ -233,10 +231,21 @@ fn Code::leaf_choose(
 }
 
 ///|
-fn Code::leaf_present(c : Code, homes : LeafHomes, bit : UInt64) -> Unit {
-  if bit != 0UL {
+fn Code::leaf_group(
+  c : Code,
+  homes : LeafHomes,
+  previous : UInt64,
+  arms : UInt64,
+) -> Unit {
+  if previous == arms {
+    return
+  }
+  if previous != 0UL {
+    c.op(0x0b)
+  }
+  if arms != 0UL {
     c.get(homes.mask)
-    c.lit(bit)
+    c.lit(arms)
     c.raw(b"\x83\x50\x45\x04\x40")
   }
 }
@@ -572,9 +581,11 @@ fn Code::float_leaf(
     None,
     deferred=initial.map(bits => (bits, homes.active)),
   )
+  let mut open = 0UL
   for i, out in plan.outputs {
     if out.target is Word(span, d) {
-      c.leaf_present(homes, out.bit)
+      c.leaf_group(homes, open, out.arms)
+      open = out.arms
       c.get(c.slot(@ir.SLOTS + span))
       if stores is Some((temps, slots)) && slots[i] >= 0 {
         c.with_index(0x20, slots[i])
@@ -584,16 +595,27 @@ fn Code::float_leaf(
         c.get(homes.first + i)
         c.mem(0x3e, 0, d - plan.spans[span].low)
       }
-      if out.bit != 0UL {
-        c.op(0x0b)
-      }
     }
   }
+  c.leaf_group(homes, open, 0UL)
+  open = 0UL
   c.leaf_publish(snapshot, homes.count, plan.counts)
   let mut pending = 0UL
+  fn flush_images(next : UInt64) -> Unit {
+    if pending != 0UL {
+      c.get(FP_PENDING)
+      c.lit(pending)
+      c.op(0x84)
+      c.set(FP_PENDING)
+      pending = 0UL
+    }
+    c.leaf_group(homes, open, next)
+    open = next
+  }
   for i, out in plan.outputs {
     match out.target {
       Register(slot) => {
+        flush_images(0UL)
         c.get(homes.first + i)
         if recovery is Some(_) && slot >= @ir.CF && slot <= @ir.OF {
           c.set(seed + 1 + slot - @ir.CF)
@@ -602,39 +624,25 @@ fn Code::float_leaf(
         }
       }
       Image(cell) => {
-        c.leaf_present(homes, out.bit)
+        if out.arms != open {
+          flush_images(out.arms)
+        }
         if exit_depth > 0 {
           // Both returns have empty TOP-zero stacks. Use the same
           // compressed cell representation as the adjoining x87
           // expressions, including cells vacated by an earlier trip.
           c.get(homes.first + i)
           c.set(VALUE + @ir.ST + 2 * cell)
-          let bit = 1UL << (cell * 8)
-          if out.bit == 0UL {
-            pending = pending | bit
-          } else {
-            c.get(FP_PENDING)
-            c.lit(bit)
-            c.op(0x84)
-            c.set(FP_PENDING)
-          }
+          pending = pending | (1UL << (cell * 8))
         } else {
           c.fp_expand(VALUE + @ir.ST + 2 * cell, homes.first + i, false)
-        }
-        if out.bit != 0UL {
-          c.op(0x0b)
         }
       }
       Word(_, _) => ()
     }
   }
 
-  if pending != 0UL {
-    c.get(FP_PENDING)
-    c.lit(pending)
-    c.op(0x84)
-    c.set(FP_PENDING)
-  }
+  flush_images(0UL)
   if count {
     let variable = plan.prefix is Some(p) && p.extra >= 0
     c.trip_commit(homes.active + 1, if variable { homes.count } else { -1 })

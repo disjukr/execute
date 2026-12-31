@@ -115,30 +115,27 @@ pub(all) enum LeafTarget {
 pub(all) struct LeafOutput {
   target : LeafTarget
   values : Array[Int32]
-  bit : UInt64
+  // Zero for an unconditional assignment, otherwise one bit per
+  // returning arm. Outputs with the same predicate can commit together.
+  arms : UInt64
   common : Bool
 }
 
 ///|
 fn leaf_outputs(exits : Array[LeafExit]) -> Array[LeafOutput]? {
   let outputs = []
-  let mut bit = 1UL
+  guard exits.length() <= 64 else { return None }
   fn add(target : LeafTarget, values : Array[Int32]) -> Unit {
-    let missing = values.contains(-1)
-    let common = values.all(id => id == values[0])
-    outputs.push({
-      target,
-      values,
-      bit: if missing {
-        bit
-      } else {
-        0UL
-      },
-      common,
-    })
-    if missing {
-      bit = bit << 1
+    let mut arms = 0UL
+    if values.contains(-1) {
+      for i, id in values {
+        if id >= 0 {
+          arms = arms | (1UL << i)
+        }
+      }
     }
+    let common = values.all(id => id == values[0])
+    outputs.push({ target, values, arms, common, })
   }
   let regs = Map([])
   let words = Map([])
@@ -179,11 +176,7 @@ fn leaf_outputs(exits : Array[LeafExit]) -> Array[LeafOutput]? {
     }
     add(Word(span, d), ids)
   }
-  if bit == 0UL {
-    None
-  } else {
-    Some(outputs)
-  }
+  Some(outputs)
 }
 
 ///|
