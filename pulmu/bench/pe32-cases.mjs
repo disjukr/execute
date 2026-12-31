@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: MIT
+// Short i386 workloads with deterministic writable data and stack pages.
+// No process image, recording, or platform SDK is needed. @ labels encode
+// rel8 displacements and ^ encodes the rel32 displacement of a near call.
+import {recordSlice} from "./record.mjs";
+import {PageSpace} from "../runtime/js/paged.mjs";
+import {ABI,PC,MXCSR,FCW,FSW,FTW,LOCK,LOCK_MASK,FRAME_BYTES} from "../runtime/js/flat.mjs";
+
+const programs={
+  // Stack traffic, one call with callee cleanup, and two-sided branches.
+  spill:"l: 89442404 03542404 89542408 33442408 8944240c 0354240c 49 75 @l",
+  nested:"l: 52 50 e8 ^fn 01c2 49 75 @l eb @l fn: 55 8bec 53 8b4508 8b5d0c 0fafc3 01d8 5b 5d c20800",
+  stack:"l: 890424 f6c101 74 @even 89442404 03442404 eb @next even: 89542404 03442404 next: 01542408 8b542408 330424 49 75 @l",
+  locals:"l: 8945fc 0355fc 8955f8 f6c102 74 @even 3345f8 8945f4 0355f4 eb @next even: 8b45fc 8b55f8 29c2 next: 49 75 @l",
+  // A fixed record, walking source and destination, and narrow operands.
+  struct:"l: 8b03 035304 334308 89430c f6c101 74 @even 8b5308 03530c 895310 eb @next even: 8b5304 035310 895308 next: 8913 49 75 @l",
+  pointer:"l: 8b06 335604 034608 8917 894704 83c60c 83c708 81fe00046000 72 @next be00006000 bf00086000 next: 49 75 @l",
+  bytes:"l: 0fb606 3c61 72 @keep 3c7a 77 @keep 2c20 keep: 8807 46 47 81fe00086000 72 @more be00006000 bf00086000 more: 49 75 @l",
+  shorts:"l: 0fb706 663355fc 668917 668945fc 83c602 83c702 81fe00086000 72 @more be00006000 bf00086000 more: 49 75 @l",
+  stream:"l: 0fb606 01c2 8807 46 47 49 75 @l",
+  // Controls for ALU, SSE and branch dispatch.
+  flags:"l: 01d0 11c2 39d0 72 @small 31c2 eb @next small: 31d0 next: 49 75 @l",
+  pairs:"l: 0f1006 0f104e10 0f57c1 0f1107 83c620 83c710 81fe00086000 72 @next be00006000 bf00086000 next: 49 75 @l",
+  jumps:"l: 31d0 40 39c2 73 @low 01c2 eb @done low: 31ca done: f6c107 75 @x 29d0 x: 49 75 @l",
+};
+
+function code(asm) {
+  const text=[],labels=new Map(),refs=[];
+  for (const word of asm.toLowerCase().trim().split(/\s+/)) {
+    if(word.endsWith(":")) labels.set(word.slice(0,-1),text.length);
+    else if(word.startsWith("@")||word.startsWith("^")) {
+      refs.push([text.length,word.slice(1),word[0]==="@"?1:4]);
+      text.push(...Array(refs.at(-1)[2]).fill(0));
+    } else {
+      if(!/^(?:[\da-f]{2})+$/.test(word)) throw Error(word);
+      text.push(...Buffer.from(word,"hex"));
+    }
+  }
+  const out=Buffer.from(text);
+  for (const [at,name,len] of refs) {
+    if(!labels.has(name)) throw Error(name);
+    out.writeIntLE(labels.get(name)-at-len,at,len);
+  }
+  return out;
+}
+
+function record(module,name,asm) {
+  const budget=6144n;
+  const start=0x401000n;
+  const memory=new WebAssembly.Memory({initial:2n,maximum:2n,shared:true,address:"i64"});
+  const space=new PageSpace(module,memory);
+  space.map(start,65536n,5);
+  space.map(0x600000n,0x15000n,3);
+  space.map(0x700000n,0x18000n,3);
+  const data=Buffer.from(memory.buffer); code(asm).copy(data,65536);
+  for(let i=0;i<4096;i++) data[0x15000+i]=(i*71+(i>>4)+0x23)&255;
+  const frame=new BigUint64Array(memory.buffer,0,FRAME_BYTES/8);
+  frame.set([0x27n,0x10000n,0x5d1n,0x600400n,0x700800n,0x700800n,0x600000n,0x600800n]);
+  frame[PC]=start;frame[MXCSR]=0x1f80n;frame[FCW]=0x7fn;frame[FSW]=0x20n;frame[FTW]=0xffffn;
+  frame[LOCK]=4096n;frame[LOCK_MASK]=255n*64n;
+  const res=recordSlice(module,{space,maximum:2n,longMode:false,versionedLocks:true,lock:frame[LOCK],lockMask:frame[LOCK_MASK]},budget);
+  if(!res.slice||res.retired!==budget) throw Error(name+" "+String(res.retired)+" "+frame[PC].toString(16));
+  // Reproduce the process's private page index only for the two RW
+  // mappings we own. Code and data have distinct physical pages.
+  for(const row of res.slice.mappings) {
+    if(row[0]===start.toString(16)) row[4]=true;
+    else if(row[0]==="600000" || row[0]==="700000") row[3]=7;
+    else throw Error("Unexpected fixture mapping");
+  }
+  return {version:1,abi:ABI,image:"bench.exe",rva:0,wide:false,stage:name,parts:[res.slice]};
+}
+
+export function* pe32Cases(module) {
+  for(const [name,asm] of Object.entries(programs)) yield record(module,name,asm);
+}
