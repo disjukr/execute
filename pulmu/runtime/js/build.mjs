@@ -98,9 +98,9 @@ export function addPulmuCpu(assets, target = "wasm-gc") {
 // workers receive a classic script so they need no extra network requests.
 export const pulmuWorkerModules = [
   "runtime/memory/page-key.mjs", "runtime/memory/page-cache.mjs", "runtime/profile/history.mjs",
-  "tier3/promotion/profile.mjs", "tier3/promotion/feedback.mjs",
-  "tier4/profile/selection.mjs", "tier4/pack/lookup.mjs", "runtime/js/pages.mjs",
-  "tier3/specialize/function-options.mjs", "tier1/baseline/broker.mjs", "runtime/js/scheduler.mjs",
+  "tier2/promotion/profile.mjs", "tier2/promotion/feedback.mjs",
+  "tier3/profile/selection.mjs", "tier3/pack/lookup.mjs", "runtime/js/pages.mjs",
+  "tier2/specialize/function-options.mjs", "tier1/baseline/broker.mjs", "runtime/js/scheduler.mjs",
 ];
 
 function inlineModule(file) {
@@ -119,13 +119,13 @@ export function pulmuWorkerSources() {
 export function pulmuRunnerSources(processImage) {
   const runtime = [
     "runtime/js/compiler.mjs", "runtime/js/engine.mjs", "runtime/js/flat.mjs",
-    "tier3/promotion/candidates.mjs", "tier3/promotion/budget.mjs", "tier3/promotion/feedback.mjs",
-    "tier1/baseline/demand.mjs", "tier3/trace/demand.mjs", "runtime/js/paged.mjs",
+    "tier2/promotion/candidates.mjs", "tier2/promotion/budget.mjs", "tier2/promotion/feedback.mjs",
+    "tier1/baseline/demand.mjs", "tier2/trace/demand.mjs", "runtime/js/paged.mjs",
   ].map(inlineModule);
   // Keep shared pass selection in both generated programs and in the build key.
-  runtime[0] = inlineModule("tier3/specialize/function-options.mjs") + "\n" + runtime[0];
+  runtime[0] = inlineModule("tier2/specialize/function-options.mjs") + "\n" + runtime[0];
   const optimizer = read(join(import.meta.dirname, "optimize.mjs"));
-  const build = createHash("sha256").update("pulmu:memory64:pages:v3")
+  const build = createHash("sha256").update("pulmu:memory64:pages:v2")
     .update(processImage).update(runtime[0]).update(optimizer).digest("hex");
   const worker = [
     "const pulmuBuild = " + JSON.stringify(build) + ";",

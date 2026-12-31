@@ -8,8 +8,8 @@ import {PC, STOP, LOCK, FRAME_BYTES} from "../runtime/js/flat.mjs";
 import {Compiler, VERSIONED_LOCKS} from "../runtime/js/compiler.mjs";
 import {createPulmuOptimizer} from "../runtime/js/optimize.mjs";
 import {bindEngine} from "../runtime/js/engine.mjs";
-import {pathShape} from "../tier3/promotion/candidates.mjs";
-import {pulmuCyclePasses} from "../tier3/specialize/function-options.mjs";
+import {pathShape} from "../tier2/promotion/candidates.mjs";
+import {pulmuCyclePasses} from "../tier2/specialize/function-options.mjs";
 import {decodeRecording, describePart, fetchWindow} from "./interval.mjs";
 import {bind, trainPath, loopTrips, sameState} from "./replay.mjs";
 import {loopVariants,recordedPageLoop,pageTransfer,importLimit} from "./call-loop.mjs";
@@ -155,12 +155,12 @@ function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit,fixedLe
   const compile=()=>request=>{
     // Nominations are held fixed. The live CPU decides whether to
     // request a job. Here only its static proof and code change.
-    const passPlan=options.autoPasses && request.tier==="tier3" &&
+    const passPlan=options.autoPasses && request.tier==="tier2" &&
       (request.callLoop || request.hotPath) ?
       {version:1,budget:wide?"path":"extended",reason:"recorded-transfer"} : undefined;
     const result=optimize({...request,measure:true,passPlan,countPasses:options.countPasses});
     if (result.module) bodies.set(result.module,result);
-    if (request.tier==="tier3" && result.module) {
+    if (request.tier==="tier2" && result.module) {
       job=request;
       original=result;
     }
@@ -184,7 +184,7 @@ function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit,fixedLe
     route=trainPath(module,part,wide,desc,mode,undefined,compile,caller);
     plans=route?.plans;
   }
-  check(plans && original,"No measured Tier 3 path");
+  check(plans && original,"No measured Tier 2 path");
   const {head,site}=route,base=baseOf(head);
   const origin=caller ? {head:caller.afterReturn,site:caller.atCallee?head:site} : route;
   const {ranges:full,counts}=cycleRanges(part,origin,lengths,limit);
@@ -206,7 +206,7 @@ function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit,fixedLe
   const fixed=optimize({...request,measure:true,fpFunctions:false});
   check(fixed.module && fixed.starts.length===1 && fixed.starts[0]===head-base,"Lost specialized entry");
   const variants=[];
-  for (const [name,pages] of [["tier1",plans[0]],["tier3",plans[1]],["fixed",plans[1]]]) {
+  for (const [name,pages] of [["tier1",plans[0]],["tier2",plans[1]],["fixed",plans[1]]]) {
     const channel={...pages,observe(bytes,wide,max,offer,shared,at) {
       return pages.observe(bytes,wide,max,body=>{
         if (name==="fixed" && body.module===original.module)
@@ -238,7 +238,7 @@ function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit,fixedLe
   }
   function shape(data,result) {
     const path=pathShape(result.module,data.entries.map(offset=>BigInt.asUintN(wide?64:32,base+offset)));
-    check(path?.closed,"Expected a closed Tier 3 loop");
+    check(path?.closed,"Expected a closed Tier 2 loop");
     return {blocks:path.blocks.length,spine:path.spine,bytes:result.wasmBytes,sha256:digest(result.wasm),compileMs:result.compileMs,
       emitMs:result.metrics.emitMs,wasmMs:result.metrics.browserMs,
       ...(result.selection && {selection:result.selection}),
@@ -249,8 +249,8 @@ function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit,fixedLe
     const {wasmBytes:bytes,compileMs,metrics,wasm}=bodies.get(module);
     return {bytes,sha256:digest(wasm),compileMs,emitMs:metrics.emitMs,wasmMs:metrics.browserMs};
   });
-  return {head,site,ranges,variants,counts,tier1,wasm:{tier3:original.wasm,fixed:fixed.wasm},
-    tier3:shape(job,original),fixed:shape(request,fixed),identical:Buffer.from(original.wasm).equals(fixed.wasm)};
+  return {head,site,ranges,variants,counts,tier1,wasm:{tier2:original.wasm,fixed:fixed.wasm},
+    tier2:shape(job,original),fixed:shape(request,fixed),identical:Buffer.from(original.wasm).equals(fixed.wasm)};
 }
 
 // A self-contained loop inside one executable page needs no observed
@@ -278,14 +278,14 @@ function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret,arrayW
   for (const {entry,end} of ranges) for (const pc of part.pcs.subarray(entry,end)) {
     if (roots.has(pc)) labels.add(pc-base);
   }
-  const optimize=createPulmuOptimizer(module,{arrayWalks:observed && arrayWalks?"tier3":arrayWalks,...passes});
+  const optimize=createPulmuOptimizer(module,{arrayWalks:observed && arrayWalks?"tier2":arrayWalks,...passes});
   maximum=importLimit(bytes,wide,maximum,observed?.pageKey??leaf?.evidence.headKey);
   const pair=leaf && leafRequest(leaf.evidence,part,wide,maximum,head,leaf.site);
   let transfer,baseline;
   function build(name) {
     const fixed=name==="fixed";
     const offset=Number(head-base);
-    const automatic=passes.autoPasses && name==="tier3";
+    const automatic=passes.autoPasses && name==="tier2";
     const single=automatic && !pair && {
       countPasses:passes.countPasses,
       windows:[{delta:0n,length:bytes.length}],edges:[],atomicEpoch:true,
@@ -295,7 +295,7 @@ function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret,arrayW
         // The loop profile uses a root ordinal even at nonzero RVA.
         advice:Uint32Array.of(transfer.advice[0]&~4095),
         weights:BigUint64Array.of(transfer.weights[0]&~4095n)})};
-    const result=optimize({tier:name==="tier1"?"tier1":"tier3",longMode:wide,shared:VERSIONED_LOCKS,
+    const result=optimize({tier:name==="tier1"?"tier1":"tier2",longMode:wide,shared:VERSIONED_LOCKS,
       maximum,measure:true,bytes,entries:fixed?[...labels]:[offset],
       ...(observed && !fixed && {hints:Uint32Array.of(offset),
         ...(name==="tier1"?{advice:"returns"}:transfer)}),
@@ -304,7 +304,7 @@ function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret,arrayW
       ...(pair && automatic && {passPlan:{version:1,budget:wide?"path":"extended",reason:"recorded-return"},
         countPasses:passes.countPasses}),
       ...(fixed && {windows:[{delta:0n,length:bytes.length}],edges:[],atomicEpoch:true})});
-    check(result.module && result.starts.includes(fixed || automatic || (pair && name==="tier3")?head-base:offset),"Cannot compile page entry");
+    check(result.module && result.starts.includes(fixed || automatic || (pair && name==="tier2")?head-base:offset),"Cannot compile page entry");
     const {module:body,wasmBytes:size,compileMs,metrics,wasm}=result;
     if (observed && !fixed) {
       check(metrics.blocks===1 && result.starts.length===1,"Expected the single observed loop header");
@@ -312,7 +312,7 @@ function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret,arrayW
     }
     const artifact={...result,starts:result.starts.map(Number)};
     const precisePrefixes=pair && metrics.floatLeaves?[]:undefined;
-    const leafPath=pair && name==="tier3" && leafUsage(body,pair.roots,part,ranges,leaf.site,precisePrefixes);
+    const leafPath=pair && name==="tier2" && leafUsage(body,pair.roots,part,ranges,leaf.site,precisePrefixes);
     if (pair && name==="tier1") {
       check(artifact.starts.length===pair.baseline.entries.length &&
         pair.baseline.entries.every(pc=>artifact.starts.includes(pc)),"Unexpected Tier 1 leaf entries");
@@ -339,10 +339,10 @@ function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret,arrayW
         ...((passes.loopBodies || (!ret && result.selection)) && {loopBodies:metrics.loopBodies,forwardedLoads:metrics.forwardedLoads,deadStores:metrics.deadStores,
           reusedLoads:metrics.reusedLoads,hoisted:metrics.hoisted,loopPacks:metrics.loopPacks})}};
   }
-  const variants=["tier1","tier3","fixed"].map(build);
+  const variants=["tier1","tier2","fixed"].map(build);
   const [first,current,pruned]=variants;
-  return {head,site,ranges,counts,variants,tier1:[first.info],tier3:current.info,fixed:pruned.info,
-    wasm:{tier3:current.wasm,fixed:pruned.wasm},identical:Buffer.from(current.wasm).equals(pruned.wasm)};
+  return {head,site,ranges,counts,variants,tier1:[first.info],tier2:current.info,fixed:pruned.info,
+    wasm:{tier2:current.wasm,fixed:pruned.wasm},identical:Buffer.from(current.wasm).equals(pruned.wasm)};
 }
 
 export function assemble(wat) {
@@ -484,7 +484,7 @@ function audit(module,part,wide,desc,mode,id,windows) {
   for (const [i,w] of windows.entries()) {
     cpu.window(w,w.budget,w.expected,1);
     if (previous) {
-      const next=cpu.metrics(), retired=next.tier3-previous.tier3;
+      const next=cpu.metrics(), retired=next.tier2-previous.tier2;
       const length=w.end-w.entry;
       const prefix=id.precisePrefixes[i];
       check(next.jit-previous.jit===length &&
@@ -494,13 +494,13 @@ function audit(module,part,wide,desc,mode,id,windows) {
       previous=next;
     }
   }
-  const {calls,jit,tier3,repairs,misses,shortBudget,inputs,outputs}=cpu.metrics();
+  const {calls,jit,tier2,repairs,misses,shortBudget,inputs,outputs}=cpu.metrics();
   const count=windows.reduce((n,w)=>n+Number(w.budget),0);
   if (usage) check(!misses && !shortBudget && (previous || calls===windows.length+usage.continuations),
     "Unexpected call or repair in mixed-tier leaf");
-  check(jit===count && (previous || tier3===(usage?usage.retired:id.name==="tier1"?0:count)) && repairs===0,
+  check(jit===count && (previous || tier2===(usage?usage.retired:id.name==="tier1"?0:count)) && repairs===0,
     "Dispatcher did not use the prepared "+id.name+" throughout the selected window");
-  return {mode:id.name,calls,jit,tier3,repairs,misses,shortBudget,inputs,outputs};
+  return {mode:id.name,calls,jit,tier2,repairs,misses,shortBudget,inputs,outputs};
 }
 
 // Calibrate the same two clock reads and one JS-to-Wasm call. This
@@ -645,7 +645,7 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
     (baseOf(nestedEntry[0])===baseOf(nestedEntry[2]) || baseOf(nestedEntry[1])===baseOf(nestedEntry[3])) &&
     new Set(nestedEntry.map(baseOf)).size===3),
     "Expected three PE32 pages and a continuation on the outer callee's page");
-  // The caller's continuation can be the installed Tier 3 entry.
+  // The caller's continuation can be the installed Tier 2 entry.
   // Keep its live return value in the input and stop at the next one.
   const nested=nestedEntry && (baseOf(nestedEntry[0])===baseOf(nestedEntry[2]) ?
     {head:nestedEntry[0],inner:nestedEntry[1],back:nestedEntry[2],latch:nestedEntry[3]} :
@@ -686,7 +686,7 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
     prepare(compiler,part,wide,desc,mode,reference.maximum,groups,lengths,limit,fixedLengths,passes(candidate),caller,nested):
     preparePage(compiler,part,wide,desc,reference.maximum,entry,lengths,limit,pageCall?.slice(1),candidate && arrayWalks,observed,leaf,passes(candidate));
   const plan=build(module);
-  const {head,site,ranges,counts,variants,tier1,tier3,fixed,identical}=plan;
+  const {head,site,ranges,counts,variants,tier1,tier2,fixed,identical}=plan;
   const windows=snapshots(reference,part,ranges,!!pageCall || !!caller);
   check(mode!=="exclusive" || windows.every(w=>w.budget<=50000n),"Window exceeds exclusive lease budget");
   for (const id of variants) id.seed=windows[0];
@@ -707,7 +707,7 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
     other=build(compare,true);
     check(head===other.head && site===other.site && JSON.stringify(ranges)===JSON.stringify(other.ranges),
       "Code generators did not select the same cycles");
-    candidate={tier1:other.tier1,tier3:other.tier3,fixed:other.fixed,identical:other.identical};
+    candidate={tier1:other.tier1,tier2:other.tier2,fixed:other.fixed,identical:other.identical};
     const rename=row=>({...row,name:identify(row.name)});
     for (const id of other.variants) {
       id.seed=windows[0];
@@ -715,7 +715,7 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
     }
     for (const id of other.variants)
       rows.push(()=>rename(dispatched(compare,part,wide,desc,mode,id)));
-    save?.({candidateTier3:other.wasm.tier3,candidateFixed:other.wasm.fixed});
+    save?.({candidateTier2:other.wasm.tier2,candidateFixed:other.wasm.fixed});
   }
   const timing=compareCycles(rows,windows,{rounds,repeats,warmup});
   const direct=additional.find(row=>row.reference);
@@ -750,7 +750,7 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
       trainingTrips:caller.training.reduce((n,w)=>n+w.lengths.length,0)}),
     ...(nested && {nestedEntry:nestedEntry.map(pc=>pc.toString(16))}),
     ...(leaf && {leaf:{...leaf.evidence,site:leafSite.toString(16)}}),
-    ...(pageCall && {returnSites:pageCall.slice(1).map(pc=>pc.toString(16))}),counts,ranges,tier1,tier3,fixed,identical,
+    ...(pageCall && {returnSites:pageCall.slice(1).map(pc=>pc.toString(16))}),counts,ranges,tier1,tier2,fixed,identical,
     instructions:ranges.reduce((n,r)=>n+r.end-r.entry,0),total:part.retired,
     ...timing,gap,audit:checked,...(checkpoints && {cuts}),slots:probe?slots:undefined,
     inspection:inspect?.({...context,other}),

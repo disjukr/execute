@@ -153,7 +153,7 @@ for(const [set,ids] of [["b",["021","022","023","024","025","026","031","032"]],
       for(const w of windows)traced.window(w,w.budget,w.expected,1);
       info.work=traced.metrics();
       assert.equal(info.work.jit,work);
-      assert.equal(info.work.tier3,0);
+      assert.equal(info.work.tier2,0);
       assert.equal(info.work.calls,windows.length);
       checks.push({name:key,cpu});
       const {f}=new WebAssembly.Instance(artifact.module,{env:data.env}).exports;

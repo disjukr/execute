@@ -123,7 +123,7 @@ export function packagePulmuCpu(assets, {
       } else {
         compiler.load(bytes,base,longMode);
         wasm=compiler.compile(offsets.map(n=>base+BigInt(n)),maximum,
-          {tier:4,shared:VERSIONED_LOCKS,paged:true,relocate:true,deopt:true,hints,weights});
+          {tier:3,shared:VERSIONED_LOCKS,paged:true,relocate:true,deopt:true,hints,weights});
         starts=wasm ? compiler.blocks().map(pc=>Number(pc-base)).sort((a,b)=>a-b) : [];
       }
       for (const record of users) {

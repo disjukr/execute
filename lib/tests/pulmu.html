@@ -30,7 +30,7 @@ try {
   const start = performance.now();
   const launch = () => runProcessGroup(module, files, path, () => {}, {
     baseURL,
-    tier3:!args.has("no-tier3"),
+    tier2:!args.has("no-tier2"),
     onPulmu:location.hash === "#quiet" ? undefined : collect,
   });
   let code = await launch();

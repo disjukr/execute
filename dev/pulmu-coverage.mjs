@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 // Count executed PCs, never static coverage or the size of a translation.
-// A host shortcut also advertises Tier 4, but it did not use a DLL pack.
+// A host shortcut also advertises Tier 3, but it did not use a DLL pack.
 export function pulmuCoverage({entries}, {runtime, matches=()=>true, limit=20}={}) {
   const images=new Map(), catalog=new Map();
   const leaf=name=>name.replaceAll("\\","/").split("/").at(-1).toLowerCase();

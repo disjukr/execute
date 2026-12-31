@@ -242,7 +242,7 @@ function witness(context,wat,map,plane) {
     for (const w of windows) {
       data.reset(w);
       const retired=run(0n,context.head&-4096n,epoch,0n,w.budget);
-      sameState({frame,pages,retired},w.expected,"instrumented Tier 3");
+      sameState({frame,pages,retired},w.expected,"instrumented Tier 2");
     }
   }
   if (data.scope) data.scope(probe);

@@ -6,10 +6,10 @@ import {createHash,randomUUID} from "node:crypto";
 import {mkdirSync,readFileSync,writeFileSync} from "node:fs";
 import {join} from "node:path";
 import {gzipSync} from "node:zlib";
-import {encodePulmuPack} from "../pulmu/tier4/pack/encode.mjs";
+import {encodePulmuPack} from "../pulmu/tier3/pack/encode.mjs";
 import {preparePulmuEntry} from "../pulmu/runtime/js/optimize.mjs";
 
-export const studyModes=["learn","reuse-profile","reuse-tier1","reuse-tier3"];
+export const studyModes=["learn","reuse-profile","reuse-tier1","reuse-tier2"];
 const digest=bytes=>createHash("sha256").update(bytes).digest("hex");
 
 // The ordinary scheduler allows a same-window baseline to satisfy a
@@ -107,7 +107,7 @@ export function encodeStudy(profiles,rows,identity,limit=512*1024) {
   index("profile",profiles);
   summary.profile={records:profiles.length};
   let slot=0;
-  for (const tier of ["tier1","tier3"]) {
+  for (const tier of ["tier1","tier2"]) {
     const files=[],images={},routes=[],seen=new Set();
     let entries=[],size=0,wasmBytes=0,compileMs=0;
     function flush() {
@@ -141,7 +141,7 @@ export function encodeStudy(profiles,rows,identity,limit=512*1024) {
     summary[tier]={records:routes.length,wasmBytes,compileMs,shards:files.length,
       compressed:files.reduce((n,file)=>n+file.compressed,0)};
   }
-  return {manifest:{version:2,identity,indexes,summary,
+  return {manifest:{version:1,identity,indexes,summary,
     files:[...assets].map(([name,data])=>[name,digest(data)])},assets};
 }
 
@@ -155,13 +155,13 @@ export function saveStudy(dir,{manifest,assets}) {
 export function loadStudy(dir,identity,level) {
   const raw=readFileSync(join(dir,"manifest.json"));
   const m=JSON.parse(raw);
-  if (m.version!==2 || m.identity!==identity || !["profile","tier1","tier3"].includes(level))
+  if (m.version!==1 || m.identity!==identity || !["profile","tier1","tier2"].includes(level))
     throw Error("Use training data from this exact game, runtime and policy");
   const assets=new Map(),indexes={};
-  for (const tier of ["profile","tier1","tier3"]) {
+  for (const tier of ["profile","tier1","tier2"]) {
     indexes[tier]=m.indexes[tier];
     for (const [name,hash] of m.files) {
-      if (!/^pulmu-study-(profile|tier[13])(-\d+)?\.bin$/.test(name)) throw Error("Invalid study file");
+      if (!/^pulmu-study-(profile|tier[12])(-\d+)?\.bin$/.test(name)) throw Error("Invalid study file");
       if (!name.startsWith("pulmu-study-"+tier)) continue;
       const data=readFileSync(join(dir,name));
       if (digest(data)!==hash) throw Error("Changed study file "+name);
@@ -251,7 +251,7 @@ export function createStudy(indexes,makePacks,same,keysFor,prepare,report,detail
       const end=now(),browserMs=end-begin,lookupMs=begin-start;
       event("hit",tier,{slot:row.slot,bytes:row.bytes,lookupMs,matchMs:begin-check,
         compileMs:ready-begin,prepareMs:end-ready,savedWorkMs:row.compileMs});
-      return {module,starts:row.starts,tier:tier==="tier1"?1:3,deopt:true,cache:"disk",elapsed:browserMs,
+      return {module,starts:row.starts,tier:tier==="tier1"?1:2,deopt:true,cache:"disk",elapsed:browserMs,
         // Use the training cost as the promotion forecast, as in restorePulmuPage.
         compileMs:row.compileMs,wasmBytes:row.bytes,...(detailed && {metrics:{
           lookupMs,browserMs,entrySetupMs:end-ready,wasmBytes:row.bytes,timings:{}}})};
@@ -408,7 +408,7 @@ export function configureStudy(engine,game,{input,from,detailed,repeat=1}) {
         receipt.summary=pack.manifest.summary;
       } else {
         const {events}=sample;
-        // A valid request stream may have no matching Tier 3 code. Keep
+        // A valid request stream may have no matching Tier 2 code. Keep
         // those cold outcomes to avoid selecting only successful hits.
         const enabled=events.find(e=>e.type==="enabled");
         const error=events.find(e=>e.type==="error" || !Object.hasOwn(data.indexes,e.tier));

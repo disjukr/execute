@@ -120,7 +120,7 @@ export function validPulmuCalls(job) {
   if (callPrefix && (!(entries?.length>=3 && entries.length<=34) ||
       typeof entries[1]!=="bigint" || entries[1]>>12n===0n ||
       entries.slice(2).some(pc=>typeof pc!=="bigint" || pc>>12n!==entries[1]>>12n))) return false;
-  return pulmuCallPolicies.includes(job.directCalls) && job.tier==="tier3" &&
+  return pulmuCallPolicies.includes(job.directCalls) && job.tier==="tier2" &&
     job.shared===2 && job.atomicEpoch===true && typeof job.longMode==="boolean" &&
     windows?.length>0 && windows.length<=8 && windows[0].delta===0n &&
     entries?.length>=2 && (callPrefix || entries.length<=5) && entries[0]>=0n && entries[0]<4096n &&
@@ -201,7 +201,7 @@ export function validPulmuCallResult(request,module,starts) {
 // The same validation is used on both sides of the compiler broker.
 export function validPulmuPlan(job) {
   const budget=pulmuPassBudget(job.passPlan);
-  if (!budget || job.tier!=="tier3" || !job.windows?.length || job.shared!==2 ||
+  if (!budget || job.tier!=="tier2" || !job.windows?.length || job.shared!==2 ||
       job.fpFunctions || !job.atomicEpoch) return false;
   if (budget===5) return job.longMode===false && !job.loopBody && !job.callLoop && !job.hotPath &&
     job.windows.length===1 && job.windows[0].delta===0n && job.entries?.length===1 &&

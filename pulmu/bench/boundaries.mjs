@@ -73,8 +73,8 @@ function dispatch(context,id,kind,stats) {
     }
     check(end===window.end,"Incomplete publication schedule");
   }
-  const {calls,jit,tier3,repairs,misses,shortBudget}=proof.metrics();
-  stats[kind]={calls,jit,tier3,repairs,misses,shortBudget,stops:[...plan.values()].reduce((s,v)=>s+v.length,0)};
+  const {calls,jit,tier2,repairs,misses,shortBudget}=proof.metrics();
+  stats[kind]={calls,jit,tier2,repairs,misses,shortBudget,stops:[...plan.values()].reduce((s,v)=>s+v.length,0)};
   const {cycle,work}=timed;
   return {...cycle,name:kind,work,preloadMs,
     reset(w) {

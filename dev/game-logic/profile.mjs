@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Offline only. Profiles and exact replay inputs are distinct observations.
 import {readFileSync,writeFileSync} from "node:fs";
-import {readBodyTimes} from "../pulmu-body-times.mjs";
 import {createHash} from "node:crypto";
 import {join} from "node:path";
 import assert from "node:assert/strict";
@@ -27,7 +26,7 @@ const module=new WebAssembly.Module(bytes);
 const options={rounds:41,warmup:512,repeats:128};
 const data={compiler:createHash("sha256").update(bytes).digest("hex"),v8:process.versions.v8,hashes,options};
 function profile(name){
-  const {entries,fromMs,toMs}=readBodyTimes(read(name));
+  const {entries,fromMs,toMs}=read(name);
   const total=entries.reduce((n,t)=>n+t.estimatedMs,0);
   const top=entries.slice().sort((a,b)=>b.estimatedMs-a.estimatedMs).slice(0,15)
     .map(({pc,image,thread,tier,samples,estimatedMs})=>({pc:Number(pc).toString(16),image,thread,tier,samples,estimatedMs,share:100*estimatedMs/total}));

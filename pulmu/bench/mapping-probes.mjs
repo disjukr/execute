@@ -87,8 +87,8 @@ function instrument(wasm) {
 
 export function countCycleMappings({module,part,wide,mode,windows,plan,other},wasm) {
   const candidate=other??plan;
-  const variant=candidate.variants.find(v=>v.name==="tier3");
-  const independent=candidate.tier3.selection?.budget==="function" || !!variant.precisePrefixes;
+  const variant=candidate.variants.find(v=>v.name==="tier2");
+  const independent=candidate.tier2.selection?.budget==="function" || !!variant.precisePrefixes;
   if(independent && windows.some(w=>w.lengths.length!==1))
     throw Error("Expected a single function per replay window");
   const cpu=directMemory(module,part,wide,mode);
@@ -111,7 +111,7 @@ export function countCycleMappings({module,part,wide,mode,windows,plan,other},wa
   const {q}=counters;
   // A profiled function may return to its existing Tier 1 continuation
   // when the first lookup misses. Use the same bindings as the timed
-  // replay and distinguish that work from the precise Tier 3 prefix.
+  // replay and distinguish that work from the precise Tier 2 prefix.
   const {f}=cycleBinder(cpu,variant)((body,i)=>{
     if(!i)return counters;
     const next=new WebAssembly.Instance(body.module,{env}).exports.f;

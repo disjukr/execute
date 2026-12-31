@@ -72,7 +72,7 @@ export function collectPulmu(target: object) {
     },
     pulmuStats(reports:Map<string, Report>) {
       let retired = 0n, charged = 0n, calls = 0n, builtinCalls = 0n, misses = 0n;
-      let tier4Retired = 0n, tier2Retired = 0n, tier3Retired = 0n, shortBudget = 0n, repairs = 0n;
+      let precompiledRetired = 0n, tier2Retired = 0n, shortBudget = 0n, repairs = 0n;
       const execution = {cpuMs:0, serviceMs:0, installMs:0};
       let baseline:Report["baseline"];
       for (const t of reports.values()) {
@@ -83,10 +83,9 @@ export function collectPulmu(target: object) {
         }
         retired += t.retired;
         shortBudget += t.shortBudget ?? 0n;
-        tier4Retired += t.tier4Retired;
+        precompiledRetired += t.precompiledRetired;
         repairs += t.repairs ?? 0n;
         tier2Retired += t.tier2Retired ?? 0n;
-        tier3Retired += t.tier3Retired ?? 0n;
         charged += t.charged;
         calls += t.calls;
         builtinCalls += t.builtinCalls;
@@ -96,9 +95,9 @@ export function collectPulmu(target: object) {
         execution.installMs += t.installMs ?? 0;
       }
       return {
-        tierSchema:2, retired:String(retired), charged:String(charged),
-        calls:String(calls), builtinCalls:String(builtinCalls), tier4Retired:String(tier4Retired),
-        misses:String(misses), shortBudget:String(shortBudget), repairs:String(repairs), tier2Retired:String(tier2Retired), tier3Retired:String(tier3Retired),
+        retired:String(retired), charged:String(charged),
+        calls:String(calls), builtinCalls:String(builtinCalls), precompiledRetired:String(precompiledRetired),
+        misses:String(misses), shortBudget:String(shortBudget), repairs:String(repairs), tier2Retired:String(tier2Retired),
         threads:reports.size, packs:{...packs,files:[...packs.files]},
         cache:{...cache}, execution, pool:{...pool}, compilation:copy(compilation),
         compilationByTier:Object.fromEntries(Array.from(byTier, ([tier,row]) => [tier,copy(row)])),

@@ -74,7 +74,7 @@ fn Control::common(self : Control, x : Int32, y : Int32) -> Int32 {
 
 ///|
 /// The same synthetic root and edge ordering feed the layout pass and
-/// Tier 3's block arguments, including the synthetic entry.
+/// Tier 2's block arguments, including the synthetic entry.
 pub fn flow_order(
   blocks : Array[Block],
 ) -> (Array[Array[Int32]], Array[Array[Int32]], Array[Int32]) {

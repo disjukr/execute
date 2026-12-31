@@ -109,8 +109,8 @@ async function main() {
       }
       console.log("Round",i+1,"of",count,label);
       changed=true;
-      const tier3=promotionPolicy(mode);
-      const inputs={...data,manifest:{...data.manifest,tier3}};
+      const tier2=promotionPolicy(mode);
+      const inputs={...data,manifest:{...data.manifest,tier2}};
       const app=appServer(root,inputs,override,study?.assets);
       const beforeRepeat=replay && (()=>app.setAsset("server-worker.js",replay));
       const reports=await measureHelltaker(app,{...options,out:dir,beforeRepeat,study},sample);

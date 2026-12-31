@@ -18,7 +18,7 @@ const {values} = parseArgs({options:{
 }});
 if (values.help) {
   console.log("pnpm bench:pulmu [--hot | --dispatch | --vary | --guards | --pages | --inline | --dll teb|heap|alloc|crt|pack|link|branch|math|thunk | --godot [--exe PATH] [--iterations N] [--split]] [--rounds N] [--detail] [--aot-profile FILE] [--runtime DIR | --rebuild] [--baseline DIR]\n"+
-    "Compare Tier 1 with automatic Tier 3 promotion in isolated origins. Both can use DLL packs. Default 5 pairs, 50000 GDScript iterations.\n"+
+    "Compare Tier 1 with automatic Tier 2 promotion in isolated origins. Both can use DLL packs. Default 5 pairs, 50000 GDScript iterations.\n"+
     "Use --compare-cache for fresh and trained profiles with promotion enabled on both origins.\n"+
     "Use --trace-dir DIR to save cold.json, warm.json and the separate untraced samples in timings.json.");
   process.exit(0);
@@ -70,12 +70,12 @@ if (!existsSync(join(runtime,"tests/pulmu.html"))) throw Error("Build the runtim
 if (fixture && !existsSync(join(runtime,"tests/pulmu-"+fixture+".exe")))
   throw Error("Rebuild the runtime to include the requested fixture");
 
-function godotPage(dir,tier3) {
+function godotPage(dir,tier2) {
   // Supply only the local executable and in-memory project files. Run through
   // the normal isolated desktop with a fresh writable drive on every load.
   const data = godotInputs({manager:true, exe:values.exe});
   const {manifest} = data;
-  manifest.tier3 = tier3;
+  manifest.tier2 = tier2;
   manifest.shortcuts[0].args = ["--headless","--path","C:\\Project","--script","res://check.gd"];
   // Two lazy file reads bracket the loop without a guest clock or per-call
   // tracing. Leave these reads out of the default launch benchmark.
@@ -104,15 +104,15 @@ const compareCache = values["compare-cache"];
 const reference = compareCache ? "fresh" : "tier1";
 const baseReference = compareCache ? "baseFresh" : "baseTier1";
 
-// Separate origins keep Tier 3 bodies from a prior run out of the
+// Separate origins keep Tier 2 bodies from a prior run out of the
 // baseline. Only the fixtures are shared between builds.
-function target(dir,tier3) {
-  if (godot) return godotPage(dir,tier3);
+function target(dir,tier2) {
+  if (godot) return godotPage(dir,tier2);
   const tests = fixtureServer(runtime);
   const assets = dir === runtime ? tests : fixtureServer(dir);
   const server = dir === runtime ? tests : createServer((req,res) =>
     (req.url.startsWith("/tests/") ? tests : assets).emit("request",req,res));
-  const entry = "/tests/pulmu.html?" + (fixture ? fixture+"&" : "") + (tier3 ? "auto" : "no-tier3");
+  const entry = "/tests/pulmu.html?" + (fixture ? fixture+"&" : "") + (tier2 ? "auto" : "no-tier2");
   return {server,entry};
 }
 const pages = {[reference]:target(runtime,!!compareCache),auto:target(runtime,true)};
@@ -181,18 +181,18 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
       assert.ok(Number(stats?.retired)>0 && Number(stats.charged)>=Number(stats.retired),
         "No verified Pulmu execution. Check that the runtime matches this checkout.");
       const {pool,execution} = stats;
-      const aot = BigInt(stats.tier4Retired), optimized = BigInt(stats.tier3Retired);
+      const aot = BigInt(stats.precompiledRetired), optimized = BigInt(stats.tier2Retired);
       const baseline = BigInt(stats.retired)-optimized-aot;
       assert.ok(baseline>=0n && aot>=0n && optimized>=0n);
       if (name==="tier1" || name==="baseTier1") {
-        assert.equal(optimized,0n,"Unexpected Tier 3 execution");
+        assert.equal(optimized,0n,"Unexpected Tier 2 execution");
         assert.equal(pool.promotions,0,"Unexpected promotion job");
       }
       if (name==="fresh" || name==="baseFresh")
         assert.equal(pool.restored,0,"Found cached code after clearing storage");
       assert.equal(pool.failed,0,name+" failed to compile a page");
       console.log("  "+labels[name]+"   "+stats.charged+" charged, "+baseline+" Tier 1, "+
-        optimized+" Tier 3, "+aot+" precompiled, "+pool.built+" built, "+pool.restored+" restored");
+        optimized+" Tier 2, "+aot+" precompiled, "+pool.built+" built, "+pool.restored+" restored");
       if (values.detail)
         console.log("    CPU",ms(execution.cpuMs),"services",ms(execution.serviceMs),
           "install",ms(execution.installMs),"misses",stats.misses,"below budget",stats.shortBudget);
@@ -212,7 +212,7 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
           console.log("    Saved",file);
         }
         if (training && name==="auto") training.push(...rows);
-        if (expected) assert.ok(rows.some(r=>r.tier==="tier4" && r.image===expected && BigInt(r.retired)>0n),
+        if (expected) assert.ok(rows.some(r=>r.tier==="aot" && r.image===expected && BigInt(r.retired)>0n),
           "No precompiled DLL execution in "+expected);
         if (values.hot && snapshot==="warm")
           assert.ok(rows.some(r=>r.cache==="disk" && BigInt(r.retired)>0n),"No cached module executed");
@@ -247,8 +247,8 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
   const cold = await run("auto",true,"cold");
   const warm = await run("auto",true,"warm");
   if (values.hot) {
-    assert.ok(cold.stats.pool.promotions>0 && BigInt(cold.stats.tier3Retired)>0n,"No live Tier 3 promotion");
-    assert.ok(warm.stats.pool.restored>0 && BigInt(warm.stats.tier3Retired)>0n,"No Tier 3 reuse");
+    assert.ok(cold.stats.pool.promotions>0 && BigInt(cold.stats.tier2Retired)>0n,"No live Tier 2 promotion");
+    assert.ok(warm.stats.pool.restored>0 && BigInt(warm.stats.tier2Retired)>0n,"No Tier 2 reuse");
   }
   if (baseline) {
     console.log("Warming baseline",baseline);

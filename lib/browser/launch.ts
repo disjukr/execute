@@ -201,12 +201,12 @@ export type PulmuEvent = {group:number; pid:number} & (
   | {kind:"pulmuPack"; name:string; extra:boolean; compressed:number; size:number; elapsed:number}
   /** One physical job in the shared pool (pid 0), independent of the
    * number of subscribers. Elapsed excludes queueing and disk reads. */
-  | {kind:"pulmuJob"; elapsed:number; promotion:boolean; tier:"tier1"|"tier3";
+  | {kind:"pulmuJob"; elapsed:number; promotion:boolean; tier:"tier1"|"tier2";
      costMs?:number; savedMs?:number;
      metrics?:PulmuMetrics; subscribers?:number; sourceBytes?:number;
      outcome:"built"|"restored"|"unsupported"|"failed"|"unchanged"|"cancelled"|"abandoned"}
   | {kind:"pulmuStats"; tid:number; installed:number; calls:bigint; retired:bigint; charged:bigint;
-     /** Body timings for tiers 0..4, then 5x5 transitions in source order, then clock overhead. */
+     /** Body timings for tiers 0..3, then 4x4 transitions in source order, then clock overhead. */
      timings?:{samples:number; ns:number; calls?:number; retired?:number}[];
      /** Only for builds with PULMU_X87_TRACE and runtime tracing enabled. */
      x87?:{mode:number; dropped:number;
@@ -283,7 +283,7 @@ export type PulmuEvent = {group:number; pid:number} & (
        queueMs:number;advanced:number;deferred:number;priced:number;expectedCostMs:number;expectedSavingsMs:number;
        earlyEntries:number;earlyPages:number};
      /** Cumulative samples by translation, on exit and periodically during execution. */
-    entries?:{pc:bigint; instance?:number; image?:string; rva:number; tier:"tier1"|"tier2"|"tier3"|"tier4"; cache?:string;
+    entries?:{pc:bigint; instance?:number; image?:string; rva:number; tier:"tier1"|"tier2"|"aot"; cache?:string;
        /** Routing hint for an offline profile. Never authorizes a translation. */
        pageKey?:string;
        /** Per-thread function and installation order. Reinstalls count as new links. */
@@ -316,7 +316,7 @@ export type PulmuEvent = {group:number; pid:number} & (
        shortBudget:bigint;
        calls:bigint; retired:bigint; misses:bigint; longest:bigint}[];
      cpuMs:number; serviceMs:number; installMs:number;
-     builtinCalls:bigint; tier4Retired:bigint; tier2Retired:bigint; tier3Retired:bigint;
+     builtinCalls:bigint; precompiledRetired:bigint; tier2Retired:bigint;
      misses:bigint; shortBudget:bigint; repairs:bigint; final:boolean}
 );
 
@@ -346,7 +346,7 @@ interface LaunchOptions {
   /** Pace D3D9 beyond a frame budget in ms. PE32 auto-detects sustained slow rendering. False keeps wall time. */
   d3d9FrameBudgetMs?: number | false;
   /** Select passes per path (default), force page promotion (true), test paths or PE32 loops, or disable promotion (false). */
-  tier3?: boolean | "loop" | "paths" | "auto";
+  tier2?: boolean | "loop" | "paths" | "auto";
   onPulmu?: (event: PulmuEvent) => void;
   audioState?: EventTarget;
   isMuted?: () => boolean;
@@ -374,7 +374,7 @@ export async function runExecutable(
     assetsURL = "./execute-runtime/",
     locale: requestedLocale,
     d3d9FrameBudgetMs,
-    tier3,
+    tier2,
     onPulmu,
     audioState,
     isMuted,
@@ -523,7 +523,7 @@ export async function runExecutable(
       d3d9FrameBudgetMs: d3d9FrameBudgetMs ?? (x86 ? "auto" : undefined),
       d3d11,
       runtimeVulkan: !x86,
-      tier3,
+      tier2,
       onPulmu,
       runtimeD3D11: preview,
       d3d11Status: d3d11?.statusWord,

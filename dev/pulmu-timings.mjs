@@ -86,12 +86,12 @@ function entryDistribution(entries) {
 // calls. Keep exact execution counts and time spent on the next entry
 // separate. Never scale an absent sample or mix clocks between threads.
 export function pulmuTimings({threads,entries,stats},limit) {
-  if (!Array.isArray(threads) || !threads.some(t=>t.timings?.length===31))
+  if (!Array.isArray(threads) || !threads.some(t=>t.timings?.length===21))
     throw Error("Expected a standalone Pulmu trace with linked timing samples");
   const clocks=new Map(), workers=[], bodies=[], transfers=[], images=new Map();
   const moves=[],translations=[],replay=[],registers=[],tier0=[],warmup=[],retries=[],hostWaits=[],baselines=[];
   const addressGuards=[],wakeSources=[];
-  const tiers=["tier0","tier1","tier2","tier3","tier4"];
+  const tiers=["tier0","tier1","tier2","aot"];
   const estimate=(clock,{samples,ns,calls})=>{
     const avgNs=samples ? Math.max(0,ns/samples-clock) : null;
     return {samples,avgNs,estimatedMs:samples && calls!==undefined ? avgNs*calls/1e6 : null};
@@ -115,8 +115,8 @@ export function pulmuTimings({threads,entries,stats},limit) {
           meanFirstMs:executed ? firstMs/executed : null,meanWaitMs:executed ? waitMs/executed : null});
       }
     }
-    if (!t || t.length!==31) continue;
-    const clock=t[30].samples ? t[30].ns/t[30].samples : 0;
+    if (!t || t.length!==21) continue;
+    const clock=t[20].samples ? t[20].ns/t[20].samples : 0;
     clocks.set(thread,clock);
     const {prepared=0,pendingPrepared=0,batched=0,fullState=0,vectorState=0,systemState=0,
       handlerAttempts=row.transfers?.liftedAttempts??0,
@@ -183,11 +183,11 @@ export function pulmuTimings({threads,entries,stats},limit) {
         readWriteHits,readOnlyHits:m.readOnlyHits,pageFaults,codeWrites,samePage,sameStripe,readLocks,
         hitPercent:successful ? 100*tagHits/successful : null});
     }
-    for (let i=0;i<tiers.length;i++) {
+    for (let i=0;i<4;i++) {
       const {calls,retired}=t[i];
       if (calls) bodies.push({thread,tier:tiers[i],calls,sampledRetired:retired,...estimate(clock,t[i])});
-      for (let j=0;j<tiers.length;j++) {
-        const edge=t[tiers.length*(1+i)+j];
+      for (let j=0;j<4;j++) {
+        const edge=t[4+i*4+j];
         if (!edge.samples) continue;
         const {samples,avgNs}=estimate(clock,edge);
         transfers.push({thread,from:tiers[i],to:tiers[j],samples,avgNs});

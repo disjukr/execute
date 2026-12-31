@@ -18,17 +18,17 @@ function main() {
   const {values,positionals}=parseArgs({allowPositionals:true,options:{
     runtime:{type:"string"},rounds:{type:"string"},out:{type:"string"},transfers:{type:"boolean"},
     "hot-path":{type:"boolean"},"loop-profile":{type:"string"},"early-body":{type:"string"},"call-loop":{type:"string"},"loop-repeats":{type:"string"},
-    "compare-tier3":{type:"string"},"fold-region":{type:"boolean"},"prune-stores":{type:"boolean"},"promote-after":{type:"string"},checkpoints:{type:"boolean"},observed:{type:"boolean"},memory:{type:"string"},stage:{type:"string"},help:{type:"boolean"},
+    "compare-tier2":{type:"string"},"fold-region":{type:"boolean"},"prune-stores":{type:"boolean"},"promote-after":{type:"string"},checkpoints:{type:"boolean"},observed:{type:"boolean"},memory:{type:"string"},stage:{type:"string"},help:{type:"boolean"},
   }});
   if (values.help) {
-    console.log("node dev/replay-pulmu.mjs --runtime DIR [--rounds N] [--stage NAME] [--observed] [--promote-after N | --hot-path | --loop-profile FILE --call-loop HEAD,SITE [--early-body ID] [--loop-repeats N]] [--compare-tier3 DIR] [--fold-region] [--prune-stores] [--checkpoints] [--memory checked|shared|exclusive] [--transfers] [--out JSON] SEGMENT_OR_DIRECTORY ...\n"+
+    console.log("node dev/replay-pulmu.mjs --runtime DIR [--rounds N] [--stage NAME] [--observed] [--promote-after N | --hot-path | --loop-profile FILE --call-loop HEAD,SITE [--early-body ID] [--loop-repeats N]] [--compare-tier2 DIR] [--fold-region] [--prune-stores] [--checkpoints] [--memory checked|shared|exclusive] [--transfers] [--out JSON] SEGMENT_OR_DIRECTORY ...\n"+
       "Check logged PCs against the MoonBit reference and all four tiers. Set --rounds 0 for checks only.\n"+
       "--observed uses Tier 0 observations for the synchronous JIT with a short warmup.\n"+
-      "--promote-after N adds matched worker runs with and without Tier 3, using synchronous replies.\n"+
+      "--promote-after N adds matched worker runs with and without Tier 2, using synchronous replies.\n"+
       "--hot-path trains on completed Tier 1 blocks, then compares the same page bodies with one entry replaced.\n"+
       "--loop-profile uses Tier 1 public entry points from pulmu.json. Pass the callee and return PC in decimal or hex.\n"+
       "--early-body ID also checks a previous path alone and alongside the larger loop. Skip segments without one.\n"+
-      "--compare-tier3 DIR compiles the same private request twice. Reject a changed path. Keep one runtime.\n"+
+      "--compare-tier2 DIR compiles the same private request twice. Reject a changed path. Keep one runtime.\n"+
       "--fold-region enables cross-block scalar folding on the candidate only. Default to the same compiler.\n"+
       "--prune-stores skips covered private x87 stack writes on the candidate. Can combine with --fold-region.\n"+
       "--loop-repeats N also times complete trips without intervening external writes. Repeat each round N times.\n"+
@@ -39,7 +39,7 @@ function main() {
   if (!values.runtime || !positionals.length) throw Error("Supply --runtime and a recording or directory");
   const {module,sha256}=recordingCompiler(values.runtime);
   const foldRegion=!!values["fold-region"],pruneStores=!!values["prune-stores"];
-  const other=values["compare-tier3"]!==undefined?recordingCompiler(values["compare-tier3"]):
+  const other=values["compare-tier2"]!==undefined?recordingCompiler(values["compare-tier2"]):
     (foldRegion||pruneStores)?{module,sha256}:undefined;
   const rounds=Number(values.rounds??9);
   const promoteAfter=values["promote-after"]===undefined ? undefined : Number(values["promote-after"]);
@@ -68,7 +68,7 @@ function main() {
     if (values.stage && values.stage!==sample.stage) continue;
     try {
       const result=replay(module,sample,{rounds,observed:values.observed,memory:values.memory,
-        promoteAfter,callLoop,earlier,hotPath,compareTier3:other?.module,foldRegion,pruneStores,loopRepeats,checkpoints:values.checkpoints,transfers:values.transfers});
+        promoteAfter,callLoop,earlier,hotPath,compareTier2:other?.module,foldRegion,pruneStores,loopRepeats,checkpoints:values.checkpoints,transfers:values.transfers});
       if (!result) continue;
       const sum=fn=>result.parts.reduce((total,p)=>total+fn(p),0);
       const count=type=>sum(p=>p.counts[type]??0);
@@ -79,18 +79,18 @@ function main() {
         sum(p=>p.changedBytes),"changed bytes",count("x87"),"x87",sum(p=>p.transfers),"transfers",
         sum(p=>p.externalWrites),"input boundaries",count("copyPairs"),"copy pairs",count("pointerLoad"),"pointer loads",
         result.timings.map(t=>"T"+t.tier+" "+(t.ns?.toFixed(2)??"-")+" ns/insn").join("  "),
-        ...(callLoop || hotPath ? [sum(p=>p.regions[1].tier3),hotPath?"path instructions":"loop instructions",
+        ...(callLoop || hotPath ? [sum(p=>p.regions[1].tier2),hotPath?"path instructions":"loop instructions",
           ...(values.checkpoints ? [sum(p=>p.loopBudgets),"independent loop budgets"] : []),
           ...(loopRepeats ? [sum(p=>p.loopWindow?.trips??0),"timed trips"] : []),
           ...(result.regionTimings??[]).map(t=>t.tier+" "+(t.ns?.toFixed(2)??"-")+" ns/insn")] : []),
-        ...(promoteAfter ? [sum(p=>p.workers[1].afterFour.tier3),"Tier 3 instructions in four passes",
+        ...(promoteAfter ? [sum(p=>p.workers[1].afterFour.tier2),"Tier 2 instructions in four passes",
           ...(result.workerTimings??[]).map(t=>t.tier+" "+(t.ns?.toFixed(2)??"-")+" ns/insn")] : []));
     } catch (e) {
       throw Error("Failed "+path+": "+e.message,{cause:e});
     }
   }
   if (!rows.length) throw Error("No matching recordings");
-  console.log(rows.length,"recordings matched reference and Tiers 0 through 4");
+  console.log(rows.length,"recordings matched reference and Tiers 0 through 3");
   if (values.out) writeFileSync(values.out,JSON.stringify({node:process.version,v8:process.versions.v8,
     compiler:sha256,candidate:other?.sha256,...(foldRegion&&{foldRegion}),...(pruneStores&&{pruneStores}),rounds,promoteAfter,...(hotPath&&{hotPath}),callLoop:callLoop?.map(group=>group.map(String)),observed:rows[0].observed,memory:rows[0].memory,rows},null,2)+"\n",{mode:0o600});
 }

@@ -15,8 +15,8 @@ test("rotation estimates follow install time, thread and decoded step counts",()
 const common={thread:"one",tier:"tier1",image:"program",calls:10,retired:60};
 test("tail excludes the most expensive entries of both tiers before classifying",()=>{
   const rows=Array.from({length:100},(_,i)=>({...common,pc:String(i),samples:10,
-    estimatedMs:i+10,tier:i%3?"tier3":"tier1"}));
-  const other=[{...common,pc:"0",tier:"tier3",estimatedMs:1,samples:2},
+    estimatedMs:i+10,tier:i%3?"tier2":"tier1"}));
+  const other=[{...common,pc:"0",tier:"tier2",estimatedMs:1,samples:2},
     {...common,pc:"200",estimatedMs:3,samples:1}];
   const {after100}=audit({entries:other.concat(rows)});
   assert.equal(after100.entries,2);

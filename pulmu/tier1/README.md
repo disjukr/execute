@@ -26,6 +26,6 @@ It keeps the first compiler alive. Extra workers expire after five idle
 seconds, or twenty after they have received eight or more jobs.
 
 **Handoff.** Tier 1 records completed blocks and transfers for
-[Tier 3](../tier3/README.md). It stays available while a promotion runs
+[Tier 2](../tier2/README.md). It stays available while a promotion runs
 and can be restored after a guard fails. Disabling automatic promotion
-leaves the baseline workers and [DLL packs](../tier4/README.md) active.
+leaves the baseline workers and [DLL packs](../tier3/README.md) active.

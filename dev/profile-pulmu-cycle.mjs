@@ -7,7 +7,7 @@ import {join,resolve} from "node:path";
 import {reportV8} from "./report-pulmu-v8.mjs";
 
 const args=process.argv.slice(2);
-const usage="node dev/profile-pulmu-cycle.mjs NEW_DIR --targets tier3,fixed,plane --ms 3000 -- "+
+const usage="node dev/profile-pulmu-cycle.mjs NEW_DIR --targets tier2,fixed,plane --ms 3000 -- "+
   "[--runtime DIR --lengths ... and other bench-pulmu-cycle options] RECORDING\n"+
   "For direct calls use --targets groupReturn_caller,groupValues_callee and --site BLOCK,CALLEE,RETURN after --\n"+
   "Set PULMU_TRACE_LOCALS=1 for executed local liveness in proof.json (checked replay only).";

@@ -5,7 +5,7 @@
 import {VERSIONED_LOCKS} from "../runtime/js/compiler.mjs";
 import {importLimit} from "./call-loop.mjs";
 import {packTransfer} from "../runtime/js/paged.mjs";
-import {pathShape} from "../tier3/promotion/candidates.mjs";
+import {pathShape} from "../tier2/promotion/candidates.mjs";
 import {fetchWindow} from "./interval.mjs";
 
 const page=pc=>pc&-4096n;

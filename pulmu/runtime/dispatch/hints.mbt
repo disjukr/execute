@@ -25,7 +25,7 @@ let baseline_hints : Array[Int32] = []
 /// Private inlining uses the original checked instructions. A pending
 /// baseline and a promoted callee can both contribute those bytes.
 fn Page::jit_candidate(self : Page, pc : UInt64) -> Bool {
-  (self.entries.get(pc) is Some(e) && (e.tier == 1 || e.tier == 3)) ||
+  (self.entries.get(pc) is Some(e) && (e.tier == 1 || e.tier == 2)) ||
   (self.visits.get(pc) is Some(v) && v.val == COMPILING)
 }
 

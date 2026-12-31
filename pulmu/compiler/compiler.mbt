@@ -1,12 +1,6 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-#export_name("tierSchema")
-pub fn tier_schema() -> Int32 {
-  2
-}
-
-///|
 priv struct Translation {
   entries : Array[UInt64]
   installed : Map[UInt64, Bool]
@@ -307,9 +301,9 @@ pub fn compile(
     for index, pc in product.entries {
       roots[pc] = index
     }
-    // A private Tier 3 job also needs the request order to report
+    // A private Tier 2 job also needs the request order to report
     // which of the nominated labels actually survived selection.
-    if ((tier == 1 && advice is Some(_)) || (tier == 3 && (path_kind & 3) != 0)) &&
+    if ((tier == 1 && advice is Some(_)) || (tier == 2 && (path_kind & 3) != 0)) &&
       product.entries.length() <= 128 &&
       roots.length() == product.entries.length() {
       region_order = Some(roots)
@@ -375,7 +369,7 @@ pub fn compile(
   let requested = (path_kind & 3) != 0
   let private_path = requested &&
     regional &&
-    tier == 3 &&
+    tier == 2 &&
     paged &&
     relocate &&
     deopt &&
@@ -384,7 +378,7 @@ pub fn compile(
   // internal branches. Do not invent a hot caller or a return target.
   let independent = !requested &&
     regional &&
-    tier == 3 &&
+    tier == 2 &&
     paged &&
     relocate &&
     deopt &&
@@ -422,7 +416,7 @@ pub fn compile(
     transfer <= 22 &&
     !requested &&
     regional &&
-    tier == 3 &&
+    tier == 2 &&
     paged &&
     relocate &&
     deopt &&
@@ -587,7 +581,7 @@ pub fn compile(
       )
     }
   }
-  if regional && tier == 3 {
+  if regional && tier == 2 {
     // Specialize along the hot entry. Any direct entry into an interior
     // block still goes through the dispatcher's independent guards.
     for i = 1; i < blocks.length(); i = i + 1 {
@@ -605,7 +599,7 @@ pub fn compile(
   }
   if series is None &&
     templates is None &&
-    tier <= 3 &&
+    tier <= 2 &&
     product.leaf is Some(resolve) {
     @cfg.include_leaves(blocks, resolve)
   }
@@ -747,7 +741,7 @@ pub fn compile(
       }),
       pass_budget=if members is Some(_) && !session.image.long_mode {
         5
-      } else if tier == 3 &&
+      } else if tier == 2 &&
         regional &&
         paged &&
         relocate &&
@@ -758,10 +752,10 @@ pub fn compile(
       } else {
         0
       },
-      loop_bodies=if tier == 3 { (path_kind >> 17) & 127 } else { 0 },
+      loop_bodies=if tier == 2 { (path_kind >> 17) & 127 } else { 0 },
       // Older cycle passes require a verified primary chain.
       // Region mode can reconstruct its own from a closed weighted CFG.
-      float_functions=if tier == 3 &&
+      float_functions=if tier == 2 &&
         (
           call_state != 2 ||
           layout is Ready(_) ||
@@ -788,7 +782,7 @@ pub fn compile(
       frame_cells=private_path && (path_kind & 16384) != 0,
       defer_tags=private_path && (path_kind & 65536) != 0,
       cache~,
-      optimize=tier >= 3,
+      optimize=tier >= 2,
       measure~,
       epoch_address=process_epoch.val,
       epoch_global=regional && region_atomic.val,
@@ -798,7 +792,7 @@ pub fn compile(
       split_repair=paged && !deopt && tier == 1 && split_repair,
       // JIT entry labels are private to one layout. Offline batches
       // must end at the original code section.
-      entry_layout=tier < 4,
+      entry_layout=tier < 3,
       private_memory=private_memory && !paged && sharing == 0,
       image=Some(session.image),
       shared=sharing != 0,

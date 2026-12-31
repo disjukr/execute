@@ -3,13 +3,13 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Compiler } from "../pulmu/runtime/js/compiler.mjs";
 import { pulmuPageKey } from "../pulmu/runtime/memory/page-key.mjs";
-import { createPulmuPacks } from "../pulmu/tier4/pack/packs.mjs";
+import { createPulmuPacks } from "../pulmu/tier3/pack/packs.mjs";
 
 function median(samples) {
   const sorted = samples.toSorted((a,b) => a-b);
   return (sorted[(sorted.length-1)>>1]+sorted[sorted.length>>1])/2;
 }
-const tiers = {tier1:1,tier3:3,tier4:4};
+const tiers = {tier1:1,tier2:2,aot:3};
 
 export function passOrder(tier) {
   if (!Object.hasOwn(tiers,tier)) throw Error("Unknown Pulmu tier " + tier);

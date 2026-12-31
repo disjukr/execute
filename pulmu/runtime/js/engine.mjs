@@ -16,7 +16,6 @@ export function bindEngine(module, env, {
     mappingEpoch: env.mappingEpoch && env.codeCurrent ? env.mappingEpoch : () => 0n,
     heat: heat ?? (() => -1), clock: clock ?? (() => 0), sample: sample ?? (() => 0),
   }}).exports;
-  if (engine.tierSchema?.() !== 2) throw Error("Incompatible Pulmu dispatcher tier schema");
   engine.bindFrame(frame);
   engine.configure(!!trace, !!heat, -1);
   engine.timing(!!clock, !!price, !!sample, !!paths, !!pricePaths);

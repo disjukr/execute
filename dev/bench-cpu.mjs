@@ -6,7 +6,7 @@ import {existsSync,readFileSync,realpathSync} from "node:fs";
 import {join} from "node:path";
 import {studyModes} from "./pulmu-reuse.mjs";
 import {tier1Assets} from "./pulmu-live.mjs";
-import {pulmuCallPolicies} from "../pulmu/tier3/specialize/function-options.mjs";
+import {pulmuCallPolicies} from "../pulmu/tier2/specialize/function-options.mjs";
 
 const callModes=new Map([["auto-call","call"],["auto-return","return"],["auto-values","values"],["auto-share","values"]]);
 callModes.set("auto-priced-call","call");

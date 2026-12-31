@@ -10,8 +10,8 @@ it moves between tiers.
 | --- | --- | --- |
 | [Tier 0](tier0/README.md) | At build time | Generated instruction handlers consume decoded operands. |
 | [Tier 1](tier1/README.md) | During execution | A baseline JIT translates frequently visited blocks and regions. |
-| [Tier 3](tier3/README.md) | On promotion | An optimizing JIT specializes hot paths using Tier 1 observations. |
-| [Tier 4](tier4/README.md) | Offline | Verified pages from an image pack run when the mapped code matches. |
+| [Tier 2](tier2/README.md) | On promotion | An optimizing JIT specializes hot paths using Tier 1 observations. |
+| [Tier 3](tier3/README.md) | Offline | Verified pages from an image pack run when the mapped code matches. |
 
 The [x86 definitions](x86), [lifter](compiler/ir), [control flow](compiler/cfg),
 [optimizations](compiler/optimize) and [Wasm backend](compiler/backend/wasm)
@@ -36,7 +36,7 @@ moon test --target native
 ## Check the x87 results independently
 
 From the repository root, run `node --test lib/tests/pulmu-x87.mjs`.
-The test runs the reference interpreter and Tiers 0 through 4 in i386
+The test runs the reference interpreter and Tiers 0 through 3 in i386
 and AMD64 mode. It checks raw 80-bit stack contents, including empty
 slots, physical tags, control and status, memory and comparison flags.
 The expected digests come from a separate x86-64 processor. The normal
@@ -144,7 +144,7 @@ process regression suite against the same artifacts.
 
 Use the [development launchers](../dev/README.md#pulmu-cpu-and-benchmarks)
 from the repository root. Pass `--runtime` to reuse an existing Windows
-build. Use `--no-tier3` to keep baseline compilation and bundled DLL
+build. Use `--no-tier2` to keep baseline compilation and bundled DLL
 pages while disabling automatic promotion.
 
 ```sh
@@ -193,9 +193,9 @@ node dev/bench-tier1.mjs --runtime build/pulmu-process --promote --peer --detail
 guard failures and page splits can trigger a local Tier 1 repair.
 `repairRetired` counts instructions in those replacement bodies.
 `--promote` compares two asynchronous launches of the same Pulmu build
-in Chrome. Only the second can promote hot entries to Tier 3. Both use
+in Chrome. Only the second can promote hot entries to Tier 2. Both use
 an empty page registry on launch, without DLL packs or a disk profile.
-Check `tier3Retired` in the separate detail run before attributing a
+Check `tier2Retired` in the separate detail run before attributing a
 difference to promotion. Short programs may finish before installation.
 The JSON ratio is the second execution time divided by the first.
 
@@ -230,13 +230,13 @@ Available modes include `tier0`, `sync`, `module`, `worker`,
 `loop` (experimental promotion of sampled PE32 call loops only),
 `paths` (experimental private paths on i386 and AMD64),
 `auto` (experimental per-path selection and feedback),
-`promote` (normal automatic Tier 3), `aot` (packs with Tier 1)
-and `full` (packs and automatic Tier 3). For replay comparisons, `profile`
+`promote` (normal automatic Tier 2), `aot` (packs with Tier 1)
+and `full` (packs and automatic Tier 2). For replay comparisons, `profile`
 and `profile-aot` keep automatic promotion and learned profiles enabled.
 Both disable the persistent cache of compiled pages. Only `profile-aot`
 enables packs after the first launch. Pass `--repeat 2` to compare the
 second launches separately from the first. For `auto`, the second launch
-can reuse [selection history](tier4/README.md) while the ordinary compiler
+can reuse [selection history](tier3/README.md) while the ordinary compiler
 revalidates each new nomination. The four-arm startup comparison uses
 fresh browser profiles and a different launch order in each round.
 
@@ -430,8 +430,8 @@ A single occurrence cannot identify the purpose of a routine.
 
 The independent interpreter checks each PC. Every tier checks the full
 slice and then the recorded branches, calls and returns. Use
-`--transfers` with `--out` to include the ordered transfers. Tier 4
-compiles the observed page entries before execution. Tier 1 and Tier 3
+`--transfers` with `--out` to include the ordered transfers. Tier 3
+compiles the observed page entries before execution. Tier 1 and Tier 2
 use their synchronous compilers so a short capture can enter each tier.
 `--observed` sends the JIT through the short Tier 0 warmup and recorded
 branch path (`follow: "observed"`, threshold 2). This exercises the
@@ -446,13 +446,13 @@ skip timing.
 
 Use `--promote-after 1024` to add two worker runs on the same input.
 Both use the page registry and the worker compiler with a two-visit
-warmup. Only the second can request Tier 3. The compiler responds
+warmup. Only the second can request Tier 2. The compiler responds
 synchronously. The fixed instruction threshold replaces the browser
 cost model to make promotion reproducible on short captures. Use the
 actual browser to measure worker contention and installation latency.
 
 In JSON, `parts[].workers` reports the first pass and the cumulative
-`afterFour` counters, including Tier 3 requests, installations, bytes
+`afterFour` counters, including Tier 2 requests, installations, bytes
 and retired instructions. A request alone does not establish that
 optimized code ran. The optional checkpoint comparison includes both
 worker runs. `workerTimings` alternates their order separately from
@@ -476,7 +476,7 @@ A cold call can name an entry on a page that this segment never used.
 Replay keeps the label as a boundary and compiles only recorded bytes.
 `parts[].regions` compares both bodies
 with the same pair after replacing just the callee entry. It counts JIT
-calls, Tier 3 instructions, and frame inputs and outputs weighted by calls.
+calls, Tier 2 instructions, and frame inputs and outputs weighted by calls.
 `regionTimings` alternates the two prepared configurations after a
 single-step pass through the recorded pages. Setup and that pass are
 outside the timed samples. Use `--tm-engine worker` and `--tm-engine loop`
@@ -563,7 +563,7 @@ A block row contains its offset within the page, instruction count, visits
 and taken branches. The last field is -1 for a block without a conditional branch.
 At each offset the builder combines compatible observations and discards
 conflicting sizes or branch kinds. It sends up to 128 frequently visited
-blocks per page to the Tier 4 compiler. The totals `observed` and
+blocks per page to the Tier 3 compiler. The totals `observed` and
 `conditional` count supplied hints. A match requires a compatible decoded
 block. Traces without these rows still select pages by entry activity.
 
@@ -626,16 +626,16 @@ workers contain no reference interpreter or switching path to one.
 To compare the packed DLL snapshots directly with the reference CPU, run
 `node lib/tests/pulmu-dll-differential.mjs build/pulmu-process` after the
 Windows test build. This loads each verified pack, reads the actual
-`pulmu.starts` section, then compares Tier 0 and the installed Tier 4 body
+`pulmu.starts` section, then compares Tier 0 and the installed Tier 3 body
 with the reference at every listed address. Each check uses budgets of
 one and 23 instructions. The scratch address space has two data pages
 and no OS services. The build separately compares the postprocessed
-Tier 4 bodies against Tier 0.
+Tier 3 bodies against Tier 0.
 
 For a local application pack, run
 `node lib/tests/pulmu-dll-differential.mjs build/local-app --application`.
 This reads the application routes from the packaged server worker. It
-checks both Tier 0 and the installed Tier 4 module against the reference
+checks both Tier 0 and the installed Tier 3 module against the reference
 CPU at every packaged entry with the same two instruction budgets.
 
 These tests cover the CPU at the entry point. The fixture loader supplies
@@ -720,7 +720,7 @@ or a store through an executable alias resumes at the first instruction
 in the group, so the interpreter can stop at the exact fault or refetch
 the next instruction after a write.
 
-Use `{ tier: 3 }` for local
+Use `{ tier: 2 }` for local
 SSA, constant folding, value numbering and dead value elimination. A
 fragment can have memory effects only in its first instruction. A
 short instruction budget uses the original steps for the last prefix.
@@ -764,7 +764,7 @@ At build time the [generator](tier0/emit/handler.mbt) feeds representative
 It emits straight-line Wasm for each distinct body. The linked execution
 module includes a private function table and a sorted index of forms.
 Tier 0 never constructs IR or interprets a second instruction language.
-The compiler still lifts actual guest instructions for Tiers 1 through 4.
+The compiler still lifts actual guest instructions for Tiers 1 through 3.
 
 [Preparation](tier0/prepare/prepare.mbt) encodes each instruction in three
 64-bit words. Common operations execute inline in the generated loop.
@@ -831,7 +831,7 @@ also credits the work of up to three distinct successors on the same
 page. Each must have at least half the root's visits. Conditional jumps
 need 16 observations with one arm taken at least 75% of the time.
 This estimate changes the request time only. The shared visit table and
-Tier 3 block weights still measure the actual work of each block.
+Tier 2 block weights still measure the actual work of each block.
 The same threshold delays the first invocation of a
 large precompiled DLL page (16 or more entries), since Wasm engines can
 compile the entire page on that call. Promotion links all its entries
@@ -910,20 +910,20 @@ the indices for the new request before the compiler looks up each PC.
 This keeps equal offsets on different pages distinct. These profiles
 remain private to the worker and do not enter the shared page registry.
 
-When a later Tier 3 join uses entries from independent page promotions,
+When a later Tier 2 join uses entries from independent page promotions,
 the CPU looks up each retained Tier 1 reader by its instance's recovery
 binding. It translates offsets from that reader alone into the new
 entry order. Releasing the binding also lets the reader be collected.
 An absent row leaves the compiler's normal checks in place.
 
 For single pages the registry checks the module, offset, instruction count
-and guard history before passing the observations to Tier 3. These
+and guard history before passing the observations to Tier 2. These
 weights can select existing optimizations. They cannot grant access,
 create a successor, or replace a proof. They stay out of the cache key
 and persistent history.
 
 With a matching Tier 1 summary, at least 32 visits and no recorded
-guard failure, Tier 3 can reuse the record proof for a block of reads
+guard failure, Tier 2 can reuse the record proof for a block of reads
 or writes. It can also cover part of an integer block, for example a
 sequence of field loads before a return through the stack. It requires
 at least two remaining checks and skips loops that already batch stores.
@@ -931,7 +931,7 @@ On a hit, readers validate the page generation before committing results.
 Writers hold one stripe for the proven span. A split, a permission miss
 or an unstable read resumes at the same fragment in the ordinary path.
 
-The cost estimate for Tier 3 promotion uses the original compilation
+The cost estimate for Tier 2 promotion uses the original compilation
 time even when several CPUs share one physical job. A first job can
 include lazy worker initialization. Both baseline scheduling and
 promotion cap the predicted cost at 4 ms times the square root of the
@@ -949,7 +949,7 @@ the previous baseline at the next slice boundary. Short calls do not
 read a clock. Restored entries keep their rank to suppress redelivery.
 
 When a long call ends a quantum on another entry of the same baseline,
-the page worker can request that continuation as a separate Tier 3 root.
+the page worker can request that continuation as a separate Tier 2 root.
 It must belong to the same verified module on both sides. A ready upgrade
 can end the browser slice after the current 50,000-instruction quantum.
 For shorter cooperative slices, `cpu.run(total, prefix, epoch)` accepts
@@ -980,7 +980,7 @@ most 50%. Neither the counts nor the estimates authorize an entry.
 
 The next launch starts at most two speculative baseline jobs at a time,
 up to 64 pages per image and 128 per launch. An active request can join a
-matching job. Cached Tier 3 pages and application packs take precedence.
+matching job. Cached Tier 2 pages and application packs take precedence.
 Matching entry metadata, compiler build, complete input bytes and Wasm
 are checked before linking a cached module. The normal CPU can always
 continue without IndexedDB. The [page cache](runtime/memory/page-cache.mjs)
@@ -1125,7 +1125,7 @@ even in a polling loop, independently of the remaining CPU budget.
 
 The [Wasm dispatcher](runtime/dispatch/dispatch.wat) resolves the current PC against
 a generation-checked link cache. One Memory64 frame stays authoritative
-across every Tier 0, Tier 1, Tier 3 and Tier 4 call. The dispatcher passes
+across every Tier 0, Tier 1, Tier 2 and Tier 3 call. The dispatcher passes
 its address through the common five-argument ABI. No transition copies
 banks into a separate interpreter register file. A compiled body can
 use Wasm locals internally and must publish all live state on exit.

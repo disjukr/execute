@@ -16,7 +16,7 @@ export function pairedGaps(timings,reference) {
   if (series.size!==timings.length || !direct || direct.some(x=>!Number.isFinite(x) || x<=0))
     throw Error("Missing or invalid direct Wasm samples");
   if (!direct.length) return;
-  const names=["tier1","tier3","fixed"];
+  const names=["tier1","tier2","fixed"];
   const samples=name=>{
     const ns=series.get(name);
     if (ns?.length!==direct.length || ns.some(x=>!Number.isFinite(x) || x<0))

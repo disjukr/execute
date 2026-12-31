@@ -8,24 +8,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { collectPulmu } from "../lib/tests/pulmu-trace.ts";
 import { comparePasses } from "./pulmu-passes.mjs";
-import {captureBodyTimes,bodyTimes,readBodyTimes} from "./pulmu-body-times.mjs";
-
-test("archived paths never become CFG samples and old timer indices are rejected",()=>{
-  const entries=[{tier:"tier1"},{tier:"tier2"}];
-  const table=readBodyTimes({entries,totals:entries});
-  assert.deepEqual(table.entries,[{tier:"tier1"},{tier:"tier3"}]);
-  assert.equal(table.totals[1].tier,"tier3");
-  assert.equal(readBodyTimes(table),table);
-  assert.throws(()=>readBodyTimes({...table,tierSchema:3}),/schema/);
-  assert.throws(()=>captureBodyTimes({threads:[{timings:Array(21)}],entries}),/timer layout/);
-  const timings=Array.from({length:31},()=>({samples:0,ns:0,calls:0}));
-  timings[30]={samples:10,ns:50};
-  for (const i of [1,2,3,4]) timings[i]={samples:10,ns:100*i,calls:1000};
-  const snapshot=captureBodyTimes({threads:[{thread:"a",timings}],entries:[]});
-  const {totals}=bodyTimes(snapshot);
-  assert.deepEqual(totals.map(t=>[t.tier,+t.estimatedMs.toFixed(6)]),[["tier1",0.005],["tier2",0.015],["tier3",0.025]]);
-  assert.throws(()=>bodyTimes({...snapshot,tierSchema:undefined}),/tier schema/);
-});
+import {captureBodyTimes,bodyTimes} from "./pulmu-body-times.mjs";
 
 test("profile snapshots retain nomination evidence separately from the public PC",()=>{
   const stats={},send=collectPulmu(stats);
@@ -50,7 +33,7 @@ test("direct call and checked return counters survive worker collection and bind
     const stats={},send=collectPulmu(stats);
     send({kind:"pulmuStats",group:1,pid:2,tid:3,
       entries:rows.map(([instance,pc,direct,resumed,bodyId=44,policy="values"])=>({
-        instance,pc,bodyId,tier:"tier3",calls:20+ms,retired:19,misses:0,
+        instance,pc,bodyId,tier:"tier2",calls:20+ms,retired:19,misses:0,
         callGroup:{policy,target:"100",site:String(pc+7),size:2,visits:1024,direct,resumed},
       }))});
     return captureBodyTimes({session:"a",capturedMs:ms,threads:[],entries:stats.pulmuFunctions()});
@@ -67,10 +50,10 @@ test("direct call and checked return counters survive worker collection and bind
 
 test("body times isolate measured entries between synchronized thread snapshots",()=>{
   function thread(id,clock,scale=1) {
-    const timings=Array(31).fill(null);
+    const timings=Array(21).fill(null);
     timings[1]={calls:scale*4000,samples:scale*100,ns:scale*100*(50+clock)};
-    timings[2]=timings[3]={calls:0,samples:0,ns:0};
-    timings[30]={samples:scale*100,ns:scale*100*clock};
+    timings[2]={calls:0,samples:0,ns:0};
+    timings[20]={samples:scale*100,ns:scale*100*clock};
     return {thread:id,timings};
   }
   function entry(thread,instance,samples,ns,pc="8192") {
@@ -95,8 +78,8 @@ test("body times isolate measured entries between synchronized thread snapshots"
 });
 
 test("body intervals keep actual work separate from timing samples and active block visits",()=>{
-  const timings=Array(31).fill({calls:10,samples:10,ns:300});
-  timings[30]={samples:10,ns:50};
+  const timings=Array(21).fill({calls:10,samples:10,ns:300});
+  timings[20]={samples:10,ns:50};
   const entry={thread:"x",tier:"tier1",instance:3,pc:"8200",bodyId:41,
     calls:"101",retired:"16000",shortBudget:"3",misses:"1",blockCounts:[[8,8,2000,1995],[16,3,2,-1]]};
   const run=({entries,ms})=>runInNewContext("("+captureBodyTimes+")(x)",{
@@ -118,7 +101,7 @@ test("body intervals keep actual work separate from timing samples and active bl
 });
 
 test("body intervals count completed function trips once even without timing samples",()=>{
-  const row={thread:"a",tier:"tier3",instance:1,bodyId:9,pc:"8200",functionCommits:14};
+  const row={thread:"a",tier:"tier2",instance:1,bodyId:9,pc:"8200",functionCommits:14};
   const snap=(entries,ms=2)=>runInNewContext("("+captureBodyTimes+")(input)",{
     input:{session:"s",capturedMs:ms,threads:[],entries}});
   const start=snap([{...row,functionCommits:10}],1);
@@ -136,7 +119,7 @@ test("body intervals count completed function trips once even without timing sam
 });
 
 test("counted function paths retain arm identity and distinguish late aborts",()=>{
-  const entry={thread:"a",tier:"tier3",instance:1,bodyId:7,pc:"4",functionCommits:10,
+  const entry={thread:"a",tier:"tier2",instance:1,bodyId:7,pc:"4",functionCommits:10,
     functionPaths:{started:14,ready:11,arms:[[19,1],[19,7],[31,2]]}};
   const snap=(entries,ms=2)=>runInNewContext("("+captureBodyTimes+")(input)",{
     input:{session:"s",capturedMs:ms,threads:[],entries}});
@@ -362,8 +345,8 @@ test("CPU trace reports completed broker waits per operation and keeps them with
         assert.equal(!!timing.waits,tracePulmu);
         timing.resume();
         const send=entries=>jit.traceCpu?.({kind:"pulmuStats",calls:1n,retired:1n,
-          charged:1n,tier4Retired:0n,builtinCalls:0n,misses:0n,
-          entries,timings:Array.from({length:31},()=>({samples:0,ns:0}))});
+          charged:1n,precompiledRetired:0n,builtinCalls:0n,misses:0n,
+          entries,timings:Array.from({length:21},()=>({samples:0,ns:0}))});
         // A local cache hit needs no broker round trip.
         request({op:"getKeyboardState",key:1});
         request({op:"fileOpen",path:"ignore",delay:8});
@@ -405,7 +388,7 @@ test("broker summaries keep signal identities distinct from timeouts and other w
     wakes:[{source:"status/258",calls:1,ms:3,maxMs:3},{source:"10/16/21",calls:1,ms:14,maxMs:14}]};
   writeFileSync(path,JSON.stringify({stats:{},entries:[],threads:[{
     thread,cpuMs:10,charged:"0",retired:"0",hostWaits:[{operation,calls:3,ms:21,maxMs:15,broker}],
-    timings:Array.from({length:31},()=>({samples:0,ns:0})),
+    timings:Array.from({length:21},()=>({samples:0,ns:0})),
   }]}));
   const {hostWaits,wakeSources}=report("--trace",path,"--timings");
   const service="RPC_OBJECT_WAIT_ALERTABLE";
@@ -427,7 +410,7 @@ test("the baseline report averages latencies over used bodies and keeps unused w
   const usage={functions:7,called:4,wasmBytes:57,baselines:{single,pending}};
   writeFileSync(path,JSON.stringify({stats:{},entries:[],threads:[{
     thread,cpuMs:10,charged:"12",retired:"10",usage,
-    timings:Array.from({length:31},()=>({samples:0,ns:0})),
+    timings:Array.from({length:21},()=>({samples:0,ns:0})),
   }]}));
   const {baselines,translations}=report("--trace",path,"--timings");
   assert.deepEqual(baselines,[
@@ -441,10 +424,10 @@ test("the baseline report averages latencies over used bodies and keeps unused w
 test("linked timing estimates use local clock cost and leave unsampled images unpriced", t=>{
   const path=join(fixture(t),"trace.json");
   function worker(thread,clock) {
-    const timings=Array.from({length:31},()=>({samples:0,ns:0}));
+    const timings=Array.from({length:21},()=>({samples:0,ns:0}));
     timings[1]={calls:50000,samples:100,retired:900,ns:6000};
-    timings[10]={samples:50,ns:500};
-    timings[30]={samples:100,ns:clock*100};
+    timings[8]={samples:50,ns:500};
+    timings[20]={samples:100,ns:clock*100};
     return {thread,timings,charged:"9007199254740994",retired:"9007199254740992",cpuMs:10,serviceMs:2,installMs:1};
   }
   const a={thread:"A",image:"x.dll",tier:"tier1",calls:"25000",retired:"50000",
@@ -480,7 +463,7 @@ test("linked timing estimates use local clock cost and leave unsampled images un
 
 test("Tier 0 retirement counts include unlinked work and keep pending execution separate",t=>{
   const path=join(fixture(t),"trace.json");
-  const timings=Array.from({length:31},()=>({samples:0,ns:0}));
+  const timings=Array.from({length:21},()=>({samples:0,ns:0}));
   const worker={timings,charged:"128",retired:"48",transfers:{directCalls:10,directRetired:80,
     leaseAttempts:22,leaseRetired:56,leaseContended:3,
     prepared:72,warm1:1,warm4:2,warm16:3,warm64:4,warm256:5,warm512:6,warm1024:7,warm2048:24,
@@ -519,7 +502,7 @@ test("compiler reports keep per-tier passes and rejection reasons stable across 
       frameInputs:11,frameOutputs:6,wasmLocals:49,...metrics}});
   record("tier1",{mixedBlocks:5,mixedCold:18,cachedMixed:2,workerStarts:1,startupMs:8.2,coldJobs:1,
     preparedModules:1,entrySetupMs:0.1});
-  record("tier3",{blocks:32,weightedBlocks:24,sampledBranches:7,sampledIndirect:4,preferredPaths:9,
+  record("tier2",{blocks:32,weightedBlocks:24,sampledBranches:7,sampledIndirect:4,preferredPaths:9,
     regionBlocks:12,regionAdvised:11,regionWeighted:6,regionPaths:3,
     profiledReadGroups:2,profiledWriteGroups:1,profiledSections:3,profiledChecksSaved:9,
     advisedBlocks:17,mixedBlocks:2,mixedAddress:7,shortLoops:2,unrolledLoops:1,unrolledDeadWrites:4});
@@ -529,15 +512,15 @@ test("compiler reports keep per-tier passes and rejection reasons stable across 
   assert.equal(stats.compilation.subscribers,6);
   assert.equal(stats.compilationByTier.tier1.timings.prepare,0.2);
   const path=join(fixture(t),"trace.json");
-  const timings=Array.from({length:31},()=>({samples:0,ns:0}));
+  const timings=Array.from({length:21},()=>({samples:0,ns:0}));
   writeFileSync(path,JSON.stringify({threads:[{thread:"A",timings,charged:"8",retired:"8"}],entries:[],stats}));
   const rows=report("--trace",path,"--timings");
   assert.deepEqual(rows.generation.map(r=>[r.tier,r.jobs,r.subscribers,r.wasmBytes,r.emitMs,r.frameInputs]),
-    [["tier1",1,3,512,0.7,11],["tier3",1,3,512,0.7,11]]);
+    [["tier1",1,3,512,0.7,11],["tier2",1,3,512,0.7,11]]);
   assert.deepEqual(rows.passes.map(r=>[r.cachedMixed,r.unrolledLoops,r.unrolledDeadWrites]),[[2,0,0],[0,1,4]]);
   assert.deepEqual(rows.passes.map(r=>[r.profiledReadGroups,r.profiledWriteGroups,r.profiledSections,r.profiledChecksSaved]),
     [[0,0,0,0],[2,1,3,9]]);
-  assert.deepEqual(rows.profileCoverage,[{tier:"tier3",blocks:32,weightedBlocks:24,weightedPercent:75,
+  assert.deepEqual(rows.profileCoverage,[{tier:"tier2",blocks:32,weightedBlocks:24,weightedPercent:75,
     sampledBranches:7,sampledIndirect:4,preferredPaths:9,advisedBlocks:17,mixedBlocks:2,mixedPercent:6.25,
     profiledGroups:6,profiledGroupPercent:18.75,
     regionBlocks:12,regionAdvised:11,regionWeighted:6,regionPaths:3,regionWeightedPercent:50}]);
@@ -545,8 +528,8 @@ test("compiler reports keep per-tier passes and rejection reasons stable across 
   assert.deepEqual(rows.generation.map(r=>[r.preparedModules,r.entrySetupMs,r.browserMs]),[[1,0.1,0.25],[0,0,0.25]]);
   assert.deepEqual(rows.skipped,[
     {tier:"tier1",pass:"mixed",reason:"mixedCold",count:18},
-    {tier:"tier3",pass:"mixed",reason:"mixedAddress",count:7},
-    {tier:"tier3",pass:"countdown",reason:"shortLoops",count:2},
+    {tier:"tier2",pass:"mixed",reason:"mixedAddress",count:7},
+    {tier:"tier2",pass:"countdown",reason:"shortLoops",count:2},
   ]);
   delete stats.compilationByTier;
   writeFileSync(path,JSON.stringify({threads:[{thread:"A",timings,charged:"8",retired:"8"}],entries:[],stats}));
@@ -557,7 +540,7 @@ test("compiler reports keep per-tier passes and rejection reasons stable across 
 
 test("dispatch bins use installation order and count each called function once per thread", t=>{
   const path=join(fixture(t),"trace.json");
-  const timings=Array.from({length:31},()=>({samples:0,ns:0}));
+  const timings=Array.from({length:21},()=>({samples:0,ns:0}));
   const threads=["A","B"].map(thread=>({thread,timings,charged:"10",retired:"10"}));
   const entry=(bodyId,linkIndex,n,thread="A")=>({thread,bodyId,linkIndex,calls:String(n),retired:String(n),
     tier:"tier1",links:5,bodyBytes:500});
@@ -576,7 +559,7 @@ test("dispatch weights frame transfers by calls with a known layout", t=>{
     tier:"tier1",links:5,bodyBytes:500,...layout});
   const entries=[entry(0,3,{frameInputs:12,frameOutputs:6,wasmLocals:300}),
     entry(4,1,{frameInputs:4,frameOutputs:0,wasmLocals:60}),entry(8,4)];
-  const timings=Array.from({length:31},()=>({samples:0,ns:0}));
+  const timings=Array.from({length:21},()=>({samples:0,ns:0}));
   writeFileSync(path,JSON.stringify({threads:[{thread:"A",timings,charged:"8",retired:"8"}],entries}));
   const {dispatch:[group]}=report("--trace",path,"--timings");
   assert.equal(group.calls,"8");
@@ -593,7 +576,7 @@ test("pack coverage distinguishes host shortcuts, mixed tiers, active pages and 
     pages:[{base:4096,entries:[0,16],missing:[16]}]};
   const variant={name:"alternate/TEST.DLL",functions:[],pages:[{base:8192,entries:[0],missing:[]}]};
   writeFileSync(join(runtime,"tests/pulmu-libraries.json"),JSON.stringify({images:[image,variant]}));
-  const entry=(rva,cache,retired,image="TEST.DLL")=>({image,rva,cache,calls:"1",retired,tier:cache?"tier4":"tier1"});
+  const entry=(rva,cache,retired,image="TEST.DLL")=>({image,rva,cache,calls:"1",retired,tier:cache?"aot":"tier1"});
   writeFileSync(path,JSON.stringify({entries:[
     entry(4096,"aot",12),entry(4096,undefined,2,"test.dll"),entry(4112,undefined,8),
     entry(4150,"host",900),entry(8192,undefined,2),entry(12288,"aot",300,"ignored.dll"),
@@ -621,24 +604,24 @@ test("pass comparisons rotate tiers, discard warmup and keep a paired set of tra
     const key = source+variant;
     const round = runs.get(key) ?? 0;
     runs.set(key,round+1);
-    if (source === "b" && variant === "tier4" && round === 2) return null;
+    if (source === "b" && variant === "aot" && round === 2) return null;
     // A pass can change the emitted bytes without changing their length.
-    const wasm = Uint8Array.of(source === "c" && variant === "tier3" ? 1 : 0);
-    return {wasm,metrics:{live:1,timings:{lift:round || 100,emit:variant === "tier4" ? 1 : 2}}};
+    const wasm = Uint8Array.of(source === "c" && variant === "tier2" ? 1 : 0);
+    return {wasm,metrics:{live:1,timings:{lift:round || 100,emit:variant === "aot" ? 1 : 2}}};
   });
-  assert.deepEqual(order.slice(0,9),["tier1","tier3","tier4","tier3","tier4","tier1","tier4","tier1","tier3"]);
+  assert.deepEqual(order.slice(0,9),["tier1","tier2","aot","tier2","aot","tier1","aot","tier1","tier2"]);
   assert.deepEqual(result,{tier:"tier1",rounds:2,entries:2,excluded:1,stageMs:{lift:3,emit:4},rows:[
     {tier:"tier1",changed:0,wasmBytes:2,live:2,compilerMs:7},
-    {tier:"tier3",changed:1,wasmBytes:2,live:2,compilerMs:7},
-    {tier:"tier4",changed:0,wasmBytes:2,live:2,compilerMs:5},
+    {tier:"tier2",changed:1,wasmBytes:2,live:2,compilerMs:7},
+    {tier:"aot",changed:0,wasmBytes:2,live:2,compilerMs:5},
   ]});
-  assert.throws(() => comparePasses(["x"],"tier4",1,() => null),/No packed/);
+  assert.throws(() => comparePasses(["x"],"aot",1,() => null),/No packed/);
 });
 
 test("reject invalid pass options before attempting a build", () => {
   assert.throws(() => report("--passes","--trace","path"),/--passes requires/);
-  assert.throws(() => report("--tier","tier4"),/require --passes/);
-  assert.throws(() => report("--passes","--tier","tier5"),/Unknown Pulmu tier/);
+  assert.throws(() => report("--tier","aot"),/require --passes/);
+  assert.throws(() => report("--passes","--tier","tier3"),/Unknown Pulmu tier/);
   assert.throws(() => report("--passes","--rounds","0"),/positive integer/);
 });
 
@@ -659,7 +642,7 @@ test("the DLL inventory counts PE32 and AMD64 roots, including uncompiled entrie
 
 test("worker traces count each RVA once per image and exclude dynamic traces from AOT instructions", t => {
   const path = join(fixture(t),"pulmu.json");
-  const a = {image:"lib.dll",tier:"tier4",rva:16,retired:"9007199254740993",calls:"25",misses:"2",
+  const a = {image:"lib.dll",tier:"aot",rva:16,retired:"9007199254740993",calls:"25",misses:"2",
     traced:"42",elapsed:6.5};
   const packs = {files:["regular.bin","extra.bin"],extra:1,compressed:100,size:240,elapsed:12};
   writeFileSync(path,JSON.stringify({stats:{retired:"27021597764222982",packs},
@@ -688,7 +671,7 @@ test("snapshot differences keep replaced entries distinct, drop idle rows and om
     writeFileSync(path,JSON.stringify(data));
     return path;
   };
-  const row = {pc:0x140000100n,rva:0x100,image:"app.exe",tier:"tier4",calls:2n,misses:1n,
+  const row = {pc:0x140000100n,rva:0x100,image:"app.exe",tier:"aot",calls:2n,misses:1n,
     retired:9007199254740993n,traced:0n,elapsed:5,longest:8n};
   const second = {...row,cache:"disk",elapsed:2};
   const reportRows = entries => {
@@ -696,7 +679,7 @@ test("snapshot differences keep replaced entries distinct, drop idle rows and om
     collect({kind:"pulmuStats",group:1,pid:4,tid:8,
       entries:entries.map(({elapsed,...entry},instance) => ({...entry,instance,timing:{ns:elapsed*1e6}})),
       charged:1n,retired:entries.reduce((n,r)=>n+r.retired,0n),
-      calls:0n,builtinCalls:0n,misses:0n,tier4Retired:0n,final:false});
+      calls:0n,builtinCalls:0n,misses:0n,precompiledRetired:0n,final:false});
   };
   reportRows([row,second]);
   const start = save("start");
@@ -708,7 +691,7 @@ test("snapshot differences keep replaced entries distinct, drop idle rows and om
   assert.ok(result.intervalMs>=0);
   assert.deepEqual(result.total,{image:"Total",instances:2,disk:1,skipped:"3",shortBudget:"0",
     calls:"4",misses:"1",retired:"23",aot:"15",traces:"4",workerMs:10});
-  assert.deepEqual(result.rows.map(r=>[r.tier,r.instances,r.workerMs]),[["tier4",1,7],["tier1",1,3]]);
+  assert.deepEqual(result.rows.map(r=>[r.tier,r.instances,r.workerMs]),[["aot",1,7],["tier1",1,3]]);
   assert.equal(report("--trace",end,"--since",start).total.entries,1);
   const idle = report("--trace",end,"--since",end,"--functions");
   assert.equal(idle.intervalMs,0);
@@ -724,12 +707,12 @@ test("snapshot differences keep replaced entries distinct, drop idle rows and om
 
 test("function reports combine threads, keep tiers separate and rank full-width counters before limiting", t => {
   const path = join(fixture(t),"pulmu.json");
-  const a = {image:"lib.dll",tier:"tier3",rva:0xab,retired:"12",calls:"1",misses:"9007199254740992",
+  const a = {image:"lib.dll",tier:"tier2",rva:0xab,retired:"12",calls:"1",misses:"9007199254740992",
     traced:"2",elapsed:0.5,longest:"3",cache:"disk",skipped:"3",shortBudget:"1"};
   writeFileSync(path,JSON.stringify({entries:[{...a,tier:"tier1"},a,{...a,cache:"memory",misses:"1",longest:"12"},
     {...a,rva:0x10,retired:"40",misses:"2",elapsed:20}]}));
   const {rows,total} = report("--trace",path,"--functions","--sort","misses","--limit","1");
-  assert.deepEqual(rows,[{image:"lib.dll",rva:"0xab",tier:"tier3",instances:2,disk:1,longest:"12",
+  assert.deepEqual(rows,[{image:"lib.dll",rva:"0xab",tier:"tier2",instances:2,disk:1,longest:"12",
     skipped:"6",shortBudget:"2",calls:"2",misses:"9007199254740993",retired:"24",aot:"0",traces:"4",workerMs:1}]);
   assert.deepEqual(total,{image:"Total",instances:4,disk:3,longest:"12",
     skipped:"12",shortBudget:"4",calls:"4",misses:"18014398509481987",retired:"76",aot:"0",traces:"8",workerMs:21.5});

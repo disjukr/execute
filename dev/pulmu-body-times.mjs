@@ -1,33 +1,19 @@
 // SPDX-License-Identifier: MIT
-// Archived cost tables used tier2 for profile-directed paths. Only
-// these aggregate figures can be migrated without their raw timing matrix.
-export function readBodyTimes(data) {
-  if (data.tierSchema===2) return data;
-  if (data.tierSchema!==undefined) throw Error("Unknown Pulmu tier schema");
-  const convert=rows=>rows.map(row=>{
-    if (row.tier==="tier1") return row;
-    if (row.tier==="tier2") return {...row,tier:"tier3"};
-    throw Error("Invalid legacy JIT tier");
-  });
-  return {...data,tierSchema:2,entries:convert(data.entries),totals:convert(data.totals)};
-}
-
 // Serialized in a diagnostic page. Use the last *complete* snapshot
 // per thread so its time totals and entry counters have the same age.
 // A newer summary can arrive between reports with per-entry samples.
 export function captureBodyTimes({session,capturedMs,threads,entries}) {
-  if (threads.some(t=>t.timings && t.timings.length!==31)) throw Error("Incompatible Pulmu timer layout");
   return {
-    tierSchema:2,session,capturedMs,
+    session,capturedMs,
     // Even an untimed binding can receive its first sample after this cut.
     ...(entries.some(e=>e.promotion) && {promotions:entries.filter(e=>e.tier==="tier1")
       .map(({thread,instance,pc,bodyId,cache,frameInputs,frameOutputs,links,blockCounts,unlinkedBlocks,
         promotion,timing,calls,retired})=>({thread,instance,pc,bodyId,cache,frameInputs,
         frameOutputs,links,blockCounts,unlinkedBlocks,promotion,timing,calls,retired}))}),
-    threads:threads.filter(t=>t.timings?.length===31).map(({thread,timings:t})=>({
-      thread,clock:t[30],tier1:t[1],tier2:t[2],tier3:t[3],
+    threads:threads.filter(t=>t.timings?.length===21).map(({thread,timings:t})=>({
+      thread,clock:t[20],tier1:t[1],tier2:t[2],
     })),
-    counts:entries.filter(e=>e.calls!==undefined && (e.tier==="tier1" || e.tier==="tier2" || e.tier==="tier3"))
+    counts:entries.filter(e=>e.calls!==undefined && (e.tier==="tier1" || e.tier==="tier2"))
       .map(e=>[e.thread,e.instance,e.tier,e.pc,+e.calls,+e.retired,+e.misses,+e.shortBudget]),
     // The optional q global belongs to a body, even if several
     // bindings refer to it. Keep it independent of timing samples.
@@ -45,7 +31,7 @@ export function captureBodyTimes({session,capturedMs,threads,entries}) {
       ...(e.unlinkedBlocks??[]).map(([pc,size,visits,direction])=>
         [e.thread,e.bodyId,pc,size,visits,direction]),
     ]),
-    entries:entries.filter(e=>e.timing && (e.tier==="tier1" || e.tier==="tier2" || e.tier==="tier3")).map(
+    entries:entries.filter(e=>e.timing && (e.tier==="tier1" || e.tier==="tier2")).map(
       ({thread,tier,instance,image,rva,pc,timing})=>({thread,tier,instance,image,rva,pc,...timing})),
   };
 }
@@ -162,7 +148,6 @@ function intervalFunctions(end,start) {
 // adjacent reads for the clock cost. A few short samples can fall below
 // that noise floor. Pool by PC before subtracting the clock cost.
 export function bodyTimes(end,start) {
-  if (end.tierSchema!==2 || (start && start.tierSchema!==2)) throw Error("Incompatible Pulmu tier schema");
   if (start && (!start.session || end.session!==start.session || end.capturedMs<start.capturedMs))
     throw Error("Expected ordered CPU snapshots of the same session");
   const key=e=>e.thread+"/"+e.instance;
@@ -194,7 +179,7 @@ export function bodyTimes(end,start) {
     const n=delta(t.clock,old?.clock,"samples");
     if (!n) continue;
     const clockNs=delta(t.clock,old?.clock,"ns")/n;
-    for (const tier of ["tier1","tier2","tier3"]) {
+    for (const tier of ["tier1","tier2"]) {
       const count=k=>delta(t[tier],old?.[tier],k);
       const samples=count("samples");
       if (!samples) continue;
@@ -222,7 +207,7 @@ export function bodyTimes(end,start) {
     if (resumed>direct || (e.policy==="call" && resumed)) throw Error("Invalid direct returns");
     return {...e,direct,resumed};
   });
-  return {tierSchema:2,fromMs:start?.capturedMs??0,toMs:end.capturedMs,totals,blocks,
+  return {fromMs:start?.capturedMs??0,toMs:end.capturedMs,totals,blocks,
     ...(functions.length && {functions}),
     ...(callGroups.length && {callGroups}),
     entries:entries.sort((a,b)=>b.estimatedMs-a.estimatedMs)};

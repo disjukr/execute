@@ -3,7 +3,7 @@
 // select a measured handoff. The next two delimit its final block.
 // Ordinary entry selection and the execution ABI stay in the dispatcher.
 import {createPulmuOptimizer} from "../runtime/js/optimize.mjs";
-import {pathShape} from "../tier3/promotion/candidates.mjs";
+import {pathShape} from "../tier2/promotion/candidates.mjs";
 import {decodeRecording,describePart,fetchWindow} from "./interval.mjs";
 import {bind,trainPath} from "./replay.mjs";
 import {compareCycles,snapshots,checkedCuts} from "./cycle.mjs";
@@ -91,7 +91,7 @@ export function benchExit(module,sample,{edge,compare,mode="exclusive",pairOnly=
     headSteps=data.advice[roots.indexOf(head)]>>>12;
     tailSteps=data.advice[roots.indexOf(tail)]>>>12;
     check(headSteps && tailSteps,"Missing recorded head or exit block");
-    for (const [name,m] of [["tier3",a],["candidate",b]]) if (m) {
+    for (const [name,m] of [["tier2",a],["candidate",b]]) if (m) {
       check(m.starts.length===1 && m.starts[0]===data.entries[0],"Changed entry point");
       shapes.push(shape(m,roots));
       bytes[name]=m.wasm;
@@ -119,7 +119,7 @@ export function benchExit(module,sample,{edge,compare,mode="exclusive",pairOnly=
     }
     save(bytes);
   }
-  const ids=route.plans.map((plan,i)=>({name:["tier1","tier3","candidate"][i],
+  const ids=route.plans.map((plan,i)=>({name:["tier1","tier2","candidate"][i],
     seed:windows[0],prepare:()=>plan}));
   const run=(id,trace)=>bind(module,part,wide,id,desc,trace,mode);
   const rows=ids.map(id=>{
@@ -134,7 +134,7 @@ export function benchExit(module,sample,{edge,compare,mode="exclusive",pairOnly=
     for (const w of windows) cpu.window(w,w.budget,w.expected,1);
     const m=cpu.metrics();
     const includes=i>0 && shapes[i-1].blocks.some(b=>b[0]===tail.toString(16));
-    check(m.jit===retired && m.tier3===(i===0?0:includes?retired:retired-tailRetired) &&
+    check(m.jit===retired && m.tier2===(i===0?0:includes?retired:retired-tailRetired) &&
       !m.repairs && !m.misses && !m.shortBudget,
       name+" unexpectedly changed tiers "+JSON.stringify(m));
     return {...m,includes};

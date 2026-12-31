@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createPulmuPacks } from "../pulmu/tier4/pack/packs.mjs";
-import { pulmuSourceKey, pulmuTraining, trainPulmu } from "../pulmu/tier4/profile/training.mjs";
+import { createPulmuPacks } from "../pulmu/tier3/pack/packs.mjs";
+import { pulmuSourceKey, pulmuTraining, trainPulmu } from "../pulmu/tier3/profile/training.mjs";
 
 function ordered(layouts, regions, preferred) {
   const sort = map => Object.fromEntries([...map].sort(([a],[b]) => a<b ? -1 : a>b ? 1 : 0));

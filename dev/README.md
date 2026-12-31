@@ -245,9 +245,9 @@ node lib/tests/check.mjs build/windows-tests
 
 The Windows launchers use [Pulmu](../pulmu/README.md) for both PE32
 and AMD64 programs. By default the generated interpreter starts
-execution, the worker pool compiles baseline code, and Tier 3 selects
+execution, the worker pool compiles baseline code, and Tier 2 selects
 optimizations per path. Verified DLL pages can run as soon as they arrive.
-Use `--tier3` for explicit page promotion or `--no-tier3` to disable
+Use `--tier2` for explicit page promotion or `--no-tier2` to disable
 promotion while keeping baseline compilation
 and bundled DLLs active. The [Helltaker launcher](#helltaker-on-direct3d-11)
 also supports isolated tests without packs.
@@ -279,7 +279,7 @@ Use one build and identical PE bytes on both sides. Pass
 compares Tier 0 and synchronous Tier 1. Use `--tiers` to compare the two
 JITs at a fixed threshold of 48 visits, `--async` for synchronous and
 background Tier 1 or `--promote` for background Tier 1 with and without
-automatic Tier 3 promotion.
+automatic Tier 2 promotion.
 
 ```sh
 node dev/bench-tier1.mjs --all --rounds 8 --detail --out build/tier1.json
@@ -303,9 +303,9 @@ Chrome worker. `--peer` registers a suspended guest thread before
 timing. Only the main guest thread runs.
 
 With `--tiers`, a persistent guard failure or page crossing can replace
-a Tier 3 entry with a local baseline. The diagnostic run reports those
-instructions as `repairRetired` separately from `tier3Retired`. The
-fixed Tier 3 column rejects other baseline entries.
+a Tier 2 entry with a local baseline. The diagnostic run reports those
+instructions as `repairRetired` separately from `tier2Retired`. The
+fixed Tier 2 column rejects other baseline entries.
 
 The asynchronous comparisons use a fresh Chrome broker per launch.
 Time includes the wait for any background compilation that stalls the
@@ -369,7 +369,7 @@ pnpm bench:pulmu --godot --split --iterations 2000000 --trace-dir build/godot-pr
 
 Each condition gets a separate loopback origin in a disposable Chrome
 profile. Set `CHROME` to select the browser. The default comparison
-holds the build and the bundled DLLs fixed, toggling only Tier 3
+holds the build and the bundled DLLs fixed, toggling only Tier 2
 promotion. `--compare-cache` keeps promotion enabled and resets one
 origin's IndexedDB before each sample. To include an earlier build of
 the same runtime, pass `--baseline DIR`. Each guest must exit with code
@@ -382,7 +382,7 @@ the same runtime, pass `--baseline DIR`. Each guest must exit with code
 pnpm report:pulmu
 pnpm report:pulmu --dll ucrtbase --json
 pnpm report:pulmu --passes --dll shlwapi --rounds 5
-pnpm report:pulmu --passes --dll ucrtbase --tier tier3 --json
+pnpm report:pulmu --passes --dll ucrtbase --tier tier2 --json
 node dev/windows-chrome.mjs --runtime build/windows-tests --out build/chrome-test --trace-pulmu
 pnpm report:pulmu --trace build/chrome-test/pulmu.json
 pnpm report:pulmu --trace build/chrome-test/pulmu.json --dll chrome.dll --functions --sort misses --limit 20
@@ -412,7 +412,7 @@ Replace PATH with the test build that supplied the traces.
 ```sh
 pnpm bench:pulmu --runtime PATH --dll alloc --trace-dir build/alloc
 pnpm bench:pulmu --runtime PATH --godot --iterations 500000 --trace-dir build/script
-pnpm train:pulmu --runtime PATH --base pulmu/tier4/profile/standard.json --trace build/alloc/cold.json --trace build/alloc/warm.json --trace build/script/cold.json --trace build/script/warm.json --out build/candidate.json
+pnpm train:pulmu --runtime PATH --base pulmu/tier3/profile/standard.json --trace build/alloc/cold.json --trace build/alloc/warm.json --trace build/script/cold.json --trace build/script/warm.json --out build/candidate.json
 node lib/build.js --with-tests --aot-profile build/candidate.json build/trained
 pnpm train:pulmu --runtime build/trained --verified build/candidate.json --out build/selected.json
 ```
@@ -422,7 +422,7 @@ page key and offset against the build report. It records full-source
 digests and counts for eligible interior entries. A candidate becomes
 a reusable profile after rebuilding and checking the selected entries.
 Chrome and Godot can also save an `aot-profile.json` next to their
-diagnostic traces. See [Tier 4](../pulmu/tier4/README.md) for pack lookup.
+diagnostic traces. See [Tier 3](../pulmu/tier3/README.md) for pack lookup.
 
 ### Godot benchmark
 
@@ -527,7 +527,7 @@ pnpm dev:helltaker --tier0 --measure 5 --puzzle --out build/pulmu-tier0
 
 Use `--tier1` to turn off automatic promotion and packaged DLL translations
 for this launch. Baseline sharing between guest threads and verified host
-service entries stay enabled. Use `--no-tier3` to keep bundled DLL code.
+service entries stay enabled. Use `--no-tier2` to keep bundled DLL code.
 
 `--tier1-mode` implies `--tier1`. Use `sync`
 for synchronous compilation, `module` to send emitted Wasm to the browser
@@ -549,7 +549,7 @@ is requested and leaves the on-disk runtime intact.
 For a paired comparison from a single build, alternate runs with fresh
 profiles. `worker`, `promote`, `paths` and `auto` exclude DLL packs. To
 include the build's DLL packs, use `full` for explicit page promotion
-and `desktop` to leave the browser's Tier 3 option unset.
+and `desktop` to leave the browser's Tier 2 option unset.
 
 ```sh
 node dev/bench-helltaker.mjs --engine base=worker=build/windows-tests --engine pages=promote=build/windows-tests --rounds 4 --out build/helltaker-pairs
@@ -663,7 +663,7 @@ With `--trace-pulmu` it also saves `pulmu.json` and a matching
 `aot-profile.json` for training bundled DLLs. The runner tries the
 guest window's close button after sampling to flush the counters. If the
 game stays open, `closed` is false and work since the latest reports
-may be missing. Use `--no-tier3` for a separate launch with baseline
+may be missing. Use `--no-tier2` for a separate launch with baseline
 compilation and bundled code. The measurement uses its own temporary loopback
 port and leaves the interactive launcher unchanged.
 
@@ -1405,7 +1405,7 @@ The main `tm.json` reports the second drive and includes the first drive
 under `history.training`. The first screenshots are in `training/`.
 The harness checks the profile count, the empty compiled page store and
 pack transfers after exit. Pack bytes measure downloads. Check actual
-Tier 4 execution separately with `--trace-pulmu`. Pass the main reports
+Tier 3 execution separately with `--trace-pulmu`. Pass the main reports
 to `compare-trackmania.mjs` in AB BA order.
 
 For x87 diagnostics, set `PULMU_X87_TRACE=1` when building a separate

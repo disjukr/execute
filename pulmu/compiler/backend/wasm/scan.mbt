@@ -120,7 +120,7 @@ fn Code::scan(
     c.raw(b"\x7e\x7c")
     c.set(c.slot(ptr))
   } else {
-    // Tier 1's budget guard ends before the fragment. Tier 3 wraps it.
+    // Tier 1's budget guard ends before the fragment. Tier 2 wraps it.
     c.with_index(0x0c, if c.short_access { 2 } else { 3 })
   }
   c.raw(b"\x0b\x0b")

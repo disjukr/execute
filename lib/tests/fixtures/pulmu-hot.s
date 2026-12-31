@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # These overlapping loads must observe guest memory independently.
-# Tier 3 can reuse the first address translation for the smaller reads.
+# Tier 2 can reuse the first address translation for the smaller reads.
 # Keep the loop hot long enough to amortize worker startup on a busy
 # browser. At 9 instructions per iteration the promotion budget is 36 ms.
 .set iterations, 32000000

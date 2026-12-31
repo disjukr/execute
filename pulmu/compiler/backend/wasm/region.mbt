@@ -1721,7 +1721,7 @@ pub fn emit(
   let field_copies = region_values(region)
   // Select before numbering the optional per-block observation globals.
   let arrays : Map[Int32, @optimize.ArrayWalk] = Map([])
-  // A paged Tier 3 job can discover several labels before it has
+  // A paged Tier 2 job can discover several labels before it has
   // weights. A certified loop supplies its own lease in that case.
   if eligible && (optimize || (short_access && (batch || c.leased))) {
     for index, block in blocks {
@@ -2395,7 +2395,7 @@ pub fn emit(
       if plans is Some(_) {
         terminal = parts[parts.length() - 1].step
       }
-      // A hot acyclic block may share a Tier 3 function with a loop
+      // A hot acyclic block may share a Tier 2 function with a loop
       // that batches stores. Its successful probe drops inherited stripes
       // before taking its own. Record mappings have their own protocol.
       let retry_mixed = optimize &&

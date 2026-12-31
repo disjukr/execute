@@ -66,7 +66,7 @@ export function probeSlots(ids,run,windows,audit) {
     bins.fill(0n);
     for (const w of windows) cpu.window(w,w.budget,w.expected,1);
     const m=cpu.metrics();
-    for (const field of ["calls","jit","tier3","repairs","misses","shortBudget","inputs","outputs"])
+    for (const field of ["calls","jit","tier2","repairs","misses","shortBudget","inputs","outputs"])
       if (m[field]!==audit[index][field]) throw Error(id.name+" probe changed "+field);
     const reads=Array.from(bins.subarray(0,LOCK),Number);
     const writes=Array.from(bins.subarray(FRAME_BYTES/8,FRAME_BYTES/8+LOCK),Number);

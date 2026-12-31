@@ -75,26 +75,26 @@ fn X87Trace::observe(
   let direct = (opcode & 0x800UL) != 0UL
   if (opcode & 0x1000UL) != 0UL {
     t.count(
-      0x4000000000000000UL | tag | ((control & 0xf3fUL) << 14) | (bits << 26),
+      0x4000000000000000UL | tag | ((control & 0xf3fUL) << 13) | (bits << 25),
       false,
     )
     return
   }
   let route = if direct { 13 } else { t.route }
   let key = tag |
-    ((control & 0xf3fUL) << 14) |
-    ((bits & 0x27fUL) << 26) |
-    (route.to_uint64() << 36)
+    ((control & 0xf3fUL) << 13) |
+    ((bits & 0x27fUL) << 25) |
+    (route.to_uint64() << 35)
   t.count(key, !direct)
   if t.previous != 0UL {
     let adjacent = (pc == t.next).to_uint64()
     t.count(
       0x8000000000000000UL |
-      ((t.previous - 1UL) << 14) |
+      ((t.previous - 1UL) << 13) |
       tag |
-      (adjacent << 28) |
-      (t.direct.to_uint64() << 29) |
-      (direct.to_uint64() << 30),
+      (adjacent << 26) |
+      (t.direct.to_uint64() << 27) |
+      (direct.to_uint64() << 28),
       false,
     )
   }

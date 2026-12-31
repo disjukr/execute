@@ -5,8 +5,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { encodePulmuPack } from "../pulmu/tier4/pack/encode.mjs";
-import { pulmuSourceKey, trainPulmu } from "../pulmu/tier4/profile/training.mjs";
+import { encodePulmuPack } from "../pulmu/tier3/pack/encode.mjs";
+import { pulmuSourceKey, trainPulmu } from "../pulmu/tier3/profile/training.mjs";
 import { acceptedPulmuTraining, mergePulmuTraining } from "./pulmu-training.mjs";
 import { pulmuPageKey } from "../pulmu/runtime/memory/page-key.mjs";
 

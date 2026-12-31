@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: MIT
 // node dev/game-logic/audit-tier1.mjs build/tiers/a01-...
 import {existsSync,readFileSync} from "node:fs";
-import {readBodyTimes} from "../pulmu-body-times.mjs";
 import {join} from "node:path";
 import {pathToFileURL} from "node:url";
-import {bypassedSteps} from "../../pulmu/tier3/promotion/candidates.mjs";
+import {bypassedSteps} from "../../pulmu/tier2/promotion/candidates.mjs";
 
 const id=row=>row.thread+"/"+row.pc;
 const binding=row=>row.thread+"/"+row.instance;
@@ -285,7 +284,7 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   for (const path of process.argv.slice(2)) {
     const read=file=>JSON.parse(readFileSync(join(path,file),"utf8"));
     const name="pulmu-drive-promotions.json";
-    const report=audit(readBodyTimes(read("pulmu-drive-costs.json")),existsSync(join(path,name)) ? read(name) : undefined);
+    const report=audit(read("pulmu-drive-costs.json"),existsSync(join(path,name)) ? read(name) : undefined);
     if (existsSync(join(path,"pulmu-driven.json")))
       report.traffic=traffic(read("pulmu-drive.json"),read("pulmu-driven.json"));
     if (existsSync(join(path,"pulmu.json")))
