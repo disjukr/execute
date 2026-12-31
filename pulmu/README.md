@@ -1119,7 +1119,10 @@ If a later read overlaps a pending store in physical memory, or if a
 probe fails, the public header executes the uncommitted trip in order.
 Only a completed backedge writes the bytes, debits the budget and
 contributes to transfer counts. Both exit paths retain their original
-labels and precise flag results.
+labels and precise flag results. The private loop releases any inherited
+stripes before its probes and holds none across the backedge. It can
+therefore use the remaining dispatch budget beyond the normal periodic
+stripe release, still within the same mapping lease.
 
 A wide PE32 baseline can bind one range of dword fields to a stack or
 object register that no label in the body writes. The compiler requires

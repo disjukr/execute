@@ -70,7 +70,6 @@ fn Code::branch_trip(
   c.indexed_guard()
   c.get(FUEL)
   c.set(ACQUIRED_FUEL)
-  c.loop_limit(minimum)
   c.constants = Some(step.nodes)
   // Predicates, captures and counters are additional uses outside
   // the compacted step. Keep them out of single-use expression trees.
@@ -190,7 +189,11 @@ fn Code::branch_trip(
   c.stack = None
   c.constants = None
   c.get(FUEL)
-  c.get(LOOP_LIMIT)
+  // The caller's exclusive lease pins private pages for this
+  // invocation. We published inherited stripes before the probes,
+  // and no trip acquires a lock or calls out. There is no stripe to
+  // release at the periodic publication limit.
+  c.lit(minimum.to_uint64())
   c.raw(b"\x5a\x0d\x01\x0b\x0b")
   if plan.fixed is Some(votes) && !votes.is_empty() {
     // No self-edge can run concurrently with this private cycle.
