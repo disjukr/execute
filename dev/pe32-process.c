@@ -38,6 +38,29 @@ NOINLINE static U gather(void) {
     return s;
 }
 
+/* Walk an intrusive hash chain. Every fourth search starts in a
+ * different bucket and terminates at the null link. The checksum
+ * depends on the payload, never on the representation of a pointer. */
+struct Link { U payload; struct Link *next; };
+static struct Link items[N], *heads[128];
+
+NOINLINE static U links(void) {
+    for (U i = 0; i < N; i++) {
+        U h = table[i].key & 127;
+        items[i] = (struct Link){ table[i].weight, heads[h] };
+        heads[h] = &items[i];
+    }
+    U s = 0;
+    for (U j = 0; j < N * 32; j++) {
+        U i = indices[(j + (j >> 12)) & (N - 1)];
+        U bucket = (table[i].key & 127) ^ ((j & 3) == 0);
+        const struct Link *p = heads[bucket];
+        while (p && p != &items[i]) p = p->next;
+        s += p ? p->payload : i;
+    }
+    return s;
+}
+
 NOINLINE static U records(void) {
     struct Item *src = table, *dst = other;
     for (U j = 0; j < 800; j++) {

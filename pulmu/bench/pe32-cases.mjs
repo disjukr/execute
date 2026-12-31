@@ -38,6 +38,12 @@ const programs={
   // dword ends on a page boundary.
   sum:"l: 0316 83c604 81fe00106000 72 @l be00006000 eb @l",
   find:"baffffffff c786fc0f0000ffffffff l: 8b06 83c604 39d0 72 @l be00006000 eb @l",
+  // Follow next at +16 until a null link or a matching address.
+  // Toggle one bit of the key each pass. The long list enters the
+  // null test directly. The shorter lists alternate physical pages.
+  links:"init: 8d4620 894610 83c620 81fee00f6000 72 @init c7461000000000 bb40086000 l: be00006000 eb @test step: 8b7610 test: 85f6 74 @end 39de 75 @step end: 01f2 83f301 eb @l",
+  link2:"c7461000017000 c7051001700000000000 bb00017000 l: be00006000 step: 8b7610 85f6 74 @end 39de 75 @step end: 01f2 83f301 eb @l",
+  nodes:"c7461000017000 c7051001700000016000 c7051001600000027000 c7051002700000026000 c7051002600000037000 c7051003700000036000 c7051003600000047000 c7051004700000000000 bb00047000 l: be00006000 step: 8b7610 85f6 74 @end 39de 75 @step end: 01f2 83f301 eb @l",
   // A loaded index selects a fresh record every trip.
   gather:"31f6 l: c1e604 039600006000 139604006000 8bb60c006000 81e6ff000000 49 75 @l",
   // Three observable stores through EDI. A merged proof must account
