@@ -3,7 +3,7 @@
 // and ownership policy. The environment is also the import object for
 // every compiled body. It never contains a second execution engine.
 export function bindEngine(module, env, {
-  frame = 0n, shared = false, soleThread = false, linked = !!env.version, heat, trace = false, clock, price = false, sample, paths = false, pricePaths = false,
+  frame = 0n, shared = false, soleThread = false, linked = !!env.version, heat, trace = false, clock, price = false, sample, paths = false, pricePaths = false, confirmPaths = false,
 } = {}) {
   // Keep the full boolean trace API. Execution samples count bodies,
   // preserving the lease and leaving memory counters unavailable.
@@ -23,7 +23,7 @@ export function bindEngine(module, env, {
     throw Error("This Pulmu engine does not support execution-only tracing");
   engine.bindFrame(frame);
   engine.configure(!!trace, !!heat, -1);
-  engine.timing(!!clock, !!price, !!sample, !!paths, !!pricePaths);
+  engine.timing(!!clock, !!price, !!sample, !!paths, !!pricePaths, !!confirmPaths);
   const { fp, fpMeta, assist, cpuProbe: probe, leaseTags } = engine;
   Object.assign(env, { fp, fpMeta, assist, probe, leaseTags });
   env.lowPages ??= 0n;

@@ -518,7 +518,8 @@ export class PagedCpu {
       heat: charge ? this.#charge.bind(this) : undefined,
       clock: this.#timed ? options.promotionClock ?? (() => performance.now()) : undefined,
       sample: this.#measured ? options.sampleClock : undefined,
-      paths, pricePaths: this.#autoPasses, price: this.#timed && options.promoteAfter === undefined,
+      paths, pricePaths: this.#autoPasses, confirmPaths: !longMode,
+      price: this.#timed && options.promoteAfter === undefined,
     });
     if (this.#linked && !options.trace) this.#runSlice = this.#engine.runSlice;
     if (space.decodeControl) this.#engine.useDecodeCache(space.decodeControl);
@@ -3210,6 +3211,7 @@ export class PagedCpu {
     if (this.#timed) for (let i = this.#engine.trialCount(); i; --i) {
       const before = this.#engine.trialCost(1), after = this.#engine.trialCost(0);
       const work = this.#autoPasses ? Number(this.#engine.trialWork()) : 0;
+      const early = this.#samples && this.#engine.trialEarly?.();
       const pc = unsigned(this.#engine.takeTrial()), base = pc & MASK;
       const region = this.#regions.get(base), entry = region?.entries.get(pc);
       if (entry?.tier !== 2 || !entry.baselines?.has(pc)) continue;
@@ -3221,7 +3223,7 @@ export class PagedCpu {
       }
       const sample = this.#samples?.findLast(e => e.pc === pc && e.tier === 2);
       if (sample) {
-        sample.trial = {before, after, reverted, ...(work && {work})};
+        sample.trial = {before, after, reverted, ...(work && {work}), ...(early && {early})};
         if (entry.choice && work) sample.trial.savedMs=(before-after)*work*1e-6;
       }
       if (work) this.#passResult(entry,reverted?"slower":"trial",{before,after,work});

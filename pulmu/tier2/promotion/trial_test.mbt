@@ -112,3 +112,48 @@ test "a cold optimized body must still be slow on a second interval" {
   assert_eq(t.measured, 655360UL)
   assert_eq(t.left, 0)
 }
+
+///|
+test "only short repeated path losses call for a bounded confirmation" {
+  fn interval(t : @promotion.Trial, rate : Double) -> Unit raise {
+    assert_true(t.reserve())
+    t.window(8192UL, 8192UL, rate * 8192.0 / 1000000.0)
+  }
+  for confirm in [true, false] {
+    for rate in [2.0, 4.0, 8.0, 32.0] {
+      let t = @promotion.Trial::new(4.0, windows=true, confirm~)
+      for _ in 0..<26 {
+        interval(t, rate)
+      }
+      assert_eq(t.measured, 81920UL)
+      if confirm && rate == 8.0 {
+        assert_eq(t.early, 8.0)
+        for _ in 0..<160 {
+          interval(t, 10.0)
+        }
+        assert_eq(t.measured, 81920UL)
+        for x in [2.0, 3.0, 3.0, 3.0, 9.0] {
+          interval(t, x)
+        }
+        assert_eq(t.rate(), 3.0)
+        assert_eq(t.measured, 122880UL)
+      } else {
+        assert_eq(t.early, 0.0)
+        assert_eq(t.rate(), rate)
+      }
+      assert_eq(t.left, 0)
+    }
+  }
+  let t = @promotion.Trial::new(4.0, windows=true, confirm=true)
+  for _ in 0..<26 {
+    interval(t, 8.0)
+  }
+  for _ in 0..<164 {
+    interval(t, 1.0)
+  }
+  while t.reserve() {
+    ()
+  }
+  assert_eq(t.left, 0)
+  assert_eq(t.rate(), 8.0)
+}

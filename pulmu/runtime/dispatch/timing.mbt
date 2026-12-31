@@ -11,6 +11,7 @@ priv struct Timing {
   mut enabled : Bool
   mut paths : Bool
   mut price_paths : Bool
+  mut confirm_paths : Bool
   mut restart_paths : Bool
   mut window_start : Double
   mut price : Bool
@@ -24,6 +25,7 @@ let timing : Timing = {
   enabled: false,
   paths: false,
   price_paths: false,
+  confirm_paths: false,
   restart_paths: false,
   window_start: -1.0,
   price: false,
@@ -40,10 +42,12 @@ pub fn configure_timing(
   sampling : Bool,
   paths : Bool,
   price_paths : Bool,
+  confirm_paths : Bool,
 ) -> Unit {
   timing.enabled = enabled
   timing.paths = enabled && paths
   timing.price_paths = timing.paths && price_paths
+  timing.confirm_paths = timing.price_paths && confirm_paths
   // The execution policy is independent of sampling and test clocks.
   timing.restart_paths = paths && price_paths
   timing.price = price
@@ -80,13 +84,14 @@ fn next_trial(old : Entry?, joined : Bool, tier : Int32) -> @promotion.Trial? {
     let prior = old.unwrap().trial
     return if prior is Some(t) && t.windows { None } else { prior }
   }
+  let confirm = timing.confirm_paths
   // A larger private path is still measured against the original
   // Tier 1 window. The short prefix is not a new baseline.
   if tier == 2 &&
     old is Some({ tier: 2, trial: Some(t), .. }) &&
     t.windows &&
     t.baseline > 0.0 {
-    return Some(@promotion.Trial::new(t.baseline, windows=true))
+    return Some(@promotion.Trial::new(t.baseline, windows=true, confirm~))
   }
   if tier == 2 && old is Some({ tier: 1, trial: Some(t), .. } as e) {
     let matched = if timing.price_paths &&
@@ -98,7 +103,7 @@ fn next_trial(old : Entry?, joined : Bool, tier : Int32) -> @promotion.Trial? {
     }
     let rate = if matched > 0.0 { matched } else { t.rate() }
     if rate > 0.0 {
-      return Some(@promotion.Trial::new(rate, windows=t.windows))
+      return Some(@promotion.Trial::new(rate, windows=t.windows, confirm~))
     }
   }
   None
@@ -109,8 +114,16 @@ fn next_trial(old : Entry?, joined : Bool, tier : Int32) -> @promotion.Trial? {
 /// start budget and PC cannot leak into a later CPU slice.
 #export_name("beginWindow")
 pub fn begin_window(slot : Int32) -> Int32 {
-  guard targets[slot] is Some({ trial: Some(t), .. }) && t.reserve() else {
-    // A normal refill recomputes fast dispatch eligibility.
+  guard targets[slot] is Some({ trial: Some(t), .. }) && t.left > 0 else {
+    links[slot * LINE + 5] = 0UL
+    return 0
+  }
+  guard t.reserve() else {
+    // Even if every final interval was interrupted, keep the earlier
+    // verdict. Invalidate the descriptor before another reservation.
+    if t.early > 0.0 {
+      assessed.push((links[slot * LINE], t))
+    }
     links[slot * LINE + 5] = 0UL
     return 0
   }
@@ -247,6 +260,12 @@ pub fn trial_count() -> Int32 {
 #export_name("trialWork")
 pub fn trial_work() -> UInt64 {
   assessed[assessed.length() - 1].1.measured
+}
+
+///|
+#export_name("trialEarly")
+pub fn trial_early() -> Double {
+  assessed[assessed.length() - 1].1.early
 }
 
 ///|

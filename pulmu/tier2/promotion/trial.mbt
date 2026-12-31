@@ -9,6 +9,8 @@ pub struct Trial {
   budget : UInt64
   windows : Bool
   priv mut first : Double
+  priv confirm : Bool
+  mut early : Double
   priv mut goal : UInt64
   priv rates : Array[Double]
   priv mut transfers : (UInt64, Array[Double], Array[Double])?
@@ -27,12 +29,15 @@ pub fn Trial::new(
   baseline : Double,
   budget~ : UInt64 = 0UL,
   windows~ : Bool = false,
+  confirm~ : Bool = false,
 ) -> Trial {
   {
     baseline,
     budget,
     windows,
+    confirm,
     first: 0.0,
+    early: 0.0,
     goal: 0UL,
     rates: [],
     transfers: None,
@@ -146,6 +151,23 @@ pub fn Trial::window(
       t.rates.clear()
       t.skip = 12
     } else {
+      // Two short intervals may both run before the host optimizes
+      // the new Wasm function. Confirm a possible rollback once, only
+      // for a priced path that has seen under 1.6 ms of work at the
+      // faster rate. Longer or winning trials keep the usual deadline.
+      if t.confirm && t.baseline > 0.0 && t.early == 0.0 {
+        t.rates.sort()
+        let best = t.first.min(t.rates[2])
+        if best > 1.25 * t.baseline && best * t.measured.to_double() < 1600000.0 {
+          t.early = best
+          t.rates.clear()
+          // About 1.3M guest instructions at the minimum window.
+          // Allow interruptions, but bound the number of clock reads.
+          t.left = 480
+          t.skip = 160
+          return
+        }
+      }
       t.left = 0
     }
   }
@@ -180,6 +202,14 @@ pub fn Trial::edge_rate(t : Trial, peer : UInt64) -> Double {
 /// reference. Ignore single stalls from GC, compilation and preemption.
 pub fn Trial::rate(t : Trial) -> Double {
   let n = t.rates.length()
+  if t.early > 0.0 {
+    // A partial confirmation does not cancel the two complete losses.
+    if n < 5 {
+      return t.early
+    }
+    t.rates.sort()
+    return t.early.min(t.rates[2])
+  }
   if n < 3 {
     return 0.0
   }
