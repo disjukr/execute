@@ -313,24 +313,41 @@ pub fn prefixes32(parts : Array[Fragment]) -> Array[Prefix32]? {
 }
 
 ///|
-/// Each public label can be the first one executed. An early exit
-/// before the first complete assignment can leave flags in the frame.
-pub fn no_input_flags32(blocks : Array[@cfg.Block]) -> Bool {
-  let mut any = false
-  for b in blocks {
+/// A block that reads or only partly defines arithmetic flags before
+/// its first complete replacement needs the incoming words. Barriers
+/// stay conservative even when the lifted outputs look independent.
+pub fn input_flags32(blocks : Array[@cfg.Block]) -> FixedArray[Bool]? {
+  let mut writes = false
+  let mut early = 0
+  let needs = FixedArray::make(blocks.length(), false)
+  for i, b in blocks {
     for s in b.steps {
       let mut read = false
       s.each_input(id => if arithmetic_flag(id) { read = true })
-      guard !read && !s.barrier && s.event is None else { return false }
       let mask = flag_mask(s)
+      if read ||
+        s.barrier ||
+        s.event is Some(_) ||
+        (mask != 0 && mask.popcnt() != @ir.OF - @ir.CF + 1) {
+        needs[i] = true
+        early += 1
+        // Bound the extra entry code for mixed bodies.
+        if early * 3 > blocks.length() {
+          return None
+        }
+        break
+      }
       if mask != 0 {
-        guard mask.popcnt() == @ir.OF - @ir.CF + 1 else { return false }
-        any = true
+        writes = true
         break
       }
     }
   }
-  any
+  if writes {
+    Some(needs)
+  } else {
+    None
+  }
 }
 
 ///|

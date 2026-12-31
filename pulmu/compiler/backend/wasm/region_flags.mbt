@@ -1,10 +1,29 @@
 // SPDX-License-Identifier: MIT
 
 ///|
+/// Public entries and internal branches share this label. A zero
+/// tag still denotes the incoming frame. Assigning the PF
+/// local marks the bank ready. Later labels must observe complete
+/// or partial updates from this invocation.
+fn Code::open_flags32(c : Code) -> Unit {
+  c.get(FLAG_TAG)
+  c.raw(b"\x50\x04\x40")
+  for slot in @ir.CF..<(@ir.OF + 1) {
+    if !c.in_frame(slot) {
+      c.get(FRAME)
+      c.mem(0x29, 3, slot * 8)
+      c.set(VALUE + slot)
+    }
+  }
+  c.op(0x0b)
+}
+
+///|
 /// Zero means the original flags are still in the frame. After a full
 /// assignment use -1 for ordinary locals and a positive recipe index
 /// for a lazy value. Partial writers are fences in the region analysis.
 /// All complete assignments write PF, including the scalar replay arm.
+/// An edge that elides PF but carries another bit marks it explicitly.
 fn Code::discard_flags(c : Code, id : Int32) -> Unit {
   if id == VALUE + @ir.PF && c.recipes is Some(_) {
     c.lit(0xffffffffffffffffUL)

@@ -640,6 +640,14 @@ fn Code::step(
     self.assign(plan.late)
     self.op(0x0b)
     self.commit_values(plan.live)
+    // A prepaid successor can consume CF before replacing PF. The
+    // conditional assignment above skips that PF on the internal edge,
+    // so the surviving flag locals must mark the bank current here.
+    if self.recipes is Some(_) &&
+      plan.late.any(p => p.0 == @ir.PF) &&
+      plan.live.any(p => p.0 >= @ir.CF && p.0 <= @ir.OF) {
+      self.discard_flags(VALUE + @ir.PF)
+    }
   } else if deferred is Some(plan) {
     self.delay_flags(plan, returned~)
   } else {
@@ -1771,7 +1779,7 @@ pub fn emit(
         None => None
       }
   }
-  let lazy_inputs = pe32 &&
+  let flag_inputs = if pe32 &&
     short_access &&
     !optimize &&
     !traced &&
@@ -1782,8 +1790,12 @@ pub fn emit(
     call_group is None &&
     blocks.length() >= 2 &&
     region is None &&
-    !c.in_frame(@ir.PF) &&
-    @optimize.no_input_flags32(blocks)
+    !c.in_frame(@ir.PF) {
+    @optimize.input_flags32(blocks)
+  } else {
+    None
+  }
+  let lazy_inputs = flag_inputs is Some(_)
   if lazy_inputs ||
     private_flags is Some(_) ||
     (
@@ -2197,6 +2209,9 @@ pub fn emit(
       failed_guards += failed.to_int()
     }
     c.op(0x0b)
+    if flag_inputs is Some(needs) && needs[index] {
+      c.open_flags32()
+    }
     if branches.get(index) is Some(trip) {
       c.batch = batch
       c.branch_trip(trip)
@@ -3601,7 +3616,7 @@ pub fn emit(
     }
     if untouched && slot >= @ir.CF && slot <= @ir.OF {
       // Code::save also marks a local as an input to the prologue.
-      // SSA has checked all uses, including joins and the backedge.
+      // SSA or the label guards have covered every incoming use.
       c.used[slot] = false
       if slot == @ir.OF {
         c.op(0x0b)
