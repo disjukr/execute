@@ -22,6 +22,44 @@ fn Code::guard_prior_store(
 }
 
 ///|
+/// The first address checks both ends of the interval. An unsigned
+/// subtraction below zero or a carry through the end of a page makes
+/// indexed_pointer reject the whole group.
+fn Code::trip_pointer(
+  c : Code,
+  id : Int32,
+  addr : Int32,
+  width : Int32,
+  floats : @optimize.TripFloats?,
+) -> Unit {
+  let mut shift = 0
+  let mut size = width
+  if floats is Some(fp) && fp.probes.get(id) is Some(group) {
+    if group.anchor != id {
+      c.value(group.anchor)
+      if group.delta != 0 {
+        c.lit(group.delta.to_int64().reinterpret_as_uint64())
+        c.op(0x7c)
+      }
+      return
+    }
+    shift = -group.low
+    size = group.high - group.low
+  }
+  c.value(addr)
+  if shift != 0 {
+    c.lit(shift.to_uint64())
+    c.op(0x7d)
+  }
+  c.set(MOVE_ADDRESS)
+  c.indexed_pointer(size, TARGET)
+  if shift != 0 {
+    c.lit(shift.to_uint64())
+    c.op(0x7c)
+  }
+}
+
+///|
 /// A failed probe branches to the untouched header. All memory reads
 /// precede the ordered stores, including for aliased virtual mappings.
 /// The backedge alone commits and consumes its exact path length.
@@ -121,13 +159,13 @@ fn Code::branch_trip(
       }
       match node {
         Literal(_) | CodeAddress(_) => continue
-        Check(addr, width, _, _) => {
-          c.value(addr)
-          c.set(MOVE_ADDRESS)
-          c.indexed_pointer(width, TARGET)
-        }
+        Check(addr, width, _, _) => c.trip_pointer(id, addr, width, plan.floats)
         Load(pointer, _, width) => {
-          if plan.updates is Some(_) {
+          if plan.floats is Some(fp) {
+            for store in fp.hazards[pointer] {
+              c.guard_prior_store(store, pointer, width)
+            }
+          } else if plan.updates is Some(_) {
             for store in step.stores {
               if store.address >= pointer {
                 break

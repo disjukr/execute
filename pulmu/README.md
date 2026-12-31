@@ -706,7 +706,9 @@ It requires a private mapping lease, an empty stack, 24-bit precision,
 nearest rounding, masked exceptions and sticky PE. Input bounds and
 exponent propagation rule out exceptional intermediate results. Before
 a backedge commits, all accesses must hit resident private pages and
-no earlier store may overlap a later read. A failed probe or the final
+no earlier store may overlap a later read. Dword fields with equal
+register coefficients can share a translation when the complete
+interval fits in one page. A failed probe or the final
 iteration resumes at the public loop header. The last committed trip
 supplies flags, x87 instruction and operand pointers, popped images
 and the exact transfer count.

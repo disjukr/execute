@@ -39,3 +39,43 @@ test "PE32 floating trips require an isolated stack, a closed branch and normal 
   // Incoming carry could require a deferred flag program.
   assert_true(float_test_loop(b"\x11\xd0" + body) is None)
 }
+
+///|
+test "PE32 x87 probes cover signed field offsets and only disjoint reads skip hazards" {
+  // Read EBX+8, +4, +0 and -4. Write EDI+0 and +4, then read
+  // one word at +8 (disjoint) or +7 (one byte of overlap).
+  let first = b"\xd9\x43\x08\xd8\x4b\x04\xd9\x1f"
+  let second = b"\xd9\x03\xd8\x4b\xfc\xd9\x5f\x04"
+  for offset in [7, 8] {
+    let last = b"\xd9\x47" +
+      Bytes::make(1, offset.to_byte()) +
+      b"\xd8\x4b\x08\xd9\x5f\x10"
+    let plan = float_test_loop(first + second + last).unwrap()
+    let fp = plan.floats.unwrap()
+    let mut loads = 0
+    for node in plan.step.nodes {
+      if node is Load(ptr, 0, 4) {
+        let probe = fp.probes[ptr]
+        if loads == 0 {
+          assert_eq(probe.low, -12)
+          assert_eq(probe.high, 4)
+        }
+        if loads == 4 {
+          assert_eq(probe.anchor, plan.step.stores[0].address)
+          assert_eq(probe.delta, offset)
+          if offset == 8 {
+            assert_true(fp.hazards[ptr].is_empty())
+          } else {
+            assert_true(fp.hazards[ptr] is [{ bytes: 4, .. }])
+            assert_eq(fp.hazards[ptr][0].address, plan.step.stores[1].address)
+          }
+        }
+        if loads == 5 {
+          assert_true(fp.hazards[ptr] is [{ bytes: 8, .. }])
+        }
+        loads += 1
+      }
+    }
+    assert_eq(loads, 6)
+  }
+}
