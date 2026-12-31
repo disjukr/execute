@@ -2,6 +2,7 @@
 // Count Wasm operations outside the V8 sampling session for each body.
 // Instrumented modules run only on the checked replay snapshots. Helpers
 // defined here and imports executed in the adapter are separate costs.
+import {traceLocals} from "./pulmu-local-trace.mjs";
 import {assemble,directMemory} from "../pulmu/bench/cycle.mjs";
 import {binary32Check,disassemble} from "../pulmu/bench/costs.mjs";
 import {FRAME_BYTES} from "../pulmu/runtime/js/flat.mjs";
@@ -28,10 +29,11 @@ function classify(op,line) {
 // Use extra mutable globals, not the guest arena or an extra import.
 // Even a branch with its condition and results on the operand stack
 // can be counted before it runs. The probe leaves that stack intact.
-export function countedOperations(bytes,ordinal,frame=false) {
+export function countedOperations(bytes,ordinal,frame=false,liveness=false) {
   const fields=new Map(),declared={entry:{},helpers:{}},locals={};
   let group,index=0;
-  const code=disassemble(bytes).map((line,i,source)=>{
+  const lines=disassemble(bytes);
+  const code=lines.map((line,i,source)=>{
     if (line.startsWith("(func ")) {
       const chosen=ordinal===undefined ? line.startsWith("(func $f ") : index===ordinal;
       group=chosen?"entry":"helpers";
@@ -65,6 +67,7 @@ export function countedOperations(bytes,ordinal,frame=false) {
     }
     return tally+line;
   });
+  const trace=liveness?traceLocals(lines,code,ordinal):undefined;
   const globals=[...fields.keys()].map(name=>
     '(global $'+name+' (export "'+name+'") (mut i64) (i64.const 0))');
   if(frame)globals.push("(global $savedAddress (mut i64) (i64.const 0))",
@@ -72,6 +75,7 @@ export function countedOperations(bytes,ordinal,frame=false) {
   const body=assemble(code.join("\n").slice(0,-1)+"\n"+globals.join("\n")+")");
   function sample(instance) {
     const result={entry:{},helpers:{}};
+    if (trace) result.live=trace.sample();
     for (const [name,[g,k]] of fields) {
       const counter=instance.exports[name];
       result[g][k]=Number(counter.value);
@@ -79,19 +83,20 @@ export function countedOperations(bytes,ordinal,frame=false) {
     }
     return result;
   }
-  return {module:new WebAssembly.Module(body),declared,locals,sample};
+  return {module:new WebAssembly.Module(body),declared,locals,sample,trace};
 }
 
 export function countBody({module,part,wide,mode,windows,head,callGroup},bytes,bind,ordinal) {
-  const probe=countedOperations(bytes,ordinal,!!callGroup);
+  const probe=countedOperations(bytes,ordinal,!!callGroup,process.env.PULMU_TRACE_LOCALS==="1");
   const cpu=directMemory(module,part,wide,mode,undefined,{dispatch:!!callGroup});
-  const instance=new WebAssembly.Instance(probe.module,{env:cpu.env});
+  const instance=new WebAssembly.Instance(probe.module,{env:cpu.env,pulmuLocals:probe.trace?.imports});
   const f=bind(cpu,instance);
   function replay() {
     for (const w of windows) {
       cpu.reset(w);
       const retired=f(0n,head&-4096n,cpu.epoch,0n,w.budget);
       sameState({retired,frame:cpu.frame,pages:cpu.pages},w.expected,"operation counters @"+w.entry);
+      probe.trace?.finish(retired);
     }
     return probe.sample(instance);
   }

@@ -235,6 +235,61 @@ test("a paired baseline can keep its second export and count only the selected b
   });
 });
 
+test("executed local lifetimes distinguish arm copies and reset between snapshots",()=>{
+  const bytes=assemble(`(module
+    (func $add (param i32 i32) (result i32) local.get 0 local.get 1 i32.add)
+    (func (export "f") (param i32) (result i32) (local i32 i32 f64)
+      local.get 0
+      if
+        local.get 0 local.set 1
+      else
+        i32.const 7 local.tee 1 drop
+      end
+      i32.const 3 local.set 2
+      local.get 1 local.get 2 call $add))`);
+  const p=countedOperations(bytes,undefined,false,true);
+  const instance=new WebAssembly.Instance(p.module,{pulmuLocals:p.trace.imports});
+  for (const x of [5,0]) {
+    assert.equal(instance.exports.f(x),(x||7)+3);
+    p.trace.finish(4n);
+  }
+  const {entry,live}=p.sample(instance);
+  assert.equal(entry.localOps,11);
+  assert.deepEqual(live,{paths:[{retired:"4",windows:2,skipped:0,ops:11,
+    peak:2,peakWithParams:2,peakByType:{i32:2},copies:1}],
+    joinSites:1,joinReads:2,viaCopy:1});
+  instance.exports.f(0);
+  p.trace.finish(4n);
+  assert.equal(p.sample(instance).live.joinSites,0);
+  assert.deepEqual(p.sample(instance).live.paths,[]);
+});
+
+test("local liveness includes loop-carried operands and isolates multiple activations",()=>{
+  const bytes=assemble(`(module
+    (func $acc (param i32) (result i64) (local i64)
+      loop
+        local.get 1 i64.const 5 i64.add local.set 1
+        local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0
+      end
+      local.get 1)
+    (func (export "f") (param i32) (result i64)
+      local.get 0 call $acc))`);
+  const p=countedOperations(bytes,0,false,true);
+  const instance=new WebAssembly.Instance(p.module,{pulmuLocals:p.trace.imports});
+  assert.equal(instance.exports.f(3),15n);
+  assert.throws(()=>p.sample(instance),/Unfinished local trace/);
+  p.trace.finish(3n);
+  assert.equal(instance.exports.f(1),5n);
+  assert.equal(instance.exports.f(2),10n);
+  p.trace.finish(9n);
+  const {paths,joinSites}=p.sample(instance).live;
+  assert.deepEqual(paths[0],{retired:"3",windows:1,skipped:0,ops:13,
+    peak:1,peakWithParams:2,peakByType:{i64:1},copies:0});
+  assert.equal(joinSites,2);
+  assert.equal(paths[1].skipped,1);
+  assert.equal(paths[1].ops,0);
+});
+
 test("V8 coverage associates flat PC hits only with the active named compilation",async()=>{
   const source=`--- WebAssembly code ---
 name: pulmuCycle_demo
