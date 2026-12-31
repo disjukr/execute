@@ -82,7 +82,9 @@ export function comparePe32(sources,part,{mode="exclusive",warmup=32,rounds=15,r
     const trace=run(id,true);
     trace.pass();
     const counters=trace.metrics();
-    const probe=slots && counters.jit && probeSlots([id],run,null,[counters])[0];
+    // The diagnostic trace counts every adapter call. Probe actual
+    // operations separately, keeping private mappings eligible.
+    const probe=slots && counters.jit && probeSlots([id],run,null,null)[0];
     return {name:id.name,pages,counters,ms,...(probe && {probe})};
   });
   const ratios=results[1].ms.map((x,i)=>x/results[0].ms[i]);

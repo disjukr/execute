@@ -19,6 +19,7 @@ if(values.help) {
   console.log("node dev/bench-pe32.mjs --before DIR --after DIR [--mode exclusive|shared|checked]"+
     " [--rounds N --repeats N --warmup N] [--slots --cuts --out FILE] [--synthetic] [RECORDING_OR_DIRECTORY ...]\n"+
     "Use --synthetic for deterministic i386 code without external recordings.\n"+
+    "--slots counts CPU frame accesses and executed Wasm operations in a separate untraced replay.\n"+
     "Supply process runtime directories or standalone Pulmu Wasm images. Keep recorded data private.");
   process.exit(0);
 }
