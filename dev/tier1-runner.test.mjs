@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
 import test from "node:test";
-import {launch} from "./tier1-runner.mjs";
+import {launch,sliceTimings} from "./tier1-runner.mjs";
+
+test("process timings exclude setup and omit sparse middle samples",()=>{
+  const slices=[{ms:20,charged:0},{ms:23,charged:150},{ms:25,charged:600},{ms:27,charged:850}];
+  assert.deepEqual(sliceTimings(slices,1000,10,36),{
+    charged:1000,setupMs:10,executionMs:16,totalMs:26,middleNs:4e6/700,
+    slices:4,p95SliceMs:9,maxSliceMs:9,
+  });
+  assert.equal(sliceTimings(slices.slice(0,3),1000,10,36).middleNs,null);
+});
 
 // Keep these checks independent of wall time and the compiler's warmup.
 // An executed repair has its own row. A displaced entry may have no calls.

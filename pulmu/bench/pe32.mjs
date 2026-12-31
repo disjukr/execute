@@ -3,6 +3,8 @@
 // order. Compiler timings and instrumented runs never enter the samples.
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
+import {readFileSync,statSync} from "node:fs";
+import {join} from "node:path";
 import {createPulmuOptimizer} from "../runtime/js/optimize.mjs";
 import {describePart} from "./interval.mjs";
 import {pathTraining} from "./hot-path.mjs";
@@ -29,6 +31,14 @@ function prepare(source,part,desc,mode) {
   const run=(variant,trace)=>bind(module,part,false,variant,desc,trace,mode);
   const cpu=run(id,false);
   return {cpu,pages,id,run,ms:[]};
+}
+
+export function readPe32Compiler(path) {
+  if(!statSync(path).isDirectory()) return readFileSync(path);
+  const image=new WebAssembly.Module(readFileSync(join(path,"assets","process.wasm")));
+  const sections=WebAssembly.Module.customSections(image,"execute.pulmu");
+  if(sections.length!==1) throw Error("Expected one Pulmu compiler in "+path);
+  return Buffer.from(sections[0]);
 }
 
 export function pe32Source(name,module) {

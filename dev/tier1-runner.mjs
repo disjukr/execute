@@ -110,6 +110,10 @@ export async function launch({module,cpuCompiler,run,create,tier=1},file,librari
       transfers:stats.transfers,trials:stats.entries.filter(e=>e.trial).map(e=>({rva:e.rva,...e.trial})),
       hostCalls:Number(stats.builtinCalls),hostRetired:Number(hostRetired),outsideJit:charged-retired};
   }
+  return sliceTimings(slices,charged,begin,end);
+}
+
+export function sliceTimings(slices,charged,begin,end) {
   // Sample at normal slice boundaries. Exclude startup and shutdown from
   // the middle rate and omit the estimate for short or sparse programs.
   const first=slices[0].ms;

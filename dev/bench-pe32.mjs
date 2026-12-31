@@ -5,7 +5,7 @@ import {readFileSync,readdirSync,statSync,writeFileSync} from "node:fs";
 import {basename,join} from "node:path";
 import {createHash} from "node:crypto";
 import {decodeRecording} from "../pulmu/bench/interval.mjs";
-import {comparePe32,pe32Source} from "../pulmu/bench/pe32.mjs";
+import {comparePe32,pe32Source,readPe32Compiler} from "../pulmu/bench/pe32.mjs";
 import {pe32Cases} from "../pulmu/bench/pe32-cases.mjs";
 import {summary} from "../pulmu/bench/gap.mjs";
 
@@ -30,14 +30,7 @@ const config={mode:values.mode,rounds:Number(values.rounds),repeats:Number(value
   warmup:Number(values.warmup),slots:!!values.slots,cuts:!!values.cuts};
 const report={config,builds:[],runs:[]};
 const sources=["before","after"].map(name=>{
-  const path=values[name];
-  let bytes;
-  if(statSync(path).isDirectory()) {
-    const image=new WebAssembly.Module(readFileSync(join(path,"assets","process.wasm")));
-    const sections=WebAssembly.Module.customSections(image,"execute.pulmu");
-    if(sections.length!==1) throw Error("Expected one Pulmu compiler in "+path);
-    bytes=Buffer.from(sections[0]);
-  } else bytes=readFileSync(path);
+  const bytes=readPe32Compiler(values[name]);
   report.builds.push({name,sha256:sha(bytes)});
   return pe32Source(name,new WebAssembly.Module(bytes));
 });
