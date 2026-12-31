@@ -93,3 +93,25 @@ test("projected face distinguishes degenerate, outside, edge and reversed orient
 test("Advance resolves absolute and relative build indices",()=>{
   assert.deepEqual([-3,-2,-1,0,4].map(n=>ht.advance(7,n)),[6,7,8,0,4]);
 });
+
+const boot=load("opening");
+test("opening engine path updates both channels and reads one or two bytes",()=>{
+  const a=new Float32Array(boot.memory.buffer);
+  const b=new Uint8Array(boot.memory.buffer);
+  for(const n of [2,4])for(let offset=0;offset<8;offset++)for(let width=1;width<=16-offset;width++){
+    a.set([1,2,3,4,0.5,-0.25,-1,0.5]);
+    b.set([0xf3,0x9b],32);
+    assert.equal(boot.channels(n,offset,width),(0x9bf3>>>offset)&((1<<width)-1));
+    assert.deepEqual([...a.slice(0,4)],n===2?[1.5,2,2.75,4]:[1.5,1,2.75,4.5]);
+  }
+});
+test("record stride, first match, small copies and delayed first turn",()=>{
+  const a=new BigUint64Array(boot.memory.buffer);
+  a[3]=4n;a[8]=7n;a[13]=7n;
+  assert.equal(boot.scan(3,7n),1);
+  assert.equal(boot.scan(3,5n),3);
+  boot.copy(128,24,8);
+  assert.equal(a[16],4n);
+  assert.deepEqual(boot.starter(0),[0,1]);
+  assert.deepEqual(boot.starter(1),[0,0]);
+});
