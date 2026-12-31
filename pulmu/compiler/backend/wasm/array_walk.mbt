@@ -93,11 +93,21 @@ fn Code::array_probe(
     c.trip_abort(TRIP_SPLIT, fail)
   }
   let frame = if cache < 0 { TARGET } else { cache + 1 }
-  c.get(MOVE_ADDRESS)
-  c.lit(0xfffffffffffff000UL)
-  c.op(0x83)
-  c.lit(rights.to_uint64())
-  c.op(0x84)
+  fn page_tag() -> Unit {
+    c.get(MOVE_ADDRESS)
+    c.lit(0xfffffffffffff000UL)
+    c.op(0x83)
+    c.lit(rights.to_uint64())
+    c.op(0x84)
+  }
+  // A cached span needs the tag even on a resident hit. An uncached
+  // PE32 span can defer it to the cold permission probe.
+  let direct = resident && cache < 0
+  if direct {
+    c.raw(b"\x02\x7e")
+  } else {
+    page_tag()
+  }
   if cache >= 0 {
     // A nonzero read tag uniquely identifies the full virtual page.
     // Check the current offset even on hits, including the final byte.
@@ -106,20 +116,32 @@ fn Code::array_probe(
     c.raw(b"\x52\x04\x40")
     c.get(TARGET)
     c.set(cache)
-  } else {
+  } else if !direct {
     c.set(TARGET)
   }
   if resident {
     // The process mapping reader protects a nonzero RW translation.
     // An absent table or a zero entry can still be a legal image,
     // section, read-only or watched page. Try its permission tag.
-    // Scratch must not clobber TARGET, the tag needed on that miss.
+    // A cache miss may still need the original tag in TARGET.
     let table = c.epoch_global.to_int() + 1
     c.raw(b"\x02\x7e\x02\x40")
     c.with_index(0x23, table)
     c.raw(b"\x50\x0d\x00")
     c.low_frame(table, word, 0, address=MOVE_ADDRESS)
+    if direct {
+      // A nonzero index entry names an aligned private RW frame. Only
+      // a live exclusive lease may skip computing its stripe. The
+      // speculative leaf cannot enter the page service or release the
+      // lease before validation and publication.
+      c.with_index(0x23, c.epoch_global.to_int())
+      c.raw(b"\x0d\x02")
+    }
     c.raw(b"\x0c\x01\x0b")
+    if direct {
+      page_tag()
+      c.set(TARGET)
+    }
     // The engine's probe_page reads only the current lease tags and
     // private counters. It cannot fault in a page or wait for a writer.
     // A miss still leaves the trip before the precise page service.
@@ -135,13 +157,16 @@ fn Code::array_probe(
   c.tee(frame)
   c.lit(4095UL)
   c.raw(b"\x83\x50\x45")
-  c.trip_abort(TRIP_MAPPING, fail + (cache >= 0).to_int())
+  c.trip_abort(TRIP_MAPPING, fail + (direct || cache >= 0).to_int())
   c.stripe(FRAME, frame)
   c.set(word)
   if cache >= 0 {
     c.op(0x0b)
   }
   c.get(frame)
+  if direct {
+    c.op(0x0b)
+  }
   c.get(MOVE_ADDRESS)
   c.lit(4095UL)
   c.raw(b"\x83\x7c")
