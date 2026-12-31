@@ -81,7 +81,9 @@ export function createPulmuOptimizer(module, {foldRegion = false, pruneStores = 
     }
     if (!wasm) {
       const hints = windows && (hotPath || callLoop) && compiler.missingLabels(width, base);
-      return { unsupported: true, ...(hotPath && {elapsed:performance.now()-start}), ...hints };
+      const refusal = hotPath && job.countPasses && compiler.pathRefusal();
+      return { unsupported: true, ...(hotPath && {elapsed:performance.now()-start}),
+        ...(refusal && {refusal}), ...hints };
     }
     const emitted = performance.now();
     let metrics = loopBody && report(emitted);

@@ -216,6 +216,35 @@ pub fn missing_label_count() -> Int32 {
 let waiting_for_labels : Ref[Bool] = Ref(false)
 
 ///|
+let spine_stop : Ref[@trace.SpineStop] = Ref(Unspecified)
+
+///|
+/// Only consulted by traced, rejected private path requests. Keep the
+/// numeric ABI in step with Compiler.pathRefusal in runtime/js/compiler.mjs.
+#export_name("pathRefusal")
+pub fn path_refusal() -> Int32 {
+  match spine_stop.val {
+    Unspecified => 0
+    BadHead => 1
+    NoLabel => 2
+    InteriorCycle => 3
+    LowWeight => 4
+    NoBlock => 5
+    SplitPrefix => 6
+    ColdCall => 7
+    NoVotes => 8
+    WeakBranch => 9
+    WeakPath => 10
+    SideEntry => 11
+    AmbiguousReturn => 12
+    UnknownExit => 13
+    EarlyCycle => 14
+    SpineLimit => 15
+    HotTail => 16
+  }
+}
+
+///|
 /// A pending cold arm must keep the current entry live. Failure
 /// to follow an optional hot successor is only an advisory hint.
 #export_name("waitingForLabels")
@@ -249,6 +278,7 @@ pub fn compile(
   path_kind : Int32,
   experiments : Int32,
 ) -> Int32 {
+  spine_stop.val = Unspecified
   template_cache.variants.clear()
   let measure = observe_compile.val
   observe_compile.val = None
@@ -461,8 +491,12 @@ pub fn compile(
         extend_exit=(path_kind & 8192) != 0,
         float_arms=(path_kind & 32768) != 0,
         missing=exits,
+        stop=spine_stop,
       )
     Unmatched => None
+  }
+  if route is Some(_) {
+    spine_stop.val = Unspecified
   }
   let blocks = match series {
     _ if (transfer != 0 || chain || indirect || pair) && members is None => []

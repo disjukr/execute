@@ -134,6 +134,17 @@ export class Compiler {
     return Array.from({ length: vm.blockCount() }, (_, i) => BigInt.asUintN(64, vm.blockPc(i)));
   }
 
+  // The last attempted spine is diagnostic only. A fallback component
+  // may still compile. Older compiler images do not report a stop.
+  pathRefusal() {
+    return [
+      "spineBadHead","spineNoLabel","spineInteriorCycle","spineLowWeight",
+      "spineNoBlock","spineSplitPrefix","spineColdCall","spineNoVotes",
+      "spineWeakBranch","spineWeakPath","spineSideEntry","spineAmbiguousReturn",
+      "spineUnknownExit","spineEarlyCycle","spineLimit","spineHotTail",
+    ][this.#vm.pathRefusal?.()-1];
+  }
+
   missingLabels(width, base) {
     const vm = this.#vm;
     // Pinned replay builds may predate the discovery hints.

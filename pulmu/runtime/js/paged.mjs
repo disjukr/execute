@@ -2179,8 +2179,9 @@ export class PagedCpu {
         this.#paths.pathInstallMs += performance.now() - begin;
       }
     }, rejected => {
-      if (rejected) promotionEvent(trace, rejected.missing?.length ? "missing" :
-        rejected.waitingForLabels ? "labels" : rejected.unsupported ? "unsupported" : "declined");
+      if (rejected) promotionEvent(trace, rejected.waitingForLabels ? "labels" :
+        rejected.missing?.length ? "missing" : rejected.refusal ??
+        (rejected.unsupported ? "unsupported" : "declined"));
       if (pending) {
         const width = this.#longMode ? 64 : 32;
         let missing;

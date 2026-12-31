@@ -188,6 +188,29 @@ fn inline_call(
 }
 
 ///|
+/// The last barrier on the attempted spine. It only explains a
+/// rejection when no alternate component or call loop was accepted.
+pub(all) enum SpineStop {
+  Unspecified
+  BadHead
+  NoLabel
+  InteriorCycle
+  LowWeight
+  NoBlock
+  SplitPrefix
+  ColdCall
+  NoVotes
+  WeakBranch
+  WeakPath
+  SideEntry
+  AmbiguousReturn
+  UnknownExit
+  EarlyCycle
+  SpineLimit
+  HotTail
+}
+
+///|
 /// A stable Tier 1 crossing nominates the first two entries. Visit
 /// counts select only reachable successors, never disconnected hot
 /// labels. Literal conditional arms retain their real order. Dynamic
@@ -200,14 +223,16 @@ pub fn hot_path(
   extend_exit~ : Bool = false,
   float_arms~ : Bool = false,
   missing~ : Array[UInt64] = [],
+  stop~ : Ref[SpineStop] = Ref(Unspecified),
 ) -> SingleEntry? {
   guard roots.length() >= 2 &&
     roots.length() <= 128 &&
     profile.get(roots[0]) is Some(entry) &&
     entry.visits >= 8 else {
+    stop.val = BadHead
     return None
   }
-  let path = hot_spine(roots, pages, profile, entry, pair_count, missing)
+  let path = hot_spine(roots, pages, profile, entry, pair_count, missing, stop)
   if path is Some(spine) &&
     spine.edges.last() is Some(last) &&
     !(last.transfer is Exit) {
@@ -547,6 +572,7 @@ fn hot_spine(
   entry : @ir.BlockWeight,
   pair_count : Int32,
   missing : Array[UInt64],
+  stop : Ref[SpineStop],
 ) -> SingleEntry? {
   let labels = Map([])
   for pc in roots {
@@ -562,17 +588,30 @@ fn hot_spine(
   let mut retired = 0
   let mut confidence = 100
   let mut closed = false
+  stop.val = SpineLimit
   while blocks.length() < 32 && retired < 192 {
     if !labels.contains(pc) && !cold.contains(pc) {
       missing.push(pc)
+      stop.val = NoLabel
       break
     }
-    guard labels.get(pc) == Some(true) &&
-      !cold.contains(pc) &&
-      profile.get(pc) is Some(row) &&
-      row.visits * 4 >= entry.visits &&
-      observed_block(pages, labels, pc, row.size.min(192 - retired), pc == head)
+    guard labels.get(pc) == Some(true) && !cold.contains(pc) else {
+      stop.val = InteriorCycle
+      break
+    }
+    guard profile.get(pc) is Some(row) && row.visits * 4 >= entry.visits else {
+      stop.val = LowWeight
+      break
+    }
+    guard observed_block(
+        pages,
+        labels,
+        pc,
+        row.size.min(192 - retired),
+        pc == head,
+      )
       is Some(block) else {
+      stop.val = NoBlock
       break
     }
     labels[pc] = false
@@ -580,7 +619,10 @@ fn hot_spine(
     retired += block.steps.length()
     // Leave the actual PC at a terminal transfer, including a split
     // prefix. The final instruction is never replayed by the caller.
-    guard block.steps.length() == row.size else { break }
+    guard block.steps.length() == row.size else {
+      stop.val = SplitPrefix
+      break
+    }
     let last = block.steps[block.steps.length() - 1]
     let mut transfer : @ir.LoopTransfer = Direct
     let next = if @cfg.fixed_target(last) is Some(dst) {
@@ -590,6 +632,7 @@ fn hot_spine(
           if !labels.contains(dst) {
             missing.push(dst)
           }
+          stop.val = ColdCall
           break
         }
         stack.push(last.next)
@@ -597,17 +640,27 @@ fn hot_spine(
       dst
     } else if @cfg.two_targets(block) {
       guard row.samples >= 4 && block.successors.contains(last.next) else {
+        stop.val = NoVotes
         break
       }
       let votes = row.taken.max(row.samples - row.taken)
-      guard votes * 4 >= row.samples * 3 else { break }
+      guard votes * 4 >= row.samples * 3 else {
+        stop.val = WeakBranch
+        break
+      }
       confidence = confidence * votes / row.samples
-      guard confidence >= 50 else { break }
+      guard confidence >= 50 else {
+        stop.val = WeakPath
+        break
+      }
       let hot = if row.taken == votes { 1 } else { 0 }
       let index = if block.successors[0] == last.next { hot } else { 1 - hot }
       let other = block.successors[1 - index]
       // A side exit must not inherit an interior label's live facts.
-      guard labels.get(other) != Some(false) else { break }
+      guard labels.get(other) != Some(false) else {
+        stop.val = SideEntry
+        break
+      }
       cold[other] = true
       transfer = Conditional
       block.successors[index]
@@ -624,14 +677,19 @@ fn hot_spine(
           match source.destinations(pc) {
             Some((to, other)) if to == other && labels.contains(to) => to
             None if labels.get(peer) == Some(true) => peer
-            _ => break
+            _ => {
+              stop.val = AmbiguousReturn
+              break
+            }
           }
         }
       }
     } else {
+      stop.val = UnknownExit
       break
     }
     if cold.contains(next) {
+      stop.val = SideEntry
       break
     }
     blocks[blocks.length() - 1] = if transfer is Conditional {
@@ -651,6 +709,7 @@ fn hot_spine(
         target.visits >= 2 * entry.visits
       ) {
       closed = true
+      stop.val = EarlyCycle
       break
     }
     pc = next
@@ -670,6 +729,7 @@ fn hot_spine(
         profile.get(pc) is Some(row) && row.visits * 4 >= entry.visits
       }) {
       guard prefix_boundary(roots, pair_count, blocks, edges) is Some(count) else {
+        stop.val = HotTail
         return None
       }
       while blocks.length() > count {
