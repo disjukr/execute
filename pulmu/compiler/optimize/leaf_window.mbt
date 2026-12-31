@@ -8,6 +8,8 @@ pub(all) struct LeafWindow {
   fixed : UInt64
   checks : Array[(Int32, Int32)]
   loads : Array[Int32]
+  carry : Array[(Int32, Int32)]
+  once : Array[Int32]
 }
 
 ///|
@@ -104,6 +106,29 @@ pub fn FloatLeaf::window(p : FloatLeaf) -> LeafWindow? {
   if fixed == 1UL {
     None
   } else {
-    Some({ fixed, checks, loads, })
+    let carry = []
+    let once = []
+    for i, out in p.outputs {
+      guard out.target is Word(0, d) && out.common else { continue }
+      let id = dword(out.values[0])
+      if (id < @ir.PC && steady[id]) ||
+        loads.contains(id) ||
+        (
+          id >= @ir.SLOTS &&
+          p.nodes[id - @ir.SLOTS] is (Literal(_) | CodeAddress(_))
+        ) {
+        once.push(i)
+      }
+      for raw, (span, offset) in p.reads {
+        if span == 0 &&
+          offset == d &&
+          p.nodes[raw - @ir.SLOTS] is Load(_, _, 4) &&
+          !loads.contains(raw) &&
+          !checks.any(pair => pair.0 == raw) {
+          carry.push((raw, i))
+        }
+      }
+    }
+    Some({ fixed, checks, loads, carry, once, })
   }
 }

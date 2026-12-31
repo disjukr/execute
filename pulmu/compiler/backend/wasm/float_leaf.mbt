@@ -389,7 +389,11 @@ fn Code::float_leaf(
   // reuse Wasm locals but must start with invalid translation tags.
   let pages = if plan.cache_pages { homes.active + 2 } else { -1 }
   let held = c.leaf_writer(plan, pages)
-  let window = if exit_depth > 0 && held >= 0 { plan.window() } else { None }
+  let window = if exit_depth > 0 && held >= 0 && c.typed is None {
+    plan.window()
+  } else {
+    None
+  }
   let plan = if window is Some(w) {
     { ..plan, pinned_spans: w.fixed, }
   } else {
@@ -491,6 +495,8 @@ fn Code::float_leaf(
   if plan.prefix is Some(p) {
     let pinned = plan.pinned_spans
     if window is Some(w) {
+      c.get(FUEL)
+      c.set(seed + 7)
       // The first sample covers all speculative reads, including
       // the initial equality checks on overwritten stack words.
       c.loop_spans(
@@ -502,6 +508,9 @@ fn Code::float_leaf(
         opening=Some(pinned),
       )
       for id in w.loads {
+        c.leaf_define(plan, id, ready)
+      }
+      for (id, _) in w.carry {
         c.leaf_define(plan, id, ready)
       }
       for (a, b) in w.checks {
@@ -627,8 +636,33 @@ fn Code::float_leaf(
     deferred=initial.map(bits => (bits, homes.active)),
   )
   let mut open = 0UL
+  if window is Some(w) {
+    // A common dword cannot overlap any other stack output. Until
+    // publication its last committed value supplies the next load.
+    for (id, i) in w.carry {
+      c.get(homes.first + i)
+      c.raw(b"\xa7\xad")
+      c.set(c.slot(first + id - @ir.SLOTS))
+    }
+    if !w.once.is_empty() {
+      c.get(FUEL)
+      c.get(seed + 7)
+      c.raw(b"\x51\x04\x40")
+      for i in w.once {
+        if plan.outputs[i].target is Word(span, d) {
+          c.get(c.slot(@ir.SLOTS + span))
+          c.get(homes.first + i)
+          c.mem(0x3e, 0, d - plan.spans[span].low)
+        }
+      }
+      c.op(0x0b)
+    }
+  }
   for i, out in plan.outputs {
     if out.target is Word(span, d) {
+      if window is Some(w) && w.once.contains(i) {
+        continue
+      }
       c.leaf_group(homes, open, out.arms)
       open = out.arms
       c.get(c.slot(@ir.SLOTS + span))
