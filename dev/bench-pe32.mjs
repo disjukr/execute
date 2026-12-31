@@ -13,12 +13,13 @@ const {values,positionals}=parseArgs({allowPositionals:true,options:{
   before:{type:"string"},after:{type:"string"},out:{type:"string"},
   mode:{type:"string",default:"exclusive"},rounds:{type:"string",default:"15"},
   repeats:{type:"string",default:"8"},warmup:{type:"string",default:"32"},
-  cuts:{type:"boolean"},slots:{type:"boolean"},synthetic:{type:"boolean"},help:{type:"boolean"},
+  "split-repair":{type:"boolean"},cuts:{type:"boolean"},slots:{type:"boolean"},synthetic:{type:"boolean"},help:{type:"boolean"},
 }});
 if(values.help) {
   console.log("node dev/bench-pe32.mjs --before DIR --after DIR [--mode exclusive|shared|checked]"+
-    " [--rounds N --repeats N --warmup N] [--slots --cuts --out FILE] [--synthetic] [RECORDING_OR_DIRECTORY ...]\n"+
+    " [--rounds N --repeats N --warmup N] [--slots --cuts --split-repair --out FILE] [--synthetic] [RECORDING_OR_DIRECTORY ...]\n"+
     "Use --synthetic for deterministic i386 code without external recordings.\n"+
+    "--split-repair compiles two-page Tier 1 repairs for the recorded entries on both builds.\n"+
     "--slots counts CPU frame accesses and executed Wasm operations in a separate untraced replay.\n"+
     "Supply process runtime directories or standalone Pulmu Wasm images. Keep recorded data private.");
   process.exit(0);
@@ -27,12 +28,12 @@ if(!values.before || !values.after || !(values.synthetic || positionals.length))
   throw Error("Expected two builds and recordings or --synthetic");
 const sha=data=>createHash("sha256").update(data).digest("hex");
 const config={mode:values.mode,rounds:Number(values.rounds),repeats:Number(values.repeats),
-  warmup:Number(values.warmup),slots:!!values.slots,cuts:!!values.cuts};
+  splitRepair:!!values["split-repair"],warmup:Number(values.warmup),slots:!!values.slots,cuts:!!values.cuts};
 const report={config,builds:[],runs:[]};
 const sources=["before","after"].map(name=>{
   const bytes=readPe32Compiler(values[name]);
   report.builds.push({name,sha256:sha(bytes)});
-  return pe32Source(name,new WebAssembly.Module(bytes));
+  return pe32Source(name,new WebAssembly.Module(bytes),config);
 });
 function compare(file,input) {
   const {wide,parts}=decodeRecording(JSON.parse(input));

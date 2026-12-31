@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {readFileSync,statSync} from "node:fs";
 import {join} from "node:path";
+import {Compiler} from "../runtime/js/compiler.mjs";
 import {createPulmuOptimizer} from "../runtime/js/optimize.mjs";
 import {describePart} from "./interval.mjs";
 import {pathTraining} from "./hot-path.mjs";
@@ -41,8 +42,28 @@ export function readPe32Compiler(path) {
   return Buffer.from(sections[0]);
 }
 
-export function pe32Source(name,module) {
-  return {name,module,compile:createPulmuOptimizer(module,{byteFills:true})};
+// Recreate the two-page Tier 1 fallback for the observed entry set.
+// Like PagedCpu's split recovery this ignores profile hints, retains
+// the original segment calculations and does not discover new roots.
+function repairCompiler(module) {
+  const compiler=new Compiler(module),base=0x10000000n;
+  return ({bytes,entries,maximum,shared,measure})=>{
+    const report=measure && compiler.measureNext();
+    const start=performance.now();
+    compiler.load(bytes,base,false);
+    const wasm=compiler.compile(entries.map(pc=>base+BigInt(pc)),maximum,{
+      tier:1,paged:true,relocate:true,shared,follow:false,splitRepair:true,
+    });
+    if (!wasm) return {unsupported:true};
+    const emitted=performance.now(),body=new WebAssembly.Module(wasm);
+    return {module:body,tier:1,starts:entries,splitRepair:true,deopt:false,wasm,
+      wasmBytes:wasm.length,compileMs:performance.now()-start,metrics:report && report(emitted)};
+  };
+}
+
+export function pe32Source(name,module,{splitRepair=false}={}) {
+  const compile=splitRepair?repairCompiler(module):createPulmuOptimizer(module,{byteFills:true});
+  return {name,module,compile};
 }
 
 function checkpoints(module,part,desc,mode,rows) {
