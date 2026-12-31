@@ -113,6 +113,65 @@ fn Code::copy_elements(
 }
 
 ///|
+/// A gap d of at least one element makes every source byte i >= d
+/// come from the completed store of byte i - d. This holds even if d
+/// is not a multiple of the element width. Start with the original d
+/// bytes. After each copy, twice the distance is available from that
+/// same end of the source. The last copy can be shorter.
+fn Code::copy_pattern(
+  c : Code,
+  src : Int32,
+  dst : Int32,
+  distance : Int32,
+  backwards : Int32,
+  left : Int32,
+  size : Int32,
+) -> Unit {
+  c.get(MOVE_ADDRESS)
+  c.set(left)
+  c.raw(b"\x03\x40")
+  c.get(distance)
+  c.get(left)
+  c.get(distance)
+  c.get(left)
+  c.raw(b"\x54\x1b")
+  c.set(size)
+  // Forward starts at the next destination byte and copies from
+  // the beginning. Reverse copies from the end towards low memory.
+  c.get(backwards)
+  c.raw(b"\xa7\x04\x40")
+  c.get(dst)
+  c.get(left)
+  c.op(0x7c)
+  c.get(size)
+  c.op(0x7d)
+  c.get(src)
+  c.get(MOVE_ADDRESS)
+  c.op(0x7c)
+  c.get(size)
+  c.op(0x7d)
+  c.get(size)
+  c.raw(b"\xfc\x0a\x00\x00\x05")
+  c.get(dst)
+  c.get(MOVE_ADDRESS)
+  c.op(0x7c)
+  c.get(left)
+  c.op(0x7d)
+  c.get(src)
+  c.get(size)
+  c.raw(b"\xfc\x0a\x00\x00\x0b")
+  c.get(distance)
+  c.lit(1UL)
+  c.op(0x86)
+  c.set(distance)
+  c.get(left)
+  c.get(size)
+  c.op(0x7d)
+  c.tee(left)
+  c.raw(b"\x50\x45\x0d\x00\x0b")
+}
+
+///|
 /// A short positive distance in the direction of travel means a later
 /// load must see the *new* bytes. Compare physical addresses including
 /// aliases. The entire range stays protected through the last store.
@@ -143,7 +202,17 @@ fn Code::copy_stream(
   c.get(src)
   c.get(MOVE_ADDRESS)
   c.raw(b"\xfc\x0a\x00\x00\x05")
-  c.copy_elements(width, src, dst, backwards, left, size)
+  if width > 1 {
+    c.get(distance)
+    c.lit(width.to_uint64())
+    c.raw(b"\x54\x04\x40")
+    c.copy_elements(width, src, dst, backwards, left, size)
+    c.op(0x05)
+  }
+  c.copy_pattern(src, dst, distance, backwards, left, size)
+  if width > 1 {
+    c.op(0x0b)
+  }
   c.op(0x0b)
 }
 
