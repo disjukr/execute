@@ -1086,7 +1086,14 @@ fn LeafBuilder::path(
     g.path(right, state, depth + 1) is Some(no) else {
     return None
   }
-  Some(Fork(flag, yes, no))
+  // A field first needed on one successor must be checked on
+  // that edge, even when its address is on an already open page.
+  // Reuse the cycle's guarded transitions and per-path input masks.
+  if g.fields is Some(_) {
+    Some(Fork(flag, Guarded([], yes), Guarded([], no)))
+  } else {
+    Some(Fork(flag, yes, no))
+  }
 }
 
 ///|
@@ -1111,7 +1118,11 @@ pub fn float_leaf(
     first.steps.any(step => step.x87 is Some(_)) else {
     return None
   }
-  let (g, state) = begin_leaf(by_pc, caller is Some(_))
+  let (g, state) = begin_leaf(
+    by_pc,
+    caller is Some(_),
+    track_inputs=caller is None,
+  )
   let prefix = if caller is Some(loop_blocks) {
     guard g.prefix(state, loop_blocks, entry) is Some(p) else { return None }
     Some(p)
@@ -1127,5 +1138,10 @@ pub fn float_leaf(
   // The public entry starts with a fresh mapping reader. Only an
   // earlier translation in this invocation can supply a second read.
   // Rebuild every data stamp and interval check on the normal path.
-  g.finish_leaf(flow, prefix, reuse=if prefix is None { 1 } else { 0 })
+  g.finish_leaf(
+    flow,
+    prefix,
+    lazy_spans=prefix is None,
+    reuse=if prefix is None { 1 } else { 0 },
+  )
 }

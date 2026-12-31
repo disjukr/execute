@@ -445,7 +445,7 @@ fn Code::float_leaf(
     held~,
     roots=if plan.share_stamps { plan.pages } else { [] },
   )
-  if plan.prefix is None && plan.pages.is_empty() {
+  if plan.prefix is None && plan.pages.is_empty() && plan.span_masks.is_empty() {
     c.loop_spans(plan.spans, Some(snapshot), None, anchors=Some(plan.reads))
   }
   if c.typed is Some(temps) && temps.reals {
@@ -459,7 +459,8 @@ fn Code::float_leaf(
     Some(leaf_scope(plan.flow, plan.span_masks))
   }
   let ready = FixedArray::make(plan.nodes.length(), false)
-  if plan.prefix is None && !plan.pages.is_empty() {
+  if plan.prefix is None &&
+    (!plan.pages.is_empty() || !plan.span_masks.is_empty()) {
     // A pointer read from an argument uses the same sampled stack
     // word for the address proof and the graph. No data or pointer
     // is shared with a previous or a subsequent invocation.
@@ -469,6 +470,7 @@ fn Code::float_leaf(
       None,
       anchors=Some(plan.reads),
       definitions=Some((plan, ready)),
+      opening=initial,
     )
   }
   if plan.prefix is Some(p) {
