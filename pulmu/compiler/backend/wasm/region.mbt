@@ -2031,10 +2031,13 @@ pub fn emit(
   let mut failed_guards = 0
   let mut avoided_paths = 0
   // Integer loops need neither a recovery mask nor ST inputs.
+  // Split repair changes the memory contract, not the per-block x87
+  // stack. Retain the exact same grouping and range proofs while
+  // leaving each fallback operand on the two-page path.
   let pe32_float = pe32 &&
     !optimize &&
     !traced &&
-    short_access &&
+    (short_access || split_repair) &&
     call_group is None &&
     parameters == 0 &&
     !mapped &&

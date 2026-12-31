@@ -239,16 +239,28 @@ fn Code::fp_memory(
   // aliasing writes and lost leases still need both page checks.
   let fast = !c.short_access && c.leased
   if fast {
-    c.value(FP_ADDRESS)
-    c.set(MOVE_ADDRESS)
-    c.private_address(width)
+    // Use the same block depth for a failed window and a failed
+    // single translation. Neither can skip a tail-page check.
+    let offset = if window is Some(w) {
+      let (span, offset) = w.offsets[step.pc]
+      c.raw(b"\x02\x40\x02\x40")
+      c.value(w.first)
+      c.raw(b"\x50\x0d\x00")
+      c.value(span)
+      offset
+    } else {
+      c.value(FP_ADDRESS)
+      c.set(MOVE_ADDRESS)
+      c.private_address(width)
+      0
+    }
     if write {
       c.value(FP_BITS)
-      c.mem([0x3c, 0x3d, 0x3e, 0x37][width.ctz()], 0, 0)
+      c.mem([0x3c, 0x3d, 0x3e, 0x37][width.ctz()], 0, offset)
       c.lit(0UL)
       c.set(ALIAS)
     } else {
-      c.mem([0x31, 0x33, 0x35, 0x29][width.ctz()], 0, 0)
+      c.mem([0x31, 0x33, 0x35, 0x29][width.ctz()], 0, offset)
       c.set(c.slot(FP_BITS))
     }
     c.private_slow()

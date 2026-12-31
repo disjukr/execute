@@ -4,7 +4,8 @@
 /// All reads and writes of one SingleExpression have stable GPR bases.
 /// Group only the original masked PE32 operands, retaining the exact
 /// displacement and the last effective address for FDP. On any miss
-/// the first pointer is zero and ALL accesses use the scalar adapters.
+/// the first pointer is zero. Every operand takes its original
+/// scalar adapter or the repair's full two-page check.
 priv struct FloatWindow {
   first : Int32
   offsets : Map[UInt64, (Int32, Int32)]
@@ -19,7 +20,7 @@ fn Code::fp_window(
   copies : RegionValues?,
 ) -> FloatWindow? {
   guard c.low_index() &&
-    c.outline &&
+    (c.outline || !c.short_access) &&
     !c.batch &&
     c.aliases is None &&
     !@ir.x87_observation() &&
@@ -32,7 +33,21 @@ fn Code::fp_window(
   let operands = []
   let mut read_bases = 0
   let mut saved_reads = 0
+  let mut segments = 0
   fn record(step : @ir.Step, addr : Int32, read : Bool) -> Bool {
+    // Repairs keep the segment bias outside the wrapped PE32
+    // offset. Ignore it only on the zero-base arm below. FS, GS
+    // and narrower address sizes still use the full expression.
+    let addr = if !c.short_access &&
+      addr >= @ir.SLOTS &&
+      step.nodes[addr - @ir.SLOTS] is Bin(Add, seg, inner) &&
+      seg >= @ir.DATA_BASES &&
+      seg < @ir.DATA_BASES + 4 {
+      segments = segments | (1 << (seg - @ir.DATA_BASES))
+      inner
+    } else {
+      addr
+    }
     guard private_field(step.nodes, addr) is Some((reg, d)) else {
       return false
     }
@@ -80,6 +95,12 @@ fn Code::fp_window(
   guard operands.length() >= ranges.length() + 2 else { return None }
   c.raw(b"\x02\x40\x02\x40")
   c.indexed_guard()
+  for i in 0..<4 {
+    if (segments & (1 << i)) != 0 {
+      c.value(@ir.DATA_BASES + i)
+      c.raw(b"\x50\x45\x0d\x00")
+    }
+  }
   for g, (reg, low, high) in ranges {
     let slot = c.slot(pointer + g)
     if reg == @ir.SP &&
