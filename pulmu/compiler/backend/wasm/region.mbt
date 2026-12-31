@@ -2065,9 +2065,8 @@ pub fn emit(
   } else {
     None
   }
-  // Replaying a complete diamond requires a single page of code.
-  // Only use block indices as feedback ordinals
-  // when the summary has no extra return rows or reordered labels.
+  // Every committed trip stays in this page. For an observed body
+  // require one real transfer row per block in emission order.
   let branches = if invariant_records is Some(_) &&
     !across &&
     region_order is None &&
@@ -2076,10 +2075,10 @@ pub fn emit(
     call_group is None &&
     (
       summary is None ||
-      blocks.all(b => {
-        b.steps.length() < 256 &&
-        (!record_returns || !@cfg.returns(b.steps[b.steps.length() - 1]))
-      })
+      (
+        relocate is Some((base, _)) &&
+        blocks.all(b => b.steps.length() < 256 && b.pc - base < 4096UL)
+      )
     ) {
     let trips = @optimize.private_branches32(blocks, labels, summary is Some(_))
     if !trips.is_empty() {
@@ -2088,6 +2087,23 @@ pub fn emit(
     trips
   } else {
     Map([])
+  }
+  // A RET may insert an address word before the next branch counter.
+  // Plan the exact layout once. Use the same offsets for an accelerated
+  // trip and for the scalar transfer that follows it.
+  let trip_rows = if !branches.is_empty() &&
+    summary is Some(_) &&
+    record_returns {
+    let rows = FixedArray::make(blocks.length() + 1, 0)
+    for i, b in blocks {
+      let target = !b.successors.contains(b.pc) &&
+        rows[i] + blocks.length() - i < 128 &&
+        @cfg.returns(b.steps[b.steps.length() - 1])
+      rows[i + 1] = rows[i] + 1 + target.to_int()
+    }
+    Some(rows)
+  } else {
+    None
   }
   let mut advised_blocks = 0
   let mut avoided_mixed = 0
@@ -2214,7 +2230,7 @@ pub fn emit(
     }
     if branches.get(index) is Some(trip) {
       c.batch = batch
-      c.branch_trip(trip)
+      c.branch_trip(trip, trip_rows)
     }
     if stack_plan is Some(words) {
       for (reg, capture) in words.save[index] {
@@ -3402,10 +3418,14 @@ pub fn emit(
       is Some(key) {
       // A zero word after a return reserves one extra private global
       // for the actual 64-bit PC. Always keep room for every real row.
-      let target = record_returns &&
-        !cycle &&
-        words.length() + count - pos < 128 &&
-        @cfg.returns(terminal)
+      let target = match trip_rows {
+        Some(rows) => rows[pos + 1] == rows[pos] + 2
+        None =>
+          record_returns &&
+          !cycle &&
+          words.length() + count - pos < 128 &&
+          @cfg.returns(terminal)
+      }
       c.observe_transfer(block, words.length(), cycle, target)
       words.push(summary_word(block, key, mixed_result, cycle, array_refused))
       if target {

@@ -4,19 +4,52 @@
 /// A failed probe branches to the untouched header. All memory reads
 /// precede the optional store, including for aliased virtual mappings.
 /// The backedge alone commits and consumes its exact path length.
-fn Code::branch_trip(c : Code, plan : @optimize.BranchTrip) -> Unit {
+fn Code::branch_trip(
+  c : Code,
+  plan : @optimize.BranchTrip,
+  rows : FixedArray[Int32]?,
+) -> Unit {
+  fn transfer(index : Int32) -> Int32 {
+    let row = match rows {
+      Some(offsets) => offsets[index]
+      None => index
+    }
+    c.imported_globals() + row
+  }
+  // A split header can be a single MOV whose scalar path assumes
+  // positive fuel. Reserve a step even on an exact backedge budget.
+  let minimum = plan.budget + (plan.fixed is Some(_)).to_int()
   let step = plan.step
   let prior = c.typed
   c.publish_word()
   c.raw(b"\x02\x40")
   c.get(FUEL)
-  c.lit(plan.budget.to_uint64())
+  c.lit(minimum.to_uint64())
   c.raw(b"\x54\x0d\x00")
+  if plan.fixed is Some(_) {
+    // Wait for two trips before probing. Short chains often end on
+    // the first or second lookup. This fuel sample shares the pointer
+    // walk's backoff slot. Coincidences cannot bypass a safety check.
+    // From zero, the initial subtraction wraps above the interval.
+    c.get(WALK_RETRY)
+    c.get(FUEL)
+    c.op(0x7d)
+    c.lit(2UL * plan.budget.to_uint64())
+    c.raw(b"\x56\x04\x40")
+    c.get(FUEL)
+    c.set(WALK_RETRY)
+    c.raw(b"\x0c\x01\x0b")
+    c.get(WALK_RETRY)
+    c.get(FUEL)
+    c.op(0x7d)
+    c.lit(2UL * plan.budget.to_uint64())
+    c.raw(b"\x52\x0d\x00")
+  }
   c.guard_segments(plan.segments, fallback=true)
   c.indexed_guard()
   c.get(FUEL)
   c.set(ACQUIRED_FUEL)
-  c.loop_limit(plan.budget)
+  c.loop_limit(minimum)
   c.raw(b"\x03\x40\x02\x40")
   c.constants = Some(step.nodes)
   // Predicates, captures and counters are additional uses outside
@@ -84,7 +117,7 @@ fn Code::branch_trip(c : Code, plan : @optimize.BranchTrip) -> Unit {
     )
   }
   for (index, value) in plan.votes {
-    let id = c.imported_globals() + index
+    let id = transfer(index)
     c.with_index(0x23, id)
     c.value(value)
     c.op(0x7c)
@@ -109,6 +142,27 @@ fn Code::branch_trip(c : Code, plan : @optimize.BranchTrip) -> Unit {
   c.get(FUEL)
   c.get(LOOP_LIMIT)
   c.raw(b"\x5a\x0d\x01\x0b\x0b")
+  if plan.fixed is Some(votes) && !votes.is_empty() {
+    // No self-edge can run concurrently with this private cycle.
+    // Reuse its counter to publish each visited edge only once.
+    c.get(ACQUIRED_FUEL)
+    c.get(FUEL)
+    c.op(0x7d)
+    c.lit(plan.budget.to_uint64())
+    c.op(0x80)
+    c.set(ROUTE_FUEL)
+    for (index, word) in votes {
+      let id = transfer(index)
+      c.with_index(0x23, id)
+      c.get(ROUTE_FUEL)
+      if word != 1UL {
+        c.lit(word)
+        c.op(0x7e)
+      }
+      c.op(0x7c)
+      c.with_index(0x24, id)
+    }
+  }
   // A miss during the first attempt preserves the incoming flag tag.
   // A later miss recovers only the last successfully committed latch.
   if plan.flags is Some(flags) {

@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-/// A complete, repeatable diamond. The scalar entry remains responsible
+/// A complete diamond or a short loop with two exits. The scalar entry is responsible
 /// for a short budget, a page miss, and the terminating iteration.
 pub(all) struct BranchTrip {
   step : @ir.Step
   flags : DeferredFlags?
   segments : Int32
+  // Fixed-length walks can aggregate observations by elapsed fuel.
+  // An empty array still describes such a walk when sampling is off.
+  fixed : Array[(Int32, UInt64)]?
   budget : Int32
   debit : Int32
   repeat : Int32
@@ -184,6 +187,82 @@ fn TripBuilder::arm(
 }
 
 ///|
+/// A loaded cursor can be tested for null before a second comparison
+/// decides the backedge. Some CFGs also enter the null test directly
+/// and split off the load. Keep that public entry intact. Only a trip
+/// through both tests may consume fuel or publish any result.
+fn TripBuilder::exit_test(g : TripBuilder) -> Int32? {
+  let first = g.blocks[g.header]
+  let gate = if first.successors is [pc] {
+    guard g.labels.get(pc) is Some(next) && next != g.latch else { return None }
+    next
+  } else {
+    g.header
+  }
+  let b = g.blocks[gate]
+  let end = g.blocks[g.latch].pc
+  guard @cfg.two_targets(b) && b.successors.contains(end) else { return None }
+  // Preserve a diamond whose other arm rejoins the latch.
+  for pc in b.successors {
+    if pc != end &&
+      g.labels.get(pc) is Some(i) &&
+      (i == g.header || g.blocks[i].successors.contains(end)) {
+      return None
+    }
+  }
+  Some(gate)
+}
+
+///|
+fn TripBuilder::guarded(
+  g : TripBuilder,
+  gate : Int32,
+  args : FixedArray[Int32],
+  one : Int32,
+) -> (Int32, Int32, Int32)? {
+  let b = g.blocks[gate]
+  let mut count = b.steps.length()
+  if gate != g.header {
+    count += g.blocks[g.header].steps.length()
+    guard g.lift(g.header, args, one) is Some(_) else { return None }
+  }
+  guard count + g.steps <= 32 &&
+    g.lift(gate, args, one) is Some(cond) &&
+    cond >= 0 else {
+    return None
+  }
+  let keep = if b.successors[0] == g.blocks[g.latch].pc {
+    cond
+  } else {
+    g.v.fold(Bin(Eq, cond, g.v.add(Literal(0UL))))
+  }
+  Some((g.v.add(Literal(count.to_uint64())), count, keep))
+}
+
+///|
+/// An early exit falls back before committing any part of the trip.
+/// All committed trips therefore vote for the same ordered edges.
+fn TripBuilder::fixed_votes(g : TripBuilder) -> Array[(Int32, UInt64)] {
+  let amounts = []
+  if g.observe {
+    for k, (_, raw) in g.votes {
+      let index = raw.to_int()
+      let b = g.blocks[index]
+      let next = g.votes[(k + 1) % g.votes.length()].1.to_int()
+      let word = if !@cfg.two_targets(b) {
+        1UL
+      } else if g.blocks[next].pc == b.steps[b.steps.length() - 1].next {
+        0x100000001UL
+      } else {
+        0x200000001UL
+      }
+      amounts.push((index, word))
+    }
+  }
+  amounts
+}
+
+///|
 fn TripBuilder::finish(g : TripBuilder) -> BranchTrip? {
   let v = g.v
   let one = v.add(Literal(1UL))
@@ -191,10 +270,21 @@ fn TripBuilder::finish(g : TripBuilder) -> BranchTrip? {
   let end = g.blocks[g.latch]
   let len = end.steps.length()
   let args = FixedArray::makei(@ir.SLOTS, i => i)
-  guard g.arm(first.pc, args, one) is Some((work, hi)) &&
-    g.loads > 0 &&
-    g.lift(g.latch, args, one) is Some(cond) &&
-    cond >= 0 else {
+  let gate = g.exit_test()
+  let (work, hi, keep) = match gate {
+    Some(gate) => {
+      guard g.guarded(gate, args, one) is Some(result) else { return None }
+      result
+    }
+    None => {
+      guard @cfg.two_targets(first) &&
+        g.arm(first.pc, args, one) is Some((work, hi)) else {
+        return None
+      }
+      (work, hi, one)
+    }
+  }
+  guard g.loads > 0 && g.lift(g.latch, args, one) is Some(cond) && cond >= 0 else {
     return None
   }
   let again = if end.successors[0] == first.pc {
@@ -208,9 +298,13 @@ fn TripBuilder::finish(g : TripBuilder) -> BranchTrip? {
       writes.push((i, args[i]))
     }
   }
-  let roots = g.votes
+  let (roots, fixed) = if gate is Some(_) {
+    ([], Some(g.fixed_votes()))
+  } else {
+    (g.votes, None)
+  }
   roots.push((v.fold(Bin(Add, work, v.add(Literal(len.to_uint64())))), 0UL))
-  roots.push((again, 0UL))
+  roots.push((v.fold(Select(keep, again, v.add(Literal(0UL)))), 0UL))
   let step = compact(
     { ..end.steps[len - 1], nodes: v.nodes, writes, stores: g.stores, },
     Some(v),
@@ -254,6 +348,7 @@ fn TripBuilder::finish(g : TripBuilder) -> BranchTrip? {
     step,
     flags,
     segments: g.mask,
+    fixed,
     budget: hi + len,
     debit,
     repeat,
@@ -263,14 +358,14 @@ fn TripBuilder::finish(g : TripBuilder) -> BranchTrip? {
 
 ///|
 /// Bound cloning in the baseline compiler. Each attempt covers a
-/// single shared latch, up to two binary decisions and 32 instructions.
+/// single latch, up to two binary decisions and 32 instructions.
 pub fn private_branches32(
   blocks : Array[@cfg.Block],
   labels : Map[UInt64, Int32],
   observe : Bool,
 ) -> Map[Int32, BranchTrip] {
   let trips = Map([])
-  if blocks.length() < 3 || blocks.length() > 40 {
+  if blocks.length() < 2 || blocks.length() > 40 {
     return trips
   }
   let mut attempted = 0
@@ -284,7 +379,10 @@ pub fn private_branches32(
       guard labels.get(pc) is Some(header) &&
         !trips.contains(header) &&
         blocks[header].steps.length() <= 24 &&
-        @cfg.two_targets(blocks[header]) &&
+        (
+          blocks[header].successors.length() == 1 ||
+          @cfg.two_targets(blocks[header])
+        ) &&
         !blocks[header].successors.contains(pc) &&
         blocks[header].steps.any(s => s.nodes.any(n => n is Load(_, _, _))) else {
         continue

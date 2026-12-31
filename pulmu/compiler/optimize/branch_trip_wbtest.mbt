@@ -1,6 +1,44 @@
 // SPDX-License-Identifier: MIT
 
 ///|
+test "PE32 early exits require a complete guarded backedge before committing a walk" {
+  let load = ssa_block(0UL, b"\x8b\x76\x10", [3UL])
+  let check = ssa_block(3UL, b"\x85\xf6\x74\x04", [11UL, 7UL])
+  let latch = ssa_block(7UL, b"\x39\xde\x75\xf5", [0UL, 11UL])
+  fn plans(
+    blocks : Array[@cfg.Block],
+    observe : Bool,
+  ) -> Map[Int32, BranchTrip] {
+    let labels = Map([])
+    for index, b in blocks {
+      labels[b.pc] = index
+    }
+    private_branches32(blocks, labels, observe)
+  }
+
+  // The header may consist of a single MOV if the first node skips it.
+  let blocks = [load, check, latch]
+  let split = plans(blocks, true)[0]
+  assert_eq(split.budget, 5)
+  assert_true(split.votes.is_empty())
+  assert_true(
+    split.fixed is Some([(0, 1UL), (1, 0x100000001UL), (2, 0x200000001UL)]),
+  )
+  assert_true(plans(blocks, false)[0].fixed is Some([]))
+  let head = ssa_block(0UL, b"\x8b\x76\x10\x85\xf6\x74\x04", [11UL, 7UL])
+  let joined = plans([head, latch], true)[0]
+  assert_eq(joined.budget, 5)
+  assert_true(joined.fixed is Some([(0, 0x100000001UL), (1, 0x200000001UL)]))
+
+  // Testing the *pointee* on the non-null arm can fault. Never
+  // speculate that load or the flags from an untaken branch.
+  let read = ssa_block(7UL, b"\x3b\x1e\x75\xf5", [0UL, 11UL])
+  assert_true(plans([load, check, read], true).is_empty())
+  let flags = ssa_block(3UL, b"\x90\x90\x74\x04", [11UL, 7UL])
+  assert_true(plans([load, flags, latch], true).is_empty())
+}
+
+///|
 test "PE32 branch trips bound both arms and reject non-speculative effects" {
   let blocks = [
     ssa_block(0UL, b"\x0f\xb6\x1e\x84\xdb\x78\x11", [24UL, 7UL]),
