@@ -2,7 +2,7 @@
 
 두 게임의 일부 계산과 상태 전이를 독립된 함수로 읽고 실행하는 분석용 모듈이다. 함수 이름과 결과 코드는 분석을 위해 붙였다. 원본의 실행 순서를 확인하지 못한 곳에서는 호출을 연결하지 않았다.
 
-[A01 최적화 적용 현황](A01-AUDIT.md) · [첫 퍼즐까지의 경로와 엔진 비용](OPENING.md) · [함수별 Wasm 비교 화면](../../build/wasm-compare/index.html)
+[A01의 1.5배 목표 검증](A01-AUDIT.md) · [A01 주행의 Tier 1 비용](A01-TIER1.md) · [첫 퍼즐까지의 경로와 엔진 비용](OPENING.md) · [함수별 Wasm 비교 화면](../../build/wasm-compare/index.html)
 
 ## 재현
 
