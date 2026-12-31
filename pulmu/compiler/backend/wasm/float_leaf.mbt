@@ -556,7 +556,7 @@ fn Code::float_leaf(
     held~,
     active=if batch is Some(_) { homes.active } else { -1 },
     late~,
-    crossing=if held >= 0 && !grouped && plan.resident_pages {
+    crossing=if held >= 0 && plan.resident_pages {
       crossing_reads(plan)
     } else {
       0UL
@@ -635,7 +635,7 @@ fn Code::float_leaf(
         }
       }
     }
-    if snapshot.crossing != 0UL {
+    if snapshot.crossing != 0UL && !grouped {
       // Mark the spare empty once per trip, before either arm.
       // This writer already validates every read on its own stripe.
       c.get(snapshot.words[snapshot.writers[0]].0)

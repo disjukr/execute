@@ -11,8 +11,8 @@ priv struct LoopSnapshot {
   held : Int32
   active : Int32
   late : UInt64
-  // Non-batched leaves can spend the spare indexed sample on the
-  // second page of one moving input. Bits identify eligible spans.
+  // Eligible moving inputs can spend the spare indexed sample on
+  // a second page. Batches also use this slot for displaced reads.
   crossing : UInt64
   roots : Array[@optimize.LeafPage?]
 }

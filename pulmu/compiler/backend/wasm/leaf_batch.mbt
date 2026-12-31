@@ -191,6 +191,22 @@ fn Code::leaf_late(
 }
 
 ///|
+/// Seal a nonempty prefix and retry the pending trip with a new
+/// validation set. This page turn isn't a failed instruction.
+fn Code::retry_batch(c : Code, s : LoopSnapshot, depth : Int32) -> Unit {
+  c.lit(1UL)
+  c.set(s.active + 1)
+  if c.count_aborts {
+    // A page turn is internal. Count its trip on re-entry.
+    let slot = c.imported_globals() + 1
+    c.with_index(0x23, slot)
+    c.raw(b"\x42\x01\x7d")
+    c.with_index(0x24, slot)
+  }
+  c.with_index(0x0c, depth)
+}
+
+///|
 fn Code::leaf_displace(
   c : Code,
   s : LoopSnapshot,
@@ -213,16 +229,7 @@ fn Code::leaf_displace(
   c.get(old)
   c.get(s.words[s.writers[0]].0)
   c.raw(b"\x52\x04\x40")
-  c.lit(1UL)
-  c.set(s.active + 1)
-  if c.count_aborts {
-    // A page turn is internal. Count its trip on re-entry.
-    let slot = c.imported_globals() + 1
-    c.with_index(0x23, slot)
-    c.raw(b"\x42\x01\x7d")
-    c.with_index(0x24, slot)
-  }
-  c.with_index(0x0c, depth + 2 + distinct.to_int())
+  c.retry_batch(s, depth + 2 + distinct.to_int())
   c.op(0x0b)
   c.get(word)
   c.set(old)

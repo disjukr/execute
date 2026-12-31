@@ -41,7 +41,18 @@ fn Code::span_pair(
   c.get(s.words[spare].0)
   c.get(s.words[s.writers[0]].0)
   c.op(0x52)
-  c.trip_abort(TRIP_SPLIT, fail + 1)
+  if s.active >= 0 {
+    c.raw(b"\x04\x40")
+    // Retry only after progress. If this very trip needs two
+    // crossings, no fresh group can make more space for them.
+    c.get(s.active)
+    c.op(0x50)
+    c.trip_abort(TRIP_SPLIT, fail + 2)
+    c.retry_batch(s, fail + 2)
+    c.op(0x0b)
+  } else {
+    c.trip_abort(TRIP_SPLIT, fail + 1)
+  }
   c.get(MOVE_ADDRESS)
   c.get(MOVE_ADDRESS)
   c.lit((width - 1).to_uint64())
@@ -50,13 +61,33 @@ fn Code::span_pair(
   c.lit(0xffffffffUL)
   c.op(0x56)
   c.trip_abort(TRIP_SPLIT, fail + 1)
-  c.array_probe(1, 1, s.words[spare].0, fail=fail + 1, resident=true)
+  // On a page miss leaf_displace invalidated the local translation
+  // delta. Stage the new stripe there until both probes and the first
+  // sample succeed. A failed probe can still commit an earlier prefix.
+  let temp = if s.active >= 0 {
+    s.pages + 2 * spare + i
+  } else {
+    s.words[spare].0
+  }
+  c.array_probe(1, 1, temp, fail=fail + 1, resident=true)
   c.get(pointer)
   c.lit((width - 1).to_uint64())
   c.raw(b"\x7c\x52")
   c.trip_abort(TRIP_SPLIT, fail + 1)
   c.set(MOVE_ADDRESS)
-  c.loop_sample(s, spare, spare + 1, fail=fail + 1)
+  if s.active >= 0 {
+    let words = s.words.copy()
+    words[spare] = (temp, s.words[spare].1)
+    c.loop_sample({ ..s, words, }, spare, spare + 1, fail=fail + 1)
+    // An exclusive reader does not consume a generation slot.
+    c.get(s.words[s.writers[0]].0)
+    c.get(temp)
+    c.with_index(0x23, c.epoch_global.to_int())
+    c.op(0x1b)
+    c.set(s.words[spare].0)
+  } else {
+    c.loop_sample(s, spare, spare + 1, fail=fail + 1)
+  }
   c.op(0x0b)
 }
 

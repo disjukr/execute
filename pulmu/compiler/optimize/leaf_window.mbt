@@ -17,6 +17,8 @@ pub(all) struct LeafWindow {
 /// Simulate more than one trip before claiming the writer only when
 /// all reads of written words have exact feedback and the final words
 /// can be published in any order, even across mutually exclusive arms.
+/// If there is no carried word, every stack read still needs to be
+/// invariant or checked against a stable value below.
 pub fn LeafWindow::can_batch(
   w : LeafWindow,
   p : FloatLeaf,
@@ -24,7 +26,6 @@ pub fn LeafWindow::can_batch(
 ) -> Bool {
   guard p.prefix is Some(prefix) &&
     prefix.return_pc == entry &&
-    !w.carry.is_empty() &&
     !p.span_masks.is_empty() &&
     p.pages.all(page => {
       !(page is Some(root) && (w.fixed & (1UL << root.source)) == 0UL)

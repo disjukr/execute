@@ -22,6 +22,9 @@ fn Code::short_entry(
   let base = { ..source, outputs: live, }
   guard base.short_cycle() is Some(plan) &&
     plan.window() is Some(w) &&
+    // Keep the extra short entry for stack recurrences. A caller
+    // with only invariant stack reads can use the regular batch.
+    !w.carry.is_empty() &&
     w.can_batch(plan, entry) else {
     return None
   }
