@@ -85,6 +85,63 @@ test "full-cycle graph guards the stack return and all observed branches" {
   let after = float_cycle(rotated, [], limit=18).unwrap()
   assert_eq(after.counts, [19, 18])
   assert_eq(after.prefix.unwrap().return_pc, 0x100UL)
+  // Both returns compare the same counter against EDX. A common
+  // condition moves before the fork, without merging the two costs.
+  let auto = float_cycle(rotated, [], limit=18, automatic=true).unwrap()
+  assert_eq(auto.counts, after.counts)
+  assert_true(
+    auto.prefix.unwrap().guards.length() > after.prefix.unwrap().guards.length(),
+  )
+  guard auto.flow is Fork(_, Guarded(a, _), Guarded(b, _)) else {
+    fail("lost the two lazy return arms")
+  }
+  assert_false(a.any(guard_ => b.contains(guard_)))
+  let (program, _) = leaf_recovery(auto).unwrap()
+  assert_true(program.nodes.all(n => n is Parameter(_) || pure_integer(n)))
+  assert_eq(program.nodes.filter(n => n is Parameter(_)).length(), 2)
+  // When a branch needs a deep expression that is also the carry
+  // result, keep a capture instead of dropping flag recovery entirely.
+  let nodes = auto.nodes.copy()
+  let mut test_id = 1
+  for _ in 0..<14 {
+    nodes.push(Bit(test_id, 0))
+    test_id = @ir.SLOTS + nodes.length() - 1
+  }
+  let deep = {
+    ..auto,
+    nodes,
+    flow: Guarded([(test_id, true)], auto.flow),
+    outputs: auto.outputs.map(out => {
+      if out.target is Register(@ir.CF) {
+        { ..out, values: [test_id, test_id], common: true, }
+      } else {
+        out
+      }
+    }),
+  }
+  assert_true(recover_leaf_flags(deep, true) is None)
+  let (_, captures) = leaf_recovery(deep).unwrap()
+  assert_true(captures.any(out => out.values == [test_id, test_id]))
+  // The ESI pointer no longer advances. Proving its PE32 address
+  // constant doesn't prove the high bits of the incoming register.
+  let fixed = rotated.copy()
+  fixed[5] = ssa_block(0x105UL, b"\x41\x39\xd1\x72\xf6", [0x100UL, 0x10aUL])
+  let stationary = float_cycle(fixed, [], limit=18, automatic=true).unwrap()
+  let words = stationary.nodes.copy()
+  words.push(Literal(0xffffffffUL))
+  words.push(Bin(And, 6, @ir.SLOTS + words.length() - 1))
+  let low = @ir.SLOTS + words.length() - 1
+  let outputs = stationary.outputs.filter(out => {
+    !(out.target is Register(@ir.OF))
+  })
+  let slot = outputs.length()
+  for id in [6, low] {
+    let values = [id, id]
+    outputs.push({ target: Register(@ir.OF), values, arms: 0UL, common: true, })
+    let plan = { ..stationary, nodes: words, outputs, }
+    assert_eq(plan.window().unwrap().frozen.contains(slot), id == low)
+    ignore(outputs.pop())
+  }
   let direct = float_cycle(rotated, [], limit=21).unwrap()
   assert_eq(direct.prefix.unwrap().return_pc, 0x105UL)
   assert_true(direct.prefix.unwrap().extra >= 0)

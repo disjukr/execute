@@ -9,7 +9,8 @@ pub(all) struct LeafWindow {
   checks : Array[(Int32, Int32)]
   loads : Array[Int32]
   carry : Array[(Int32, Int32)]
-  once : Array[Int32]
+  once : Array[Int32] // stack stores made once while the writer is held
+  frozen : Array[Int32] // output locals set before the speculative loop
 }
 
 ///|
@@ -169,17 +170,28 @@ pub fn FloatLeaf::window(
   } else {
     let carry = []
     let once = []
+    let frozen = []
     for i, out in p.outputs {
-      guard out.target is Word(0, d) && out.common else { continue }
+      guard out.common else { continue }
       let id = dword(out.values[0])
-      if (id < @ir.PC && steady[id]) ||
+      // Address invariance proves only the low dword. A full register
+      // capture also needs the explicit mask, even in a PE32 region.
+      if (
+          id < @ir.PC &&
+          steady[id] &&
+          (out.target is Word(0, _) || id != out.values[0])
+        ) ||
         loads.contains(id) ||
         (
           id >= @ir.SLOTS &&
           p.nodes[id - @ir.SLOTS] is (Literal(_) | CodeAddress(_))
         ) {
-        once.push(i)
+        frozen.push(i)
+        if out.target is Word(0, _) {
+          once.push(i)
+        }
       }
+      guard out.target is Word(0, d) else { continue }
       for raw, (span, offset) in p.reads {
         if span == 0 &&
           offset == d &&
@@ -190,6 +202,6 @@ pub fn FloatLeaf::window(
         }
       }
     }
-    Some({ fixed, checks, loads, carry, once, })
+    Some({ fixed, checks, loads, carry, once, frozen, })
   }
 }

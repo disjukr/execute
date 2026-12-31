@@ -90,7 +90,7 @@ fn Code::batch_next(
   first : Int32,
 ) -> Unit {
   for i, out in plan.outputs {
-    if out.common {
+    if out.common && !w.frozen.contains(i) {
       c.leaf_output(homes, i, out.values[0])
     }
   }

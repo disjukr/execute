@@ -588,6 +588,11 @@ fn Code::float_leaf(
       c.set(seed + 7)
       c.leaf_window(plan, w, snapshot, ready)
       if batch is Some(b) {
+        for i in w.frozen {
+          let id = plan.outputs[i].values[0]
+          c.leaf_define(plan, id, ready)
+          c.leaf_output(homes, i, id)
+        }
         c.batch_begin(b, plan, homes, shortest)
         c.get(snapshot.words[snapshot.writers[0]].0)
         c.set(snapshot.words[n].0)

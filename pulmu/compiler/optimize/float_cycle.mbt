@@ -255,6 +255,26 @@ fn LeafBuilder::cycle_path(
             g.cycle_path(blocks, no, i + 1, state, n, prune, finish) is Some(z) else {
             return None
           }
+          // An identical SSA condition and sense on both successors
+          // depends only on reads required by both. Keep the Guarded
+          // boundaries, even when empty, to open branch-local pages.
+          if g.checked is Some(_) {
+            let both = y.filter(pair => n.contains(pair))
+            if !both.is_empty() {
+              for pair in both {
+                if !guards.contains(pair) {
+                  guards.push(pair)
+                }
+              }
+              return Some(
+                Fork(
+                  flag,
+                  Guarded(y.filter(pair => !both.contains(pair)), a),
+                  Guarded(n.filter(pair => !both.contains(pair)), z),
+                ),
+              )
+            }
+          }
           return Some(Fork(flag, Guarded(y, a), Guarded(n, z)))
         }
       }

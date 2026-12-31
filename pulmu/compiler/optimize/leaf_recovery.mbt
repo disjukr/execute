@@ -6,6 +6,21 @@
 /// Equal operations can be shared even if the operands on the arms use
 /// different SSA numbers. Captures are *values*, never load addresses.
 pub fn leaf_recovery(plan : FloatLeaf) -> (FlagRecovery, Array[LeafOutput])? {
+  // Several flags may reduce to the same input even when the loop
+  // needs a derived value for a branch. Try capturing the shared
+  // operand first. Fall back to saving computed words if rebuilding
+  // their integer expressions would exceed the exit budget.
+  if plan.hold_stack && recover_leaf_flags(plan, true) is Some(recipe) {
+    return Some(recipe)
+  }
+  recover_leaf_flags(plan, false)
+}
+
+///|
+fn recover_leaf_flags(
+  plan : FloatLeaf,
+  rematerialize : Bool,
+) -> (FlagRecovery, Array[LeafOutput])? {
   guard plan.prefix is Some(prefix) && !plan.counts.is_empty() else {
     return None
   }
@@ -86,8 +101,8 @@ pub fn leaf_recovery(plan : FloatLeaf) -> (FlagRecovery, Array[LeafOutput])? {
   let columns : Array[Array[Int32]] = []
   let saved : Array[Array[Int32]] = []
   let mut budget = 96
-  // On mismatch or an already required computation freeze the word at
-  // commit instead. The plan is discarded as a whole if it overflows.
+  // On a mismatch freeze the word at commit instead. The plan is
+  // discarded as a whole if it overflows.
   fn recover(ids : Array[Int32], depth : Int32) -> Int32 {
     if budget <= 0 || depth >= 12 {
       budget = 0
@@ -122,7 +137,7 @@ pub fn leaf_recovery(plan : FloatLeaf) -> (FlagRecovery, Array[LeafOutput])? {
           inputs[k].push(v)
         }
       }
-      if !args.is_empty() && ids.any(id => early[id]) {
+      if !rematerialize && !args.is_empty() && ids.any(id => early[id]) {
         return None
       }
       Some(map_inputs(shape, k => recover(inputs[k], depth + 1)))
