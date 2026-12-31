@@ -2151,8 +2151,13 @@ pub fn emit(
     parameters == 0 &&
     !mapped &&
     series is None &&
-    !batch &&
-    blocks.any(b => b.steps.length() >= 4 && b.steps.any(s => s.x87 is Some(_)))
+    (if batch {
+      shared && blocks.any(b => b.successors.contains(b.pc) && dense_x87(b))
+    } else {
+      blocks.any(b => {
+        b.steps.length() >= 4 && b.steps.any(s => s.x87 is Some(_))
+      })
+    })
   // Share the baseline fragments between the layout proof and lowering.
   // The persistent memo is not present for every compilation.
   let float_parts : Map[Int32, Array[@optimize.Fragment]]? = if pe32_float &&
@@ -2176,10 +2181,12 @@ pub fn emit(
           body
         },
         x87,
+        cycles=batch,
       )
     None => None
   }
-  let baseline_x87 = pe32_float && (cells is Some(_) || blocks.any(dense_x87))
+  let baseline_x87 = pe32_float &&
+    (cells is Some(_) || (!batch && blocks.any(dense_x87)))
   let prove_single = optimize || baseline_x87
   let check_counts = if prove_single && measure is Some(_) {
     Some(FixedArray::make(5, 0))
@@ -2708,7 +2715,12 @@ pub fn emit(
           group_stores~,
         )
       }
+      let sites = cells.map(groups => groups[index])
+      // A fixed layout requires the exact groups used by the proof.
+      // Never replace a planned self edge with a second loop body.
+      let fixed_cycle = cycle && sites is Some(groups) && !groups.is_empty()
       let search = if series is None &&
+        !fixed_cycle &&
         c.short_access &&
         parts.length() == 1 &&
         image is Some(snapshot) {
@@ -2716,7 +2728,10 @@ pub fn emit(
       } else {
         None
       }
-      let compare = if series is None && paged && image is Some(snapshot) {
+      let compare = if series is None &&
+        !fixed_cycle &&
+        paged &&
+        image is Some(snapshot) {
         if parts.length() == 1 {
           @optimize.terminated_compare(snapshot, blocks, labels, block, parts)
         } else {
@@ -2733,6 +2748,7 @@ pub fn emit(
       }
       let mut processed = 0
       let repeated = if cycle &&
+        !fixed_cycle &&
         c.short_access &&
         (!c.shared || c.batch) &&
         parts.length() > 1 &&
@@ -2742,6 +2758,7 @@ pub fn emit(
         None
       }
       let known = if cycle &&
+        !fixed_cycle &&
         c.short_access &&
         (!c.shared || (c.batch && block.steps.any(s => !s.stores.is_empty()))) &&
         parts.length() > 1 &&
@@ -2820,7 +2837,6 @@ pub fn emit(
         }
         None
       }
-      let sites = cells.map(groups => groups[index])
       // No branch profile is needed to prove a straight-line fragment.
       // Use only whole, already budgeted fragments in ordinary PE32
       // baselines. A profiled retry keeps its existing stripe protocol.

@@ -86,6 +86,28 @@ test "dense PE32 groups keep six precise store exits without widening region pla
 }
 
 ///|
+test "a dense self loop owns the entire x87 stack delta on each trip" {
+  fn accepts(bytes : Bytes, cycles : Bool) -> Bool {
+    let b = ssa_block(
+      0UL,
+      bytes,
+      [0UL, bytes.length().to_uint64()],
+      long_mode=false,
+    )
+    let parts = baseline(b.steps)
+    baseline_frame32([b], _ => parts, None, cycles~) is Some(_)
+  }
+  let balanced = b"\xd9\x03\x40\xd9\x1f\x49\x75\xf8"
+  assert_true(accepts(balanced, true))
+  assert_false(accepts(balanced, false))
+  // A value leaked to the next trip, a pop from the caller, and
+  // an intervening save of the physical register bank.
+  assert_false(accepts(b"\xd9\x03\x49\x75\xfb", true))
+  assert_false(accepts(b"\xd9\x1f\xd9\x03\x49\x75\xf9", true))
+  assert_false(accepts(b"\xd9\x03\x0f\xae\x03\xd9\x1f\x49\x75\xf6", true))
+}
+
+///|
 test "deferred tag writes require an owned stack at every store" {
   for mode in [false, true] {
     fn accepts(bytes : Bytes, depth : Int32) -> Bool {

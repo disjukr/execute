@@ -695,6 +695,10 @@ Arithmetic additionally requires 24-bit precision, nearest rounding and
 a sticky precision flag. The first failed guard resumes the original
 instructions at the start of the expression. A store that changed code
 exits after committing the result and all popped register images.
+Dense PE32 self loops can keep popped images in fixed locals across
+batched stores. Every stage must own the cells it touches, and each
+block must return to the incoming stack height. Interrupting a trip
+reconstructs the physical registers and tags relative to the actual TOP.
 
 Each CPU creates its own
 synchronous compiler on demand. A [read-only port](runtime/dispatch/view.mbt)

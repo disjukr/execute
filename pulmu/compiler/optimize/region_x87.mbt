@@ -91,9 +91,11 @@ fn float_sites(
         grouping~,
       )
       is Some((until, plan)) {
-      // Self loops can have a separate invariant preheader and a
-      // store cycle. Do not bypass either representation here.
-      guard !block.successors.contains(block.pc) else { return None }
+      // Only a baseline with an owned and balanced stack can use
+      // the same layout on the first entry and on its self edge.
+      guard grouping is Dense32 || !block.successors.contains(block.pc) else {
+        return None
+      }
       guard !defer_tags || plan.owns_top(height) else { return None }
       sites[i] = { height, until, plan, }
       let delta = plan.stages[plan.stages.length() - 1].height
@@ -126,12 +128,13 @@ pub fn baseline_frame32(
   blocks : Array[@cfg.Block],
   fragments : (Int32) -> Array[Fragment],
   evidence : Map[UInt64, Int32]?,
+  cycles~ : Bool = false,
 ) -> Array[Map[Int32, FloatSite]]? {
   let sites = Array::makei(blocks.length(), _ => Map([]))
   let mut any = false
   for b, block in blocks {
     if block.steps.any(s => s.x87 is Some(_)) {
-      guard !block.successors.contains(block.pc) &&
+      guard (cycles || !block.successors.contains(block.pc)) &&
         float_sites(block, fragments(b), evidence, sites[b], 0, true, Dense32)
         is Some((0, _)) else {
         return None
