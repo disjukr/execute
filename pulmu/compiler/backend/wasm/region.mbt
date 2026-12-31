@@ -1981,6 +1981,30 @@ pub fn emit(
   } else {
     None
   }
+  // Replaying a complete diamond requires a single page of code.
+  // Only use block indices as feedback ordinals
+  // when the summary has no extra return rows or reordered labels.
+  let branches = if invariant_records is Some(_) &&
+    !across &&
+    region_order is None &&
+    !split_repair &&
+    order is None &&
+    call_group is None &&
+    (
+      summary is None ||
+      blocks.all(b => {
+        b.steps.length() < 256 &&
+        (!record_returns || !@cfg.returns(b.steps[b.steps.length() - 1]))
+      })
+    ) {
+    let trips = @optimize.private_branches32(blocks, labels, summary is Some(_))
+    if !trips.is_empty() {
+      c.leased = true
+    }
+    trips
+  } else {
+    Map([])
+  }
   let mut advised_blocks = 0
   let mut avoided_mixed = 0
   let mut avoided_arrays = 0
@@ -2098,6 +2122,10 @@ pub fn emit(
       failed_guards += failed.to_int()
     }
     c.op(0x0b)
+    if branches.get(index) is Some(trip) {
+      c.batch = batch
+      c.branch_trip(trip)
+    }
     if stack_plan is Some(words) {
       for (reg, capture) in words.save[index] {
         c.value(reg)
@@ -3615,6 +3643,7 @@ pub fn emit(
     mark(137, later_pc)
     mark(138, later_flags)
     mark(139, lazy_inputs.to_int())
+    mark(140, branches.length())
     mark(106, c.range_reads)
     mark(107, c.range_scans)
     mark(93, single_groups)

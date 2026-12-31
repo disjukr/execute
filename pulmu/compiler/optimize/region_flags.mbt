@@ -345,6 +345,7 @@ fn split_flags(
   s : @ir.Step,
   defer_bit : (Int32) -> Bool,
   covered~ : Bool,
+  extra~ : Array[Int32]? = None,
 ) -> DeferredFlags? {
   guard !s.barrier &&
     s.event is None &&
@@ -368,6 +369,11 @@ fn split_flags(
   }
   for (_, id) in live {
     mark(id)
+  }
+  if extra is Some(values) {
+    for id in values {
+      mark(id)
+    }
   }
   for store in s.stores {
     mark(store.address)

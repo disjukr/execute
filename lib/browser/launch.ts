@@ -170,6 +170,7 @@ interface PulmuMetrics {
   deferredPCs?:number;
   deferredFlagSets?:number;
   lazyFlagInputs?:number;
+  branchLoops?:number;
   loopBodies?:number;
   loopPacks?:number;
   workerStarts?:number;

@@ -29,7 +29,7 @@ export function collectPulmu(target: object) {
     "advisedBlocks","avoidedMixed","avoidedArrays","failedGuards","avoidedPaths",
     "profiledReadGroups","profiledWriteGroups","profiledSections","profiledChecksSaved",
     "privateRecords","privateChecksSaved","privateSpanBlocks","wideX87Groups","wideX87Steps",
-    "deferredPCs","deferredFlagSets","lazyFlagInputs","loopBodies","loopPacks"] as const;
+    "deferredPCs","deferredFlagSets","lazyFlagInputs","branchLoops","loopBodies","loopPacks"] as const;
   const empty = () => ({jobs:0, wasmBytes:0, browserMs:0, queueMs:0, peak:0, dispatchMs:0, sourceBytes:0, subscribers:0,
     ...Object.fromEntries(counts.map(name => [name,0])) as Record<typeof counts[number],number>,
     timings:{} as Record<string,number>});
