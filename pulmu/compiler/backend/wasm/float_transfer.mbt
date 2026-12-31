@@ -12,6 +12,19 @@ fn Code::transfer_entry(
   source : @ir.Image,
 ) -> Code? {
   guard !parent.probe_calls.is_empty() else { return None }
+  // A shared prefix has exactly one CALL block. Only its second public
+  // root can enter that block directly. Other roots (including a
+  // single prefixed caller) must execute the prefix in the wrapper.
+  let first = if group.prefix.is_empty() {
+    0
+  } else {
+    guard group.aliases.length() >= 2 &&
+      group.members.length() == 2 &&
+      group.aliases[1] == group.members[0].pc else {
+      return None
+    }
+    2
+  }
   let (members, mask, _) = @baseline.prepare_region(
     group.members,
     source,
@@ -48,7 +61,7 @@ fn Code::transfer_entry(
         members[i].pc,
         false,
         None,
-        transfer=Some((i, group.count)),
+        transfer=Some((first + i, group.count)),
       )
       found = true
     }

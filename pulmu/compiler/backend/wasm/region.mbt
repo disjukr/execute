@@ -3306,8 +3306,6 @@ pub fn emit(
     group.requested is (4 | 14) &&
     !group.chain &&
     group.indirect is None &&
-    group.prefix.is_empty() &&
-    group.aliases.is_empty() &&
     optimize &&
     paged &&
     shared &&
