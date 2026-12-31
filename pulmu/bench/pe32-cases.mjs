@@ -16,6 +16,16 @@ const programs={
   movsb:"l: be00006000 bf00086000 b900080000 f3a4 eb @l",
   backward:"fd l: befc076000 bffc0f6000 b900020000 f3a5 eb @l",
   overlap:"l: be00006000 bf11006000 b900080000 f3a4 eb @l",
+  // Overlap within one element and propagation across unaligned elements.
+  intra:"l: be00006000 bf01006000 b9e0030000 f3a5 eb @l",
+  gap7rev:"fd l: befc0f6000 bff50f6000 b9e0030000 f3a5 eb @l",
+  // Direction, width, repeated bytes and a three-element scalar tail.
+  stosb:"l: bf00006000 b900100000 f3aa eb @l",
+  stosbr:"fd l: bfff0f6000 b900100000 f3aa eb @l",
+  stosw:"b834120000 l: bf01006000 b9ff070000 66f3ab eb @l",
+  stosdr:"fd b878563412 l: bffc0f6000 b900040000 f3ab eb @l",
+  stosdz:"31c0 l: bf00006000 b900040000 f3ab eb @l",
+  stoss:"b878563412 l: bf00006000 b903000000 f3ab eb @l",
   // A fixed record, walking source and destination, and narrow operands.
   struct:"l: 8b03 035304 334308 89430c f6c101 74 @even 8b5308 03530c 895310 eb @next even: 8b5304 035310 895308 next: 8913 49 75 @l",
   pointer:"l: 8b06 335604 034608 8917 894704 83c60c 83c708 81fe00046000 72 @next be00006000 bf00086000 next: 49 75 @l",
