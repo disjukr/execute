@@ -376,12 +376,19 @@ export function checkOpenings(report,index=0) {
   return {cpu:first.cpu,signature:first.signature,samples,metrics,rate:gaps.length*40/wallMs,rates};
 }
 
-export function compareOpenings(reports) {
+export function compareOpenings(reports,{builds=false}={}) {
   if (!reports.length || reports.length%4) throw Error("Supply repeated-start pairs in AB BA order");
   const launches=[];
-  const result=compareSquare(reports,["promote","auto"],[[0,1]],true,undefined,(report,i)=>{
+  // A JIT change needs the same promotion policy on both sides. Pin
+  // each build digest to its position in the first pair for all rounds.
+  const variants=builds?{mode:reports[0].engine?.mode,
+    builds:{A:reports[0].engine?.sha256,B:reports[1].engine?.sha256}}:undefined;
+  if (variants && variants.builds.A===variants.builds.B) throw Error("Expected two distinct builds");
+  const modes=builds?["A","B"]:["promote","auto"];
+  const result=compareSquare(reports,modes,[[0,1]],true,variants,(report,i)=>{
     const {rates,...run}=checkOpenings(report,i);
-    launches.push({mode:run.cpu.mode,metrics:run.metrics,rate:run.rate,rates});
+    launches.push({mode:run.cpu.mode,...(builds && {sha256:run.cpu.sha256}),
+      metrics:run.metrics,rate:run.rate,rates});
     return run;
   });
   return {...result,launches};
@@ -485,7 +492,8 @@ if (import.meta.main) {
   const calls=paths[0]==="--direct-calls";
   const abi=paths[0]==="--internal-abi";
   const bodies=paths[0]==="--function-bodies";
-  const openings=paths[0]==="--openings";
+  const openingBuilds=paths[0]==="--opening-builds";
+  const openings=openingBuilds || paths[0]==="--openings";
   const builds=paths[0]==="--builds";
   const promotion=paths[0]==="--promotion-builds";
   if (check || views || startup || policies || selection || calls || abi || bodies || openings || builds || promotion) paths.shift();
@@ -494,7 +502,7 @@ if (import.meta.main) {
   const reports=paths.map(p=>JSON.parse(readFileSync(p,"utf8")));
   const result=views ? compareTrackManiaViews(reports) : check ? reports.map(checkTrackMania) :
     startup ? compareStartup(reports) : policies ? comparePolicies(reports) :
-    openings ? compareOpenings(reports) : selection ? compareSelection(reports) : promotion ? comparePromotionBuilds(reports) :
+    openings ? compareOpenings(reports,{builds:openingBuilds}) : selection ? compareSelection(reports) : promotion ? comparePromotionBuilds(reports) :
     calls ? compareDirectCalls(reports) : abi ? compareInternalAbi(reports) :
     bodies ? compareFunctionBodies(reports) : builds ? compareBuilds(reports,count) :
     compareTrackMania(reports);

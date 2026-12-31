@@ -23,7 +23,31 @@ function fixture(mode,gap) {
       steeringTicks:inputs.map(s=>99+s.frame),width:1264,height:805,simulation:{...driveSimulation(samples,false),phaseMs:2,adjustment:0}}};
 }
 
-test("repeated starts retain one observation per browser and recheck every HUD and input",()=>{
+test("repeated A01 starts compare two compiler builds under a fixed policy",()=>{
+  const reports=openingReports();
+  for (const row of reports) {
+    row.engine.sha256=(row.engine.mode==="promote"?"a":"b").repeat(64);
+    row.engine.mode="auto-indirect-share";
+    row.probe.promotions="auto";
+  }
+  const compare=rows=>compareOpenings(rows,{builds:true});
+  const {launches,pairs:[pair],mode,builds}=compare(reports);
+  assert.equal(mode,"auto-indirect-share");
+  assert.equal(builds.A,"a".repeat(64));
+  assert.equal(builds.B,"b".repeat(64));
+  assert.deepEqual(launches.map(r=>r.sha256),[builds.A,builds.B,builds.B,builds.A]);
+  assert.equal(pair.wins,2);
+  assert.equal(pair.metrics.firstWallMs.a.median,101.5*160);
+  assert.equal(pair.metrics.laterWallMs.b.median,193*160);
+  assert.throws(()=>compare([reports[0],reports[1],reports[3],reports[2]]),/Expected/);
+  assert.throws(()=>compare([...reports,...reports]),/Duplicate/);
+  reports[2].engine.mode="auto";
+  assert.throws(()=>compare(reports),/Expected/);
+  reports[1].engine.sha256=builds.A;
+  assert.throws(()=>compare(reports),/distinct/);
+});
+
+function openingReports() {
   const ref=JSON.parse(readFileSync(new URL("./fixtures/trackmania-a01.json",import.meta.url)));
   const reports=["promote","auto","auto","promote"].map((mode,i)=>{
     const report=fixture(mode,100);
@@ -50,6 +74,11 @@ test("repeated starts retain one observation per browser and recheck every HUD a
     for (const key of ["leave","pause","returned","home","quit"]) report.stages[key]+=180000;
     return report;
   });
+  return reports;
+}
+
+test("repeated starts retain one observation per browser and recheck every HUD and input",()=>{
+  const reports=openingReports();
   const {launches,pairs:[pair]}=compareOpenings(reports);
   assert.equal(launches.length,4);
   assert.equal(pair.wins,2);
