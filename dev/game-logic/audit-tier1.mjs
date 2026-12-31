@@ -141,6 +141,17 @@ function layout(parts) {
   return {coveredMs:sum(known),calls,slots,slotsPerCall:calls?slots/calls:0};
 }
 
+// Use the same short-entry and multi-PC sets as the full report. A
+// shared body can have only one of its entries in a given category.
+function barrier({stage}) {
+  if (["noEdges","fewEdges","dispersed"].includes(stage)) return "sampling";
+  if (stage.startsWith("spine") || stage==="multipleStops") return "spine";
+  if (["ineligible","replaced","fallback"].includes(stage)) return "inactive";
+  if (["passPrice","callPrice","pending","replacement"].includes(stage)) return "admission";
+  if (stage==="merged" || stage==="promoted") return stage;
+  return "other";
+}
+
 function summary(entries,bindings) {
   const rows=entries.filter(e=>e.tier==="tier1");
   const totalMs=sum(entries),ms=sum(rows);
@@ -156,9 +167,17 @@ function summary(entries,bindings) {
     const short=new Set(rows.filter(e=>e.retired<16*e.calls).map(id));
     result.layout=layout(parts);
     result.shortLayout=layout(parts.filter(e=>short.has(id(e))));
-    const bodies=groups(parts.filter(e=>e.bodyId!==undefined),e=>e.thread+"/"+e.bodyId);
+    const body=e=>e.thread+"/"+e.bodyId;
+    const bodies=groups(parts.filter(e=>e.bodyId!==undefined),body);
     const shared=bodies.filter(g=>g.pcs>1);
     result.bodies={count:bodies.length,multiple:shared.length,multipleMs:sum(shared,"ms")};
+    const multiple=new Set(shared.map(g=>g.key));
+    result.barriers=groups(parts,barrier).map(row=>{
+      const subset=parts.filter(e=>barrier(e)===row.key);
+      const small=subset.filter(e=>short.has(id(e)));
+      const sharedMs=items=>sum(items.filter(e=>multiple.has(body(e))));
+      return {...row,shortMs:sum(small),multipleMs:sharedMs(subset),shortMultipleMs:sharedMs(small)};
+    });
     result.byBody=bodies.slice(0,15);
     result.incomingOnlyMs=sum(parts.filter(e=>e.promotion?.incoming && !e.promotion.pairs));
     result.byFrequency=groups(parts,e=>!e.driveEdges?"none":e.driveEdges<8?"1-7":"8+");

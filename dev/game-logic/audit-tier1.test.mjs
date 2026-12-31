@@ -43,10 +43,26 @@ test("a shared PC preserves clock correction and separate nomination histories",
   const {all}=audit(costs,{start,end});
   assert.equal(all.layout.slots,540);
   assert.equal(all.promotions.reduce((s,r)=>s+r.ms,0),all.ms);
+  assert.equal(all.barriers[0].key,"sampling");
+  assert.equal(all.barriers[0].shortMs,50);
+  assert.equal(all.barriers[0].multipleMs,0);
   assert.throws(()=>installations(costs,{start,end:{...end,session:"wrong"}}),/snapshots/);
   assert.throws(()=>installations(costs,{start,end:{...end,promotions:[]}}),/samples/);
   end.promotions[0].promotion.edges=4;
   assert.throws(()=>installations(costs,{start,end}),/evidence/);
+});
+
+test("shared body costs are split across barriers without counting a PC twice",()=>{
+  const end={session:"id",capturedMs:2,promotions:["1","2","3"].map((pc,i)=>({
+    ...common,pc,instance:i+1,bodyId:42,retired:i===1?200:60,timing:{ns:1000,samples:1},
+    promotion:{eligible:1,edges:0,pairs:0,self:0,...(i===0?{}:i===1?{pathJob:1,spineWeakBranch:1}:{promoted:1})},
+  }))};
+  const entries=end.promotions.map(({pc,retired},i)=>({...common,pc,retired,estimatedMs:i+1,samples:1,sampledNs:1000}));
+  const {all}=audit({fromMs:1,toMs:2,entries,totals:[{...common,clockNs:0}]},
+    {start:{session:"id",capturedMs:1,promotions:[]},end});
+  assert.equal(all.bodies.multipleMs,6);
+  assert.deepEqual(all.barriers.map(r=>[r.key,r.ms,r.shortMs,r.multipleMs,r.shortMultipleMs]),[
+    ["promoted",3,3,3,3],["spine",2,0,2,0],["sampling",1,1,1,1]]);
 });
 
 test("incoming handoffs do not imply an outgoing nomination",()=>{
