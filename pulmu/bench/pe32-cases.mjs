@@ -18,6 +18,12 @@ const programs={
   bytes:"l: 0fb606 3c61 72 @keep 3c7a 77 @keep 2c20 keep: 8807 46 47 81fe00086000 72 @more be00006000 bf00086000 more: 49 75 @l",
   shorts:"l: 0fb706 663355fc 668917 668945fc 83c602 83c702 81fe00086000 72 @more be00006000 bf00086000 more: 49 75 @l",
   stream:"l: 0fb606 01c2 8807 46 47 49 75 @l",
+  // The sum and sentinel scan each read one dword per trip. The final
+  // dword ends on a page boundary.
+  sum:"l: 0316 83c604 81fe00106000 72 @l be00006000 eb @l",
+  find:"baffffffff c786fc0f0000ffffffff l: 8b06 83c604 39d0 72 @l be00006000 eb @l",
+  // A loaded index selects a fresh record every trip.
+  gather:"31f6 l: c1e604 039600006000 139604006000 8bb60c006000 81e6ff000000 49 75 @l",
   // Three observable stores through EDI. A merged proof must account
   // for real overlap before moving the last source read above a store.
   fields:"l: 8b06 334604 8907 8b4608 035604 895704 894708 83c60c 83c70c 81fe00046000 72 @next be00006000 bf00086000 next: 49 75 @l",
