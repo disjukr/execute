@@ -57,16 +57,20 @@ for(const mode of modes)for(const {name,control=name} of cases) {
     };
     const direct=samples(control),body=samples(key),dispatch=samples(total);
     const paired=xs=>summary(xs.map((x,i)=>x/direct[i])).median;
+    const within=xs=>xs.filter((x,i)=>x<=direct[i]*1.5).length;
     const reference=loop?Object.fromEntries(["tier1","tier1Dispatch","tier2","tier2Dispatch"]
       .map(id=>[id,summary(samples(id)).median])):{};
     runs.push({identity,...reference,direct:summary(direct).median,body:summary(body).median,
-      dispatch:summary(dispatch).median,bodyRatio:paired(body),totalRatio:paired(dispatch)});
+      dispatch:summary(dispatch).median,bodyRatio:paired(body),totalRatio:paired(dispatch),
+      bodyHits:within(body),totalHits:within(dispatch)});
   }
   assert.equal(runs.length,3,mode+" "+name);
   const median=(key,digits)=>summary(runs.map(r=>r[key])).median.toFixed(digits);
+  const hits=key=>runs.reduce((n,r)=>n+r[key],0)+"/"+(runs.length*timing.rounds);
   rows.push({mode,name,direct:median("direct",1),body:median("body",1),dispatch:median("dispatch",1),
     bodyRatio:median("bodyRatio",3),totalRatio:median("totalRatio",3),
-    totalRatios:runs.map(r=>r.totalRatio.toFixed(3)).join(" / ")});
+    totalRatios:runs.map(r=>r.totalRatio.toFixed(3)).join(" / "),
+    bodyWithin1_5:hits("bodyHits"),dispatchWithin1_5:hits("totalHits")});
   if(runs[0].tier1)baseline.push({mode,name,tier1:median("tier1",1),tier1Dispatch:median("tier1Dispatch",1),
     tier2:median("tier2",1),tier2Dispatch:median("tier2Dispatch",1),autoDispatch:median("dispatch",1)});
 }
