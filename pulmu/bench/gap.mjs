@@ -29,7 +29,7 @@ export function pairedGaps(timings,reference) {
   const measure=name=>{
     const body=samples(name), total=samples(name+"Dispatch");
     return {bodyNs:summary(body),ratio:compare(body,direct,true),gapNs:compare(body,direct),
-      dispatchedNs:summary(total),boundaryNs:compare(total,body)};
+      dispatchedNs:summary(total),dispatchedRatio:compare(total,direct,true),boundaryNs:compare(total,body)};
   };
   const result={directNs:summary(direct),baseline:fields(measure)};
   if (timings.some(row=>row.mode.startsWith("candidate"))) {

@@ -66,8 +66,9 @@ for(const [name,id,lengths] of [["triangle","020",[58,117,340,341,346,347,352,35
     assert.equal(timed.cuts,timed.instructions);
     console.log(name,"verified instruction boundaries in both images",timed.cuts);
   }
-  const {median,mad}=timed.gap.candidate.tier2.ratio;
-  console.log(name,"paired T2 auto / direct",median.toFixed(3),"MAD",mad.toFixed(3));
+  const {ratio:{median,mad},dispatchedRatio}=timed.gap.candidate.tier2;
+  console.log(name,"paired T2 auto / direct",median.toFixed(3),"MAD",mad.toFixed(3),
+    "dispatch",dispatchedRatio.median.toFixed(3),"MAD",dispatchedRatio.mad.toFixed(3));
   output.rows.push({name,input:sha(input),counts,timed,passes});
   console.log(timed.timings.map(t=>t.mode+" "+t.median.toFixed(1)).join(" "));
 }
