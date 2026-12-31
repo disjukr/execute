@@ -2817,7 +2817,7 @@ export class PagedCpu {
   #baselineAdvice(request, promote) {
     if (this.#options.pages?.hotPaths) request.advice = "returns";
     else if (promote) request.advice = true;
-    // REP STOSB can spend most of its time inside a single entry, without
+    // REP STOS can spend most of its time inside a single entry, without
     // producing the sampled edges required to request a Tier 2 path.
     if (this.#autoPasses && !this.#longMode) request.byteFills = true;
   }

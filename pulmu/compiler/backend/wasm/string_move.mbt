@@ -53,26 +53,7 @@ fn Code::string_page32(
   c.tee(MOVE_ADDRESS)
   c.op(0x7c)
   c.set(ptr)
-  if width > 1 {
-    c.get(MOVE_ADDRESS)
-    c.lit((4096 - width).to_uint64())
-    c.raw(b"\x56\x0d\x00")
-  }
-  // Reverse room includes the current element. The forward limit
-  // also stops at a wrapping 32-bit cursor, a page-aligned boundary.
-  c.get(MOVE_ADDRESS)
-  c.lit(width.to_uint64())
-  c.op(0x7c)
-  c.lit(4096UL)
-  c.get(MOVE_ADDRESS)
-  c.op(0x7d)
-  c.get(backwards)
-  c.raw(b"\xa7\x1b")
-  if width > 1 {
-    c.lit(width.ctz().to_uint64())
-    c.op(0x88)
-  }
-  c.bound_count()
+  c.string_bound(width, backwards)
 }
 
 ///|

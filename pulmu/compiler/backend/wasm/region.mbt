@@ -480,7 +480,7 @@ fn Code::step(
     !owned &&
     !self.held &&
     (!self.shared || self.versioned) &&
-    byte_fill_width(step) is Some(bits) &&
+    fill_cursor_width(step) is Some(bits) &&
     !(self.aliases is Some(ids) && ids[step.stores[0].address - @ir.SLOTS] != 0) {
     Some(bits)
   } else {
@@ -664,8 +664,8 @@ fn Code::step(
     !grouped_stores &&
     saved < 0 &&
     !step.stores.is_empty() {
-    // Keep the original writer stripe until all bytes are visible.
-    // A code alias ends the batch at the first ordinary byte.
+    // Keep the original writer stripe until all elements are visible.
+    // A code alias ends the batch at the first ordinary store.
     if fill is Some(bits) {
       self.fill_tail(step, bits)
       if self.shared && !self.batch {
