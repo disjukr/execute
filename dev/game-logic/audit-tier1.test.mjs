@@ -42,6 +42,12 @@ test("a shared PC preserves clock correction and separate nomination histories",
   assert.equal(parts[1].estimatedMs,15/55*50);
   const {all}=audit(costs,{start,end});
   assert.equal(all.layout.slots,540);
+  assert.equal(all.shortLayouts[0].key,"<16");
+  assert.equal(all.shortLayouts[0].calls,60);
+  const layouts=end.promotions.map((row,i)=>({...row,frameInputs:[11,59,undefined][i]}));
+  const bySize=audit(costs,{start,end:{...end,promotions:layouts}}).all.shortLayouts;
+  assert.deepEqual(bySize.map(r=>[r.key,r.calls,r.ms]),[
+    ["unknown",20,40/55*50],["64+",20,15/55*50],["16-31",20,0]]);
   assert.equal(all.promotions.reduce((s,r)=>s+r.ms,0),all.ms);
   assert.equal(all.barriers[0].key,"sampling");
   assert.equal(all.barriers[0].shortMs,50);

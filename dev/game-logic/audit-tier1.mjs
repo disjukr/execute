@@ -141,6 +141,14 @@ function layout(parts) {
   return {coveredMs:sum(known),calls,slots,slotsPerCall:calls?slots/calls:0};
 }
 
+// Layout records common prologue and epilogue slots only. The same
+// PC may move to a different layout on replacement. Classify each
+// installation after deciding which PCs are short in this interval.
+function frameClass({slots}) {
+  if(slots===undefined)return "unknown";
+  return slots<16?"<16":slots<32?"16-31":slots<64?"32-63":"64+";
+}
+
 // Use the same short-entry and multi-PC sets as the full report. A
 // shared body can have only one of its entries in a given category.
 function barrier({stage}) {
@@ -166,7 +174,9 @@ function summary(entries,bindings) {
     result.cache=groups(parts,e=>e.cache??"baseline");
     const short=new Set(rows.filter(e=>e.retired<16*e.calls).map(id));
     result.layout=layout(parts);
-    result.shortLayout=layout(parts.filter(e=>short.has(id(e))));
+    const shortParts=parts.filter(e=>short.has(id(e)));
+    result.shortLayout=layout(shortParts);
+    result.shortLayouts=groups(shortParts,frameClass);
     const body=e=>e.thread+"/"+e.bodyId;
     const bodies=groups(parts.filter(e=>e.bodyId!==undefined),body);
     const shared=bodies.filter(g=>g.pcs>1);
