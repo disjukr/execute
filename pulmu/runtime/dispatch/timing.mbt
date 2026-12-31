@@ -233,7 +233,7 @@ fn Entry::measure(entry : Entry, slot : Int32, n : UInt64) -> Unit {
       } else if t.rate() > 0.0 {
         assessed.push((links[slot * LINE], t))
       }
-      links[slot * LINE + 5] = entry.descriptor()
+      entry.refresh(slot)
     }
   }
   if timing.sampled >= 0.0 && timing.timer is Some(timer) {
@@ -246,7 +246,7 @@ fn Entry::measure(entry : Entry, slot : Int32, n : UInt64) -> Unit {
     timing.enabled {
     let budget = if timing.price { entry.remaining } else { 0UL }
     entry.trial = Some(@promotion.Trial::new(0.0, budget~))
-    links[slot * LINE + 5] = entry.descriptor()
+    entry.refresh(slot)
   }
 }
 

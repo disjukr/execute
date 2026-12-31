@@ -95,23 +95,38 @@ fn Page::validate(self : Page, epoch : UInt64, mapping : UInt64) -> Bool {
 }
 
 ///|
-fn Entry::descriptor(self : Entry) -> UInt64 {
+fn Entry::descriptor(self : Entry, fixed : UInt64) -> UInt64 {
   let window = self.trial is Some(t) && t.windows && t.left > 0
   let trial = (self.remaining != 0UL || self.tier == 2) &&
     self.trial is Some(t) &&
     !t.windows &&
     t.left > 0
   let account = plan.trace || self.remaining != 0UL || trial
+  let timed = trial || timing.timer is Some(_) || plan.trace
+  // A completed accounting or timing period can leave this PC in
+  // the same link for millions of calls. Keep its original mapping
+  // proof and use the same polling rule as on a fresh cache hit.
+  let fast = !account &&
+    !timed &&
+    !window &&
+    (self.polls || fixed != 0UL || !shared_code())
   self.slot.to_uint64() |
   (self.tier.to_uint64() << 32) |
   (account.to_uint64() << 40) |
   ((self.samples_left >= 0).to_uint64() << 41) |
-  ((trial || timing.timer is Some(_) || plan.trace).to_uint64() << 42) |
+  (timed.to_uint64() << 42) |
   // Bit 3 in the dispatch flag byte permits chargeShort.
   ((self.remaining != 0UL && !plan.trace && !trial).to_uint64() << 43) |
   (self.polls.to_uint64() << 44) |
+  (fast.to_uint64() << 45) |
   (window.to_uint64() << 46) |
   ((self.tier == 2 && timing.restart_paths).to_uint64() << 47)
+}
+
+///|
+fn Entry::refresh(self : Entry, slot : Int32) -> Unit {
+  let i = slot * LINE
+  links[i + 5] = self.descriptor(links[i + 2])
 }
 
 ///|
@@ -131,13 +146,7 @@ pub fn refill(pc : UInt64, epoch : UInt64, mapping : UInt64) -> Int32 {
     warm[slot] = None
     links[i + 3] = entry.origin
     links[i + 4] = entry.arg
-    let bits = entry.descriptor()
-    // A slot without timing or accounting obligations may bypass the
-    // window split only when code is fixed or the callee polls it.
-    // Refreshing a trial or a new installation drops this permission.
-    let fast = (bits & (69UL << 40)) == 0UL &&
-      (entry.polls || page.immutable_at != 0UL || !shared_code())
-    links[i + 5] = bits | (fast.to_uint64() << 45)
+    links[i + 5] = entry.descriptor(page.immutable_at)
   } else {
     guard warmup.val >= 0 &&
       page.image is Some(_) &&

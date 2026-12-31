@@ -71,7 +71,7 @@ pub fn account(slot : Int32, n : UInt64, stop : Int32) -> Unit {
     entry.remaining = @bounds.remaining(entry.remaining, n)
     if entry.remaining == 0UL {
       ready.push(links[slot * LINE])
-      links[slot * LINE + 5] = entry.descriptor()
+      entry.refresh(slot)
     }
   }
 }
@@ -254,7 +254,7 @@ pub fn sample_edge(
     // Start at the halfway point. A worker can return before a full
     // slice has run after the final edge observation.
     e.trial = Some(@promotion.Trial::new(0.0, windows=true))
-    links[slot * LINE + 5] = e.descriptor()
+    e.refresh(slot)
   }
   if e.samples_left == 0 {
     e.stable = Some(to)
