@@ -20,6 +20,11 @@ import {parseWindowsTestArgs,windowsTestPort,windowsTestRuntime,windowsTestUrl} 
 test("Windows launchers share one runtime and forward automatic promotion overrides",()=>{
   const parse=(...args)=>parseWindowsTestArgs({},args);
   assert.equal(parse().tier3,undefined);
+  assert.equal(parse().tier2,undefined);
+  assert.equal(parse("--tier2","--no-tier3").tier2,true);
+  assert.equal(parse("--tier2","--no-tier3").tier3,false);
+  assert.equal(parse("--no-tier2").tier2,false);
+  assert.throws(()=>parse("--no-tier2","--tier2"),/Choose --tier2/);
   assert.equal(parse("--no-tier3").tier3,false);
   assert.equal(parse("--tier3").tier3,true);
   const live=(...args)=>parseWindowsTestArgs({"live-cpu":{type:"boolean"}},["--live-cpu",...args]);
@@ -28,7 +33,7 @@ test("Windows launchers share one runtime and forward automatic promotion overri
   const solo=(...args)=>parseWindowsTestArgs({tier0:{type:"boolean"},tier1:{type:"boolean"}},["--tier0",...args]);
   assert.equal(solo().tier0,true);
   assert.equal(solo("--runtime",".").tier0,true);
-  for (const mode of ["--tier1","--tier3"])
+  for (const mode of ["--tier1","--tier2","--tier3"])
     assert.throws(()=>solo(mode),/Choose --tier0/);
   assert.equal(windowsTestRuntime(parse("--runtime",".")),process.cwd());
   assert.throws(()=>parse("--runtime",".","--rebuild"),/Choose --runtime/);
@@ -298,6 +303,7 @@ test("Tier 1 keeps an empty page registry for baseline sharing",t=>{
   const path=file("assets/server-worker.js",source);
   const live=new Map([["server-worker.js",Buffer.from(source+"\ndelete pulmuManifest.pages;")],
     ["run.js",Buffer.from("test")]]);
+  assert.throws(()=>tier1Assets(root,{tier2:true}),/Choose/);
   assert.throws(()=>tier1Assets(root,{tier3:true}),/Choose/);
   for (const overrides of [undefined,live]) {
     const manifest={};

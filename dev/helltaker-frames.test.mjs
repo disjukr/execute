@@ -6,7 +6,7 @@ import {tmpdir} from "node:os";
 import {test} from "node:test";
 import {runInNewContext} from "node:vm";
 import {installPuzzleKeys,measurementOptions,movementTimes,openingScene,puzzlePosition} from "./helltaker-frames.mjs";
-import {launchOrder,parseEngine,prepareEngine,profileCompiler,promotionPolicy,replayWorker} from "./bench-cpu.mjs";
+import {launchOrder,parseEngine,prepareEngine,profileCompiler,graphPolicy,promotionPolicy,replayWorker} from "./bench-cpu.mjs";
 import {summarizeRounds} from "./bench-helltaker.mjs";
 
 test("changing a game renderer, audio DLL, or the packaged desktop invalidates the benchmark identity",t=>{
@@ -116,6 +116,14 @@ test("call comparisons change only the private call setting under automatic prom
   assert.equal(guarded.config.autoSha256,same.config.autoSha256);
   assert.notEqual(guarded.config.sha256,same.config.sha256);
   assert.equal(promotionPolicy("auto-indirect-share"),"auto");
+  const noGraph=prepareEngine("i=auto-indirect-share-no-cfg="+dir);
+  assert.equal(noGraph.config.sha256,guarded.config.sha256);
+  assert.equal(graphPolicy(noGraph.config.mode),false);
+  assert.equal(graphPolicy(guarded.config.mode),undefined);
+  assert.equal(promotionPolicy(noGraph.config.mode),"auto");
+  assert.equal(graphPolicy("cfg"),true);
+  assert.equal(promotionPolicy("cfg"),false);
+  assert.equal(graphPolicy("auto-no-cfg"),false);
   assert.equal(guarded.override.get("process-worker.js").toString().replace(" indirectCalls:true,",""),
     same.override.get("process-worker.js").toString());
   writeFileSync(join(files,"run.js"),"");

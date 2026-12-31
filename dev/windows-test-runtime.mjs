@@ -8,9 +8,14 @@ import {parseArgs} from "node:util";
 export function parseWindowsTestArgs(options,args) {
   const {values}=parseArgs({args,options:{
     ...options,runtime:{type:"string"},port:{type:"string"},rebuild:{type:"boolean"},help:{type:"boolean"},
+    tier2:{type:"boolean"},"no-tier2":{type:"boolean"},
     tier3:{type:"boolean"},"no-tier3":{type:"boolean"},"trace-pulmu":{type:"boolean"},
   }});
   if (values.runtime!==undefined && values.rebuild) throw Error("Choose --runtime or --rebuild.");
+  if (values["no-tier2"]) {
+    if (values.tier2) throw Error("Choose --tier2 or --no-tier2.");
+    values.tier2=false;
+  }
   if (values["no-tier3"]) {
     if (values.tier3) throw Error("Choose --tier3 or --no-tier3.");
     values.tier3=false;
@@ -18,11 +23,11 @@ export function parseWindowsTestArgs(options,args) {
   const mode=values["tier1-mode"];
   if (mode!==undefined) {
     if (!["sync","module","worker"].includes(mode)) throw Error("Expected --tier1-mode sync, module or worker.");
-    if (values.tier0 || values.tier3) throw Error("--tier1-mode selects Tier 1. Omit --tier0 and --tier3.");
+    if (values.tier0 || values.tier2 || values.tier3) throw Error("--tier1-mode selects Tier 1. Omit --tier0, --tier2 and --tier3.");
     values.tier1=true;
   }
-  if ([values.tier0,values.tier1,values.tier3].filter(Boolean).length>1)
-    throw Error("Choose --tier0, --tier1 or --tier3.");
+  if ([values.tier0,values.tier1,values.tier2 || values.tier3].filter(Boolean).length>1)
+    throw Error("Choose --tier0, --tier1 or optimizing tiers.");
   return values;
 }
 

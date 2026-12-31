@@ -13,7 +13,7 @@ function asset(runtime,name) {
 // Leave page sharing active without exposing any bundled code. Each
 // override is private to this launch, including when serving a live build.
 export function tier1Assets(runtime,manifest,overrides,{tier0=false,"tier1-mode":mode}={}) {
-  if (manifest.tier3) throw Error("Choose "+(tier0?"--tier0":"--tier1")+" or --tier3.");
+  if (manifest.tier2 || manifest.tier3) throw Error("Choose "+(tier0?"--tier0":"--tier1")+" or optimizing tiers.");
   const assets=new Map(overrides);
   const read=name=>(assets.get(name)??asset(runtime,name)).toString();
   function replace(source,from,to) {
@@ -39,7 +39,7 @@ export function tier1Assets(runtime,manifest,overrides,{tier0=false,"tier1-mode"
   }
   assets.set("server-worker.js",Buffer.from(server+
     "\nObject.assign(pulmuManifest,{files:[],images:{},pages:{}});\n"));
-  manifest.tier3=false;
+  manifest.tier2=manifest.tier3=false;
   return assets;
 }
 

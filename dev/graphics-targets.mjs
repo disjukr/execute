@@ -15,7 +15,7 @@ import {installDriveClock, receiveDriveClock, readRaceHud, scheduleDriveKeys, at
 import {sampleSolo, createSoloDriver, SoloDriveError, fixedInputs} from "./trackmania-solo.mjs";
 import {targets, apis, compilerFiles, uiFonts} from "../lib/tests/graphics-inputs.js";
 import {configureStudy,studyModes} from "./pulmu-reuse.mjs";
-import {cpuModes, prepareEngine, promotionPolicy} from "./bench-cpu.mjs";
+import {cpuModes, prepareEngine, graphPolicy, promotionPolicy} from "./bench-cpu.mjs";
 import {captureBodyTimes,bodyTimes} from "./pulmu-body-times.mjs";
 import {installGameAudioMeter} from "./game-audio-meter.mjs";
 
@@ -244,7 +244,8 @@ function guestUrl() {
   const params=new URLSearchParams({target,...(system && {system:"local"}),...(solo && {solo:"1"}),...(frameMs && {frameMs}),...(realTime && {realTime:"1"}),
     ...(systemConfig && {systemConfig:"local"}),...(interactive && {interactive:"1"}),...(api && {api}),...(compiler && {compiler:"local"}),...(fonts && {fonts:"local"})});
   if (engine) {
-    const policy=promotionPolicy(mode);
+    const policy=promotionPolicy(mode), tier2=graphPolicy(mode);
+    if (tier2!==undefined) params.set("tier2",tier2?"1":"0");
     if (policy!==undefined) params.set("promotions",typeof policy==="string" ? policy : policy ? "1" : "0");
   }
   return "http://127.0.0.1:"+server.address().port+prefix+page+"?"+params+(detailed ? "#trace-pulmu" : "");
@@ -593,7 +594,7 @@ async function run(call,training) {
   if (driveMs && !(report.drive?.frames>=2)) report.ok=false;
   if (steer && !report.drive?.opening) report.ok=false;
   if (openings && report.openings.length!==openings) report.ok=false;
-  if (engine && report.probe?.promotions!==promotionPolicy(mode)) {
+  if (engine && (report.probe?.promotions!==promotionPolicy(mode) || report.probe?.tier2!==graphPolicy(mode))) {
     report.ok=false;
     report.engineError="The test page did not apply the requested CPU policy. Rebuild with tests.";
   }

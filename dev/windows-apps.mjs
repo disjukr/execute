@@ -188,11 +188,12 @@ if (import.meta.main) {
     open:{type:"string"},
   });
   if (values.help) {
-    console.log("pnpm dev:apps [--open file|sumatra|bandizip|bandiview|blender|render|convert] [--runtime PATH] [--no-tier3] [--trace-pulmu] [--port NUMBER] [--rebuild]\n"+
+    console.log("pnpm dev:apps [--open file|sumatra|bandizip|bandiview|blender|render|convert] [--runtime PATH] [--tier2|--no-tier2] [--no-tier3] [--trace-pulmu] [--port NUMBER] [--rebuild]\n"+
       "Override a detected program using --sumatra EXE, --bandizip EXE, --bandiview EXE, --blender EXE.");
   } else {
     const port=windowsTestPort(values.port);
     const data=await appInputs(values);
+    data.manifest.tier2=values.tier2;
     data.manifest.tier3=values.tier3;
     data.manifest.icons=await windowsShellIcons();
     const runtime=windowsTestRuntime(values);

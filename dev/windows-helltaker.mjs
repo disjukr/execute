@@ -35,7 +35,7 @@ if (import.meta.main) {
     "tier1-mode":{type:"string"},"record-pulmu":{type:"boolean"},"record-page":{type:"string",multiple:true},
     tier0:{type:"boolean"},tier1:{type:"boolean"},puzzle:{type:"boolean"},measure:{type:"string"},out:{type:"string"},repeat:{type:"string"}});
   if (options.help) {
-    console.log("pnpm dev:helltaker [--game DIR] [--runtime PATH] [--live-cpu] [--tier0 | --tier1 | --no-tier3] [--trace-pulmu] [--record-pulmu]\n"+
+    console.log("pnpm dev:helltaker [--game DIR] [--runtime PATH] [--live-cpu] [--tier0 | --tier1 | --tier2 | --no-tier2] [--no-tier3] [--trace-pulmu] [--record-pulmu]\n"+
       "                    [--port NUMBER] [--rebuild] [--first-frame | --measure SECONDS [--puzzle]] [--repeat N] [--out DIR]\n"+
       "Uses your local Windows game in build/graphics/helltaker by default. The guest has no external network.\n"+
       "--live-cpu builds the current MoonBit CPU over a compatible Windows runtime for this launch.\n"+
@@ -57,6 +57,7 @@ if (import.meta.main) {
     if (options["record-pulmu"] && (!options.out || !sample?.durationMs || sample.repeat!==1))
       throw Error("--record-pulmu requires one --measure launch with --out");
     const data=helltakerInputs(options);
+    data.manifest.tier2=options.tier2;
     data.manifest.tier3=options.tier3;
     const runtime=realpathSync(windowsTestRuntime(options));
     let assets=options["live-cpu"] ? (await import("./pulmu-live.mjs")).liveCpuAssets(runtime) : undefined;
