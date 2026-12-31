@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Short i386 workloads with deterministic writable data and stack pages.
 // No process image, recording, or platform SDK is needed. @ labels encode
-// rel8 displacements and ^ encodes the rel32 displacement of a near call.
+// rel8 displacements, ^ the rel32 displacement of a near call and
+// & the absolute 32-bit address of an indirect destination.
 import {recordSlice} from "./record.mjs";
 import {PageSpace} from "../runtime/js/paged.mjs";
 import {ABI,PC,MXCSR,FCW,FSW,FTW,LOCK,LOCK_MASK,FRAME_BYTES} from "../runtime/js/flat.mjs";
 
+const start=0x401000n;
 const programs={
   // Stack traffic, one call with callee cleanup, and two-sided branches.
   spill:"l: 89442404 03542404 89542408 33442408 8944240c 0354240c 49 75 @l",
@@ -51,31 +53,40 @@ const programs={
   flags:"l: 01d0 11c2 39d0 72 @small 31c2 eb @next small: 31d0 next: 49 75 @l",
   pairs:"l: 0f1006 0f104e10 0f57c1 0f1107 83c620 83c710 81fe00086000 72 @next be00006000 bf00086000 next: 49 75 @l",
   jumps:"l: 31d0 40 39c2 73 @low 01c2 eb @done low: 31ca done: f6c107 75 @x 29d0 x: 49 75 @l",
+  // Register saves, absolute accumulator operands, segmented SIBs,
+  // and a dispatch through a function pointer in writable memory.
+  save:"l: 53 56 57 52 50 31d0 5a 58 5f 5e 5b 49 75 @l",
+  slots:"l: 89442404 89542408 894c240c 895c2410 8b442404 8b742408 8b7c240c 8b542410 01c2 49 75 @l",
+  moffs:"l: a304016000 a108016000 66a310016000 6a00 5e a213016000 02c2 a010016000 49 75 @l",
+  segmented:"83e13f l: 3e89448b28 3e03548b28 3689548b28 3633448b28 8d440201 49 83e13f 75 @l eb @l",
+  dispatch:"l: c703 &fn 6afd ff7308 ff13 01c2 49 75 @l eb @l fn: 8b442404 0faf442408 c20800",
+  jump:"c74304 &outer c703 &inner bf &loop loop: ff23 inner: 40 31c2 ff6304 outer: 49 ffe7",
 };
 
 function code(asm) {
   const text=[],labels=new Map(),refs=[];
   for (const word of asm.toLowerCase().trim().split(/\s+/)) {
     if(word.endsWith(":")) labels.set(word.slice(0,-1),text.length);
-    else if(word.startsWith("@")||word.startsWith("^")) {
-      refs.push([text.length,word.slice(1),word[0]==="@"?1:4]);
-      text.push(...Array(refs.at(-1)[2]).fill(0));
+    else if("@^&".includes(word[0])) {
+      const length=word[0]==="@"?1:4;
+      refs.push([text.length,word.slice(1),length,word[0]==="&"]);
+      text.push(...Array(length).fill(0));
     } else {
       if(!/^(?:[\da-f]{2})+$/.test(word)) throw Error(word);
       text.push(...Buffer.from(word,"hex"));
     }
   }
   const out=Buffer.from(text);
-  for (const [at,name,len] of refs) {
+  for (const [at,name,len,absolute] of refs) {
     if(!labels.has(name)) throw Error(name);
-    out.writeIntLE(labels.get(name)-at-len,at,len);
+    if(absolute) out.writeUInt32LE(Number(start)+labels.get(name),at);
+    else out.writeIntLE(labels.get(name)-at-len,at,len);
   }
   return out;
 }
 
 function record(module,name,asm) {
   const budget=6144n;
-  const start=0x401000n;
   const memory=new WebAssembly.Memory({initial:2n,maximum:2n,shared:true,address:"i64"});
   const space=new PageSpace(module,memory);
   space.map(start,65536n,5);
