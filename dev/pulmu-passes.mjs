@@ -9,11 +9,13 @@ function median(samples) {
   const sorted = samples.toSorted((a,b) => a-b);
   return (sorted[(sorted.length-1)>>1]+sorted[sorted.length>>1])/2;
 }
-const tiers = {tier1:1,tier3:3,tier4:4};
+const tiers = {tier1:1,tier2:2,tier3:3,tier4:4};
 
 export function passOrder(tier) {
   if (!Object.hasOwn(tiers,tier)) throw Error("Unknown Pulmu tier " + tier);
-  return [tier,...Object.keys(tiers).filter(other => other !== tier)];
+  // Tier 2 has exactly one public entry. Keep the page comparison
+  // intact and opt into a paired single-entry comparison explicitly.
+  return [tier,...Object.keys(tiers).filter(other => other !== tier && other !== "tier2")];
 }
 
 // Rotate the first variant and keep exactly the same sources in all totals.
@@ -88,7 +90,11 @@ export async function replayPasses(runtime, {manifest,images}, matches, tier, ro
     const entry=await packs.find(family,index);
     if (!entry || pulmuPageKey(entry.source,longMode,maximum,shared).key!==key)
       throw Error("Missing or inconsistent Pulmu page "+id);
-    sources.push({bytes:entry.source,longMode,shared,maximum,pcs:[...entries].map(n=>base+BigInt(n))});
+    const page={bytes:entry.source,longMode,shared,maximum};
+    const pcs=[...entries].map(n=>base+BigInt(n));
+    if (tier==="tier2") {
+      for (const pc of pcs) sources.push({...page,pcs:[pc]});
+    } else sources.push({...page,pcs});
   }
   const processModule=new WebAssembly.Module(asset("process.wasm"));
   const sections=WebAssembly.Module.customSections(processModule,"execute.pulmu");
@@ -96,8 +102,14 @@ export async function replayPasses(runtime, {manifest,images}, matches, tier, ro
   const compiler=new Compiler(new WebAssembly.Module(sections[0]));
   return comparePasses(sources,tier,rounds,({bytes,longMode,shared,maximum,pcs},variant)=>{
     const measure=compiler.measureNext();
-    compiler.load(bytes,base,longMode);
-    const wasm=compiler.compile(pcs,maximum,{tier:tiers[variant],paged:true,shared,relocate:true,deopt:true});
+    let wasm;
+    if (variant==="tier2") {
+      wasm=compiler.compileRegion(bytes,[{base,length:bytes.length}],[],pcs,maximum,
+        {tier:2,shared,longMode,atomicEpoch:true});
+    } else {
+      compiler.load(bytes,base,longMode);
+      wasm=compiler.compile(pcs,maximum,{tier:tiers[variant],paged:true,shared,relocate:true,deopt:true});
+    }
     const metrics=measure(performance.now());
     return wasm && {wasm,metrics};
   });

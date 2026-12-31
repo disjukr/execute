@@ -620,7 +620,7 @@ export class PagedCpu {
       }
       // A usage snapshot also accounts for private entries replaced
       // or evicted before a single instruction was dispatched to them.
-      if (!calls && !(usage && (sample.pathTiming || sample.callGroup))) continue;
+      if (!calls && !(usage && (sample.pathTiming || sample.graphTiming || sample.callGroup))) continue;
       const count = this.#measured && Number(unsigned(this.#engine.jitMetric(i, 5)));
       const {body,crossings,...row}=sample;
       if (this.#promotionRows && sample.tier === 1 && this.#engine.pairMetric) {
@@ -648,6 +648,8 @@ export class PagedCpu {
             paths.reasons.map(([name,counter])=>[name,Number(counter.value)]))}),
         };
       }
+      if (row.graphTiming && retired)
+        row.graphTiming = {...row.graphTiming, firstMs:Number(unsigned(this.#engine.jitMetric(i, 8))) / 1e6};
       if (row.pathTiming && retired)
         row.pathTiming = {...row.pathTiming, firstMs:Number(unsigned(this.#engine.jitMetric(i, 8))) / 1e6};
       result.push({ ...row, instance: i, calls, retired,

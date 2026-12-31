@@ -23,8 +23,8 @@ if (values.help) {
     "Report sampled body and transition times per thread, tier and image, plus outlined memory moves.\n"+
     "pnpm report:pulmu --coverage --trace pulmu.json [--runtime DIR] [--dll NAME] [--limit N] [--json]\n"+
     "Measure actual pack use and list the hottest dynamically executed RVAs. The runtime adds static page and function data.\n"+
-    "pnpm report:pulmu --passes [--tier tier1|tier3|aot] [--rounds N] [--dll NAME] [--runtime DIR] [--json]\n"+
-    "Compare all three compilation tiers on identical DLL pages. --tier selects the baseline (default tier4, 3 rounds).");
+    "pnpm report:pulmu --passes [--tier tier1|tier2|tier3|tier4] [--rounds N] [--dll NAME] [--runtime DIR] [--json]\n"+
+    "Compare DLL pages for tiers 1, 3 and 4 (default tier4, 3 rounds). Select tier2 to compare all four at each entry.");
   process.exit(0);
 }
 if (values.timings && (!values.trace || values.coverage || values.functions || values.sort || values.dll || values.since))
@@ -215,7 +215,7 @@ if (values.passes) {
   const result = await replayPasses(runtime,data,matches,tier,rounds);
   if (values.json) console.log(JSON.stringify(result));
   else {
-    console.log(tier,result.entries,"packed pages,",result.excluded,"excluded,",rounds,"timed rounds.");
+    console.log(tier,result.entries,tier==="tier2"?"packed entries,":"packed pages,",result.excluded,"excluded,",rounds,"timed rounds.");
     console.log("Median compiler stage totals in ms. Changed counts different Wasm bodies before wasm-opt. No guest execution.");
     printTable(result.rows,[...new Set(result.rows.flatMap(row=>Object.keys(row)))],"compilerMs");
     console.log("Default stages (ms)",Object.entries(result.stageMs).map(([name,ms]) => name+"="+ms.toFixed(2)).join(" "));

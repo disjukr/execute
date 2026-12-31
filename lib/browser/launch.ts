@@ -292,6 +292,9 @@ export type PulmuEvent = {group:number; pid:number} & (
        promotion?:Record<string,number>;
        callGroup?:{policy:string; target:string; site:string; size:number; visits:number;
          via?:string; prefix?:number; direct?:number; resumed?:number};
+       /** A private Tier 2 graph has a single entry and no preferred path. */
+       graphTiming?:{requestedMs:number; installedMs:number; firstMs?:number; blocks:number;
+          steps:number; compileMs?:number; queueMs?:number};
        /** Worker-local times. A short call that retired nothing has no firstMs.
         * Each block records PC, instructions, primary successor and side arm. */
        pathTiming?:{installedMs:number; firstMs?:number; closed:boolean; blocks:[string,number,string,number][];

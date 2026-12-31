@@ -57,6 +57,7 @@ export function collectPulmu(target: object) {
       return Array.from(details, ([thread,{entries=[]}]) => entries.map((e,instance) => ({
         thread, instance:e.instance ?? instance, image:e.image, rva:e.rva, pc:String(e.pc), tier:e.tier, cache:e.cache,
         ...(e.pageKey && {pageKey:e.pageKey}),
+        ...(e.graphTiming && {graphTiming:e.graphTiming}),
         ...(e.pathTiming && {pathTiming:e.pathTiming}),
         ...(e.promotion && {promotion:e.promotion}),
         ...(e.callGroup && {callGroup:e.callGroup}),
