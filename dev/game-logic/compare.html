@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pulmu · Wasm 비교</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#192b37;background:#f1f4f5;font:14px/1.55 "Malgun Gothic",sans-serif}main{max-width:1800px;margin:auto;padding:20px 3%}h1{font-size:23px;margin:0 0 14px}b{color:#086755}small{color:#56717f}select,input,button{font:inherit;padding:6px 10px;background:white;border:1px solid #bccbd2;border-radius:6px;max-width:100%}button{cursor:pointer}button:hover{background:#def4ee}header,.bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.stages{display:flex;gap:2px;margin-bottom:18px}.stages button{text-align:left;flex:1;border:0;border-top:4px solid #387a95;border-radius:0}.stages button:last-child{border-color:#12856c}.stages strong{display:block;font-size:18px}section{flex:1;min-width:0;background:white;border-radius:8px;overflow:hidden}article{display:flex;gap:12px;margin-top:12px}section>div{padding:10px 14px}pre{margin:0;padding:16px;overflow:auto;background:#122332;color:#d9e8ed;height:54vh;tab-size:2;font:13px/1.62 Consolas,monospace;white-space:pre}pre:focus{outline:2px solid #48b69b;outline-offset:-2px}.metrics{font-variant-numeric:tabular-nums;background:#dcebe9;color:#144f49}a{color:#16678a}p{margin:9px 0}.spacer{flex:1}mark{background:#ffdf86}#hint{min-height:23px}summary{cursor:pointer}@media(max-width:850px){article{display:block}section{margin-top:10px}.stages{display:grid;grid-template-columns:1fr 1fr}pre{height:40vh}}
+</style>
+<main><h1>Pulmu <small> / </small> 직접 작성한 Wasm과 JIT 출력</h1>
+<div class="stages" id="stages"></div>
+<header><select id="game" aria-label="분석 범위"></select><select id="fn" aria-label="직접 함수"></select><select id="target" aria-label="대응 경로"></select><span class="spacer"></span><input id="query" placeholder="오른쪽 코드 검색" aria-label="검색"><button id="find">다음 일치</button></header>
+<p id="hint"></p>
+<article>
+<section><div class="bar"><b>직접 작성</b><select id="left"><option>함수 원문</option><option>함수 역어셈블리</option><option>전체 원문</option><option>전체 역어셈블리</option></select></div><div class="metrics" id="lm"></div><pre id="l" tabindex="0"></pre></section>
+<section><div class="bar"><b id="label">Pulmu</b><select id="right"></select><a id="download">WAT</a><a id="binary">Wasm</a></div><div class="metrics" id="rm"></div><pre id="r" tabindex="0"></pre></section>
+</article>
+<p><small>왼쪽은 선택한 함수, 오른쪽은 모듈 전체입니다. 명령 수는 WAT의 정적 명령 행 수입니다. 화면에서 깊은 들여쓰기만 줄였습니다. WAT 다운로드는 원문 전체입니다. 정적 크기와 실행 시간은 다릅니다. 단계 버튼의 시간은 기존 플레이 기록에서 측정한 누적 시간입니다.</small></p>
+<details><summary>시작부터 보드까지의 측정 범위와 한계</summary>
+<p>기존 플레이 추적에서 확인한 시점과 별도 녹화의 계산 구간을 연결해 읽는 도구입니다. 선택한 함수들이 각 단계의 시간을 모두 설명하지는 않습니다. Unity가 호출하는 시각, 대기, 리소스와 화면 출력은 재현하지 않습니다.</p>
+<pre id="notes" style="height:auto"></pre></details>
+</main>
+<script>
+(async()=>{
+const decode=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const stream=new Blob([decode(/*PAYLOAD*/)]).stream().pipeThrough(new DecompressionStream("gzip"));
+const {data,files,functions,sources,binaries}=await new Response(stream).json();
+const $=id=>document.getElementById(id);
+const map={
+  opening:{opening:"GoalUpdate Dialogue DialogueRestart GameOver Advance PlayerStart Starter MenuAwake GoalStart",submit:"GoalUpdate Dialogue",element:"Dialogue",skip:"Dialogue",starter:"Starter PlayerStart",channels:"field",copy:"copy",scan:"scan"},
+  trackmania:{separation:"overlap",dot:"plane triangle",plane:"plane triangle",face:"triangle",afterContactsHeader:"afterContactsHeader",afterContactsEntry:"afterContactsEntry",takeVectors:"takeVectors"},
+  helltaker:{input:"Update",moveResult:"AttemptMove OnCantMove",spike:"Spike",minusWill:"MinusWill",charge:"Spiked MoveNext MinusWill",waiterResume:"MoveNext MinusWill",spiked:"Spiked MinusWill",advance:"Advance"}
+};
+const games={opening:"헬테이커 · 퍼즐 진입",trackmania:"트랙매니아 · A01",helltaker:"헬테이커 · 퍼즐 턴"};
+function options(id,list){$(id).replaceChildren(...list.map(x=>new Option(id==="game"?games[x]:x,x)))}
+const metrics=s=>"명령 "+s.ops.toLocaleString()+"  ·  메모리 "+s.memory+"  ·  분기·루프 "+s.branch+"  ·  호출 "+s.calls+"  ·  실수 연산·비교 "+s.float;
+function start(f){options("fn",Object.keys(map[$("game").value]));if(f)$("fn").value=f;choose()}
+function choose(){options("target",map[$("game").value][$("fn").value].split(" "));show()}
+function show(){
+  const key=$("target").value,g=data.cases[key],list=Object.keys(g.modules);
+  if(g.asm)list.push("x86");
+  options("right",list);
+  $("right").value=list.find(x=>x==="groupValues"||x.startsWith("tier2"))??list[0];
+  $("hint").textContent=g.recording?g.recording+" · "+g.trips+"건  /  녹화 기반 재컴파일. "+(key==="copy"?"두 코드 페이지의 관측 경로를 별도 컴파일했습니다.":"오른쪽 목록에서 같은 이름의 직접 대조군도 볼 수 있습니다."):
+    (g.token?"Mono 메서드 "+g.token:"PE32 구간 0x"+Number(g.base).toString(16))+" · "+g.instructions+"개 네이티브 명령, "+g.entries.length+"개 진입점 후보. 별도 컴파일한 관련 코드입니다. "+(["skip","element"].includes($("fn").value)?"직렬화 해석용 헬퍼는 직접 대응하는 JIT 함수가 없습니다.":"");
+  if(g.ratio){
+    const ns=k=>g.timing.find(t=>t.mode===k).median.toFixed(1);
+    $("hint").textContent+="  호출 구간 대조군 "+ns(key)+" ns · Pulmu "+ns(key==="field"?"groupValues":"tier2")+" ns · "+g.ratio.median.toFixed(2)+"배";
+  }
+  drawLeft();drawRight()
+}
+function drawLeft(){
+  const game=$("game").value,f=functions[game+"."+$("fn").value],i=$("left").selectedIndex;
+  $("l").textContent=[f.source,f.compiled,sources[game],files[game+"-direct"]][i];
+  $("lm").textContent=metrics(i>=2?data.cases[game].modules.direct.stats:f.stats)
+}
+function drawRight(){
+  const k=$("target").value,g=data.cases[k],v=$("right").value,m=g.modules[v];
+  $("label").textContent=!m?"네이티브":k===v?"직접 대조군":"Pulmu";
+  $("r").textContent=m?files[m.file].replace(/^ {32,}/gm,"                                "):g.asm;$("r").scrollTo(0,0);
+  $("rm").textContent=m?m.bytes.toLocaleString()+" B · "+metrics(m.stats):g.instructions+"개 네이티브 명령";
+  for(const link of [$("download"),$("binary")])if(link.href)URL.revokeObjectURL(link.href);
+  $("download").href=URL.createObjectURL(new Blob([m?files[m.file]:g.asm],{type:"text/plain"}));
+  $("download").textContent=m?"WAT":"ASM";$("download").download=m?m.file+".wat":k+".asm";
+  $("binary").hidden=!m;
+  if(m){
+    $("binary").href=URL.createObjectURL(new Blob([decode(binaries[m.file])],{type:"application/wasm"}));
+    $("binary").download=m.file+".wasm";
+  }
+  pos=0;
+}
+let pos=0;
+function find(){
+ const q=$("query").value,r=$("r"),t=r.textContent;if(!q)return;
+ let n=t.indexOf(q,pos);if(n<0)n=t.indexOf(q);if(n<0){$("find").textContent="일치 없음";return}
+ $("find").textContent="다음 일치";const m=document.createElement("mark");m.textContent=q;
+ r.replaceChildren(t.slice(0,n),m,t.slice(n+q.length));pos=n+q.length;m.scrollIntoView({block:"center",inline:"nearest"})
+}
+$("game").onchange=()=>start();$("fn").onchange=choose;$("target").onchange=show;$("right").onchange=drawRight;$("left").onchange=drawLeft;
+$("find").onclick=find;$("query").oninput=()=>{pos=0;$("find").textContent="다음 일치"};$("query").onkeydown=e=>{if(e.key==="Enter")find()};
+data.stages.forEach(([stage,ms,delta,n,cpu],i)=>{
+ const b=document.createElement("button");
+ b.innerHTML=["첫 프레임","입력 대기","첫 대화","첫 퍼즐"][i]+"<strong>"+(ms/1000).toFixed(2)+" s</strong>구간 "+(delta/1000).toFixed(2)+" s · 메인 CPU "+(cpu/1000).toFixed(2)+" s";
+ b.onclick=()=>{$("game").value="opening";start(["copy","opening","submit","starter"][i])};$("stages").append(b)
+});
+$("notes").textContent="기본 선택 경로   "+data.route.join(" → ")+" → 장면 1 요청\n\n진입점    이미지    표본 수    추정 비용 비중\n"+data.top.map(([pc,img,n,p])=>[pc,img,n,p.toFixed(2)+"%"].join("    ")).join("\n");
+options("game",Object.keys(map));start("channels");
+})().catch(e=>{document.getElementById("hint").textContent=e.message;throw e});
+</script></html>
