@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: MIT
+import test from "node:test";
+import assert from "node:assert/strict";
+import {audit,installations,observedBlocks,promotionStage,traffic} from "./audit-tier1.mjs";
+
+const common={thread:"one",tier:"tier1",image:"program",calls:10,retired:60};
+test("tail excludes the most expensive entries of both tiers before classifying",()=>{
+  const rows=Array.from({length:100},(_,i)=>({...common,pc:String(i),samples:10,
+    estimatedMs:i+10,tier:i%3?"tier2":"tier1"}));
+  const other=[{...common,pc:"0",tier:"tier2",estimatedMs:1,samples:2},
+    {...common,pc:"200",estimatedMs:3,samples:1}];
+  const {after100}=audit({entries:other.concat(rows)});
+  assert.equal(after100.entries,2);
+  assert.equal(after100.percent,75);
+  assert.equal(after100.tier1,1);
+  assert.equal(after100.lengths[0].key,"<8");
+  assert.equal(after100.promotions,undefined);
+});
+
+test("a shared PC preserves clock correction and separate nomination histories",()=>{
+  const binding=(instance,ns,samples,edges,extra={})=>({...common,pc:"7",instance,bodyId:instance,
+    calls:samples*20,retired:samples*120,timing:{ns,samples},frameInputs:4,frameOutputs:5,
+    promotion:{edges,eligible:1,self:0,run:Math.min(8,edges),pairs:edges>=8?1:0,...extra}});
+  const start={session:"id",capturedMs:1,promotions:[binding(2,100,1,5)]};
+  const end={session:"id",capturedMs:2,promotions:[
+    binding(2,105,2,8,{merged:1}),binding(5,25,1,2),binding(6,50,1,11,{run:5,pairs:0})]};
+  const costs={fromMs:1,toMs:2,entries:[{...common,pc:"7",calls:60,retired:360,
+    estimatedMs:50,samples:3,sampledNs:80}],totals:[{...common,clockNs:10}]};
+  const parts=installations(costs,{start,end});
+  assert.deepEqual(parts.map(e=>[e.stage,e.driveEdges,e.drivePairs,e.calls]),[
+    ["merged",3,1,20],["fewEdges",2,0,20],["dispersed",11,0,20]]);
+  assert.equal(parts[0].estimatedMs,0);
+  assert.equal(parts[1].estimatedMs,15/55*50);
+  const {all}=audit(costs,{start,end});
+  assert.equal(all.layout.slots,540);
+  assert.equal(all.promotions.reduce((s,r)=>s+r.ms,0),all.ms);
+  assert.throws(()=>installations(costs,{start,end:{...end,session:"wrong"}}),/snapshots/);
+  assert.throws(()=>installations(costs,{start,end:{...end,promotions:[]}}),/samples/);
+  end.promotions[0].promotion.edges=4;
+  assert.throws(()=>installations(costs,{start,end}),/evidence/);
+});
+
+test("incoming handoffs do not imply an outgoing nomination",()=>{
+  const stage=(extra,cache)=>promotionStage({promotion:{eligible:1,edges:8,self:0,...extra},cache});
+  assert.equal(stage({incoming:2,edges:6}),"fewEdges");
+  assert.equal(stage({incoming:2,edges:0}),"noEdges");
+  assert.equal(stage({self:8}),"self");
+  assert.equal(stage({passPrice:2,pairs:1,considered:2}),"passPrice");
+  assert.equal(stage({pathJob:1,late:1,merged:1}),"merged");
+  assert.equal(stage({eligible:0},"fallback"),"fallback");
+  assert.equal(stage({callJob:1,promoted:1}),"promoted");
+  assert.equal(stage({pathJob:3,spineEarlyCycle:3}),"spineEarlyCycle");
+  assert.equal(stage({pathJob:3,spineEarlyCycle:2,spineLowWeight:1}),"multipleStops");
+});
+
+test("one advice record per block is weighted by interval visits across pages",()=>{
+  const row={thread:"one",bodyId:2,pc:"8320",blockCounts:[[20,3,800,-1,0x343]]};
+  const costs={blocks:[{thread:"one",body:2,pc:"8212",visits:10,size:3},
+    {thread:"two",body:2,pc:"8212",visits:19,size:3}]};
+  assert.deepEqual(observedBlocks(costs,{end:{promotions:[row]}}),{
+    blocks:1,visits:10,steps:30,checks:30,writers:10,branches:0,cycles:10,mixed:{address:10}});
+  assert.throws(()=>observedBlocks(costs,{end:{promotions:[row,row]}}),/Duplicate/);
+});
+
+test("aggregate transfer counters exclude high water marks",()=>{
+  const worker=(thread,n)=>({thread,transfers:{load4:n,maxTrips:65}});
+  assert.deepEqual(traffic({threads:[worker(1,34)]},
+    {threads:[worker(1,56),worker(2,90)]}),{load4:112});
+});
