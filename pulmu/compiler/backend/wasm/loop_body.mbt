@@ -168,8 +168,16 @@ fn Code::loop_spans(
     } else {
       -1
     }
+    // A grouped loop reserves one extra local per span. A hit stays on
+    // this page, so adding the translation delta also handles a change
+    // in the low twelve bits without depending on the previous pointer.
+    let bias = if interval >= 0 && snapshot is Some(s) && s.active >= 0 {
+      s.pages + 2 * spans.length() + i
+    } else {
+      -1
+    }
     if interval >= 0 {
-      c.span_hit(interval, pointer)
+      c.span_hit(interval, pointer, bias)
     }
     let depth = fail + (interval >= 0).to_int()
     if snapshot is Some(s) {
@@ -264,6 +272,12 @@ fn Code::loop_spans(
         )
       if cached {
         c.loop_sample(s, i, i + 1, fail=depth)
+      }
+      if bias >= 0 {
+        c.get(pointer)
+        c.get(MOVE_ADDRESS)
+        c.op(0x7d)
+        c.set(bias)
       }
       c.span_interval(interval, pointer, width, leaf)
       if !cached {

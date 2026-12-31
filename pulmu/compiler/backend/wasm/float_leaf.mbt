@@ -516,9 +516,10 @@ fn Code::float_leaf(
     c.lit(0UL)
     c.set(homes.count)
   }
-  // Frozen operands survive the preparation of the next trip,
-  // including a failed guard after a partial output calculation.
-  let seed = homes.active + 2 + 2 * n
+  // The page cache holds two bounds per span and, for groups, a
+  // translation delta after them. Frozen operands must survive the
+  // next trip even if a guard fails after some outputs are ready.
+  let seed = homes.active + 2 + (if grouped { 3 } else { 2 }) * n
   let batch = if grouped {
     Some(leaf_batch(seed + 8, c.arm_steps.length()))
   } else {

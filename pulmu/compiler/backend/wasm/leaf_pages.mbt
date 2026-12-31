@@ -118,18 +118,29 @@ fn interval_reader(plan : @optimize.FloatLeaf, i : Int32) -> Bool {
 /// proves containment and disjointness, not stability of the data.
 /// The mapping reader, physical stripe and page remain live only
 /// inside this loop. Rebuild the pointer at the new page offset.
-fn Code::span_hit(c : Code, cache : Int32, pointer : Int32) -> Unit {
+fn Code::span_hit(
+  c : Code,
+  cache : Int32,
+  pointer : Int32,
+  bias : Int32,
+) -> Unit {
   c.get(MOVE_ADDRESS)
   c.get(cache)
   c.op(0x7d)
   c.get(cache + 1)
   c.raw(b"\x58\x04\x40")
-  c.get(pointer)
-  c.lit(0xfffffffffffff000UL)
-  c.op(0x83)
-  c.get(MOVE_ADDRESS)
-  c.lit(4095UL)
-  c.raw(b"\x83\x84")
+  if bias >= 0 {
+    c.get(MOVE_ADDRESS)
+    c.get(bias)
+    c.op(0x7c)
+  } else {
+    c.get(pointer)
+    c.lit(0xfffffffffffff000UL)
+    c.op(0x83)
+    c.get(MOVE_ADDRESS)
+    c.lit(4095UL)
+    c.raw(b"\x83\x84")
+  }
   c.set(pointer)
   c.op(0x05)
 }
