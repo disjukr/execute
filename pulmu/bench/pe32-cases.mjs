@@ -12,6 +12,10 @@ const programs={
   nested:"l: 52 50 e8 ^fn 01c2 49 75 @l eb @l fn: 55 8bec 53 8b4508 8b5d0c 0fafc3 01d8 5b 5d c20800",
   stack:"l: 890424 f6c101 74 @even 89442404 03442404 eb @next even: 89542404 03442404 next: 01542408 8b542408 330424 49 75 @l",
   locals:"l: 8945fc 0355fc 8955f8 f6c102 74 @even 3345f8 8945f4 0355f4 eb @next even: 8b45fc 8b55f8 29c2 next: 49 75 @l",
+  // Byte streams, backward dwords, and repeating a 17-byte physical pattern.
+  movsb:"l: be00006000 bf00086000 b900080000 f3a4 eb @l",
+  backward:"fd l: befc076000 bffc0f6000 b900020000 f3a5 eb @l",
+  overlap:"l: be00006000 bf11006000 b900080000 f3a4 eb @l",
   // A fixed record, walking source and destination, and narrow operands.
   struct:"l: 8b03 035304 334308 89430c f6c101 74 @even 8b5308 03530c 895310 eb @next even: 8b5304 035310 895308 next: 8913 49 75 @l",
   pointer:"l: 8b06 335604 034608 8917 894704 83c60c 83c708 81fe00046000 72 @next be00006000 bf00086000 next: 49 75 @l",
