@@ -37,9 +37,10 @@ function show(){
   const key=$("target").value,g=data.cases[key],list=Object.keys(g.modules);
   if(g.asm)list.push("x86");
   options("right",list);
-  $("right").value=list.find(x=>x==="groupValues"||x.startsWith("tier2"))??list[0];
+  $("right").value=list.includes("auto")?"auto":list.find(x=>x==="groupValues"||x.startsWith("tier2"))??list[0];
   $("hint").textContent=g.recording?g.recording+" · "+g.trips+"건  /  녹화 기반 재컴파일. "+(key==="copy"?"두 코드 페이지의 관측 경로를 별도 컴파일했습니다.":"오른쪽 목록에서 같은 이름의 직접 대조군도 볼 수 있습니다."):
     (g.token?"Mono 메서드 "+g.token:"PE32 구간 0x"+Number(g.base).toString(16))+" · "+g.instructions+"개 네이티브 명령, "+g.entries.length+"개 진입점 후보. 별도 컴파일한 관련 코드입니다. "+(["skip","element"].includes($("fn").value)?"직렬화 해석용 헬퍼는 직접 대응하는 JIT 함수가 없습니다.":"");
+  if(g.pass)$("hint").textContent+="  auto는 "+g.pass+" 적용, tier2는 자동 선택을 끈 비교 본문, fixed는 녹화 경로로 제한한 본문입니다.";
   if(g.ratio){
     const ns=k=>g.timing.find(t=>t.mode===k).median.toFixed(1);
     $("hint").textContent+="  호출 구간 대조군 "+ns(key)+" ns · Pulmu "+ns(key==="field"?"groupValues":"tier2")+" ns · "+g.ratio.median.toFixed(2)+"배";

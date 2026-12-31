@@ -11,6 +11,21 @@ const path=f=>join(root,f);
 const read=f=>readFileSync(path(f),"utf8");
 const data=JSON.parse(read("manifest.json"));
 const {cases}=data;
+if(process.argv.includes("--auto")){
+  const audit=JSON.parse(readFileSync("build/a01-auto-exclusive.json"));
+  assert.equal(audit.compiler,data.compiler);
+  for(const {name,timed} of audit.rows){
+    const group=cases[name];
+    assert.equal(group.modules.tier2.sha256,timed.tier2.sha256);
+    const {bytes,sha256,selection}=timed.candidate.tier2;
+    const file=name+"-auto";
+    const wasm=readFileSync("build/a01-auto-exclusive-"+name+".wasm");
+    assert.equal(createHash("sha256").update(wasm).digest("hex"),sha256);
+    writeFileSync(path(file+".wasm"),wasm);
+    group.modules.auto={file,bytes,sha256};
+    group.pass=selection?.applied;
+  }
+}
 const files={},binaries={};
 function stats(wat){
   const ops=wat.split(/\r?\n/).map(s=>s.trim().split(/[\s)]/)[0]).filter(s=>/^[a-z]/.test(s));
