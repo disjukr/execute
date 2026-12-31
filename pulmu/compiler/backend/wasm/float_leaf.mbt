@@ -91,9 +91,13 @@ fn Code::leaf_inputs(
     c.op(0x7d)
     c.lit(width)
     c.op(0x56)
+    // A normal input needs just the unsigned interval check. On a
+    // miss both signed zeros have a zero low word after masking.
+    c.raw(b"\x04\x40")
     c.get(TARGET)
-    c.raw(b"\x50\x45\x71")
-    c.trip_abort(TRIP_MAGNITUDE, depth)
+    c.op(0xa7)
+    c.trip_abort(TRIP_MAGNITUDE, depth + 1)
+    c.op(0x0b)
   }
 }
 

@@ -2,7 +2,7 @@
 // Separate diagnostic replay of the speculative PE32 graph. No probe
 // code is used in the timed module or installed in a guest process.
 import {assemble,cycleBinder,directMemory} from "./cycle.mjs";
-import {disassemble} from "./costs.mjs";
+import {binary32Check,disassemble} from "./costs.mjs";
 import {sameState} from "./replay.mjs";
 
 function instrument(wasm) {
@@ -56,8 +56,7 @@ function instrument(wasm) {
       return mark("bounds")+"\n"+line;
     // The leaf tests a nonzero magnitude against an inclusive
     // unsigned interval. Keep these separate from pointer bounds.
-    if(line==="i64.gt_u" && lines[i-2]==="i64.sub" && lines[i+2]==="i64.eqz" &&
-        lines[i+3]==="i32.eqz" && lines[i+4]==="i32.and")
+    if(binary32Check(lines,i)==="f32LeafInputs")
       return mark("magnitudes")+"\n"+line;
     if(line==="f64.ne" && lines[i-1]==="f64.reinterpret_i64")
       return mark("conversions")+"\n"+line;
