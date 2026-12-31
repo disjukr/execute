@@ -98,6 +98,9 @@ struct fixed_state {
     D3DMATRIX texture_matrix[8];
 };
 #define MAX_STREAMS (D3D9_RUNTIME ? 16 : 1)
+/* Keep the ownership check short even with several thousand live meshes.
+ * The full i386 runtime spends 16 KiB per device on the bucket heads. */
+#define BUFFER_BUCKET_BITS (D3D9_RUNTIME ? 12 : 8)
 struct vertex_stream {
     struct fixture_buffer *buffer;
     UINT offset,stride;
@@ -158,7 +161,7 @@ struct fixture_device {
     struct vertex_stream streams[MAX_STREAMS];
     UINT external_buffers;
     UINT buffer_bytes;
-    struct fixture_buffer *indices,*buffers[256];
+    struct fixture_buffer *indices,*buffers[1u<<BUFFER_BUCKET_BITS];
 };
 static void retire_fixed(struct fixture_device *dev,struct fixed_binding *b)
 {
@@ -601,7 +604,7 @@ static HRESULT WINAPI index_GetDesc(IDirect3DIndexBuffer9 *iface,D3DINDEXBUFFER_
 static struct fixture_buffer **buffer_bucket(struct fixture_device *device,const void *iface)
 {
     UINT hash=(UINT)((UINT_PTR)iface>>4)*0x9e3779b9u;
-    return &device->buffers[hash>>24];
+    return &device->buffers[hash>>(32-BUFFER_BUCKET_BITS)];
 }
 
 static HRESULT create_buffer(struct fixture_device *device,UINT size,DWORD usage,D3DPOOL pool,enum fixture_buffer_kind kind,

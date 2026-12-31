@@ -1,6 +1,7 @@
 #define COBJMACROS
 #include <windows.h>
 #include <d3d9.h>
+#include "d3d9-buffer-probe.h"
 
 static WORD control_word(void)
 {
@@ -160,6 +161,7 @@ static void check_device(IDirect3D9 *api,HWND window,DWORD flags,WORD expected)
     if (!(flags&D3DCREATE_FPU_PRESERVE)) {
         check_offscreen(api,device);
         check_mips(device);
+        check_d3d9_buffer_identity(device);
         check_residency(device,pp);
     }
     if (IDirect3DDevice9_Release(device)) ExitProcess(15);
