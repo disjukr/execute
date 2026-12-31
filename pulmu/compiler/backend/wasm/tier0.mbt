@@ -288,9 +288,18 @@ fn Code::t_target32(c : Code, slot : Int32, slow : Int32) -> Unit {
 /// either register changes, even for an unsigned 65535-byte cleanup.
 fn Code::t_stack32(c : Code, op : Int32, slow : Int32) -> Unit {
   let pop = op is (@tape.RETURN32 | @tape.POP32)
-  if op == @tape.CALL32 || op == @tape.PUSH_IP32 {
+  let call = op is (@tape.CALL32 | @tape.PUSH_IP32 | @tape.CALL_MEM32)
+  // A memory source can itself use ESP or alias the destination.
+  // Read it before any target validation or stack adjustment.
+  if op is (@tape.PUSH_MEM32 | @tape.CALL_MEM32) {
+    c.t_address()
+    c.t_access(false, slow, stack=true, dword=true)
+  }
+  if call {
     if op == @tape.CALL32 {
       c.t_operand(1)
+    } else if op == @tape.CALL_MEM32 {
+      c.get(T_DATA)
     } else {
       c.t_get(8)
       c.raw(b"\xa7\xad")
@@ -298,6 +307,9 @@ fn Code::t_stack32(c : Code, op : Int32, slow : Int32) -> Unit {
     c.set(T_TARGET)
     c.t_target32(T_TARGET, slow)
     c.get(T_NEXT)
+    c.set(T_DATA)
+  } else if op == @tape.PUSH_IMM32 {
+    c.t_operand(1)
     c.set(T_DATA)
   } else if op == @tape.PUSH32 {
     c.t_get(8)
@@ -329,7 +341,7 @@ fn Code::t_stack32(c : Code, op : Int32, slow : Int32) -> Unit {
     c.t_slot(8)
     c.get(T_DATA)
     c.mem(0x37, 3, 0)
-  } else if op == @tape.CALL32 || op == @tape.PUSH_IP32 {
+  } else if call {
     c.get(T_TARGET)
     c.set(T_NEXT)
   }
@@ -476,7 +488,21 @@ fn Code::t_action(c : Code, op : Int32, slow : Int32) -> Unit {
       c.set(T_DATA)
       c.t_access(true, slow)
     }
+    @tape.INDIRECT32 => {
+      c.t_get(8)
+      c.raw(b"\xa7\xad")
+      c.set(T_NEXT)
+    }
+    @tape.INDIRECT_MEM32 => {
+      c.t_address()
+      c.t_access(false, slow, stack=true, dword=true)
+      c.get(T_DATA)
+      c.set(T_NEXT)
+    }
     @tape.CALL32
+    | @tape.CALL_MEM32
+    | @tape.PUSH_IMM32
+    | @tape.PUSH_MEM32
     | @tape.PUSH_IP32
     | @tape.RETURN32
     | @tape.PUSH32

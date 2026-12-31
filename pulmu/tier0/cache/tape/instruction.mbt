@@ -137,7 +137,22 @@ pub const PUSH32 = 42
 pub const POP32 = 43
 
 ///|
-pub const COUNT = 44
+pub const PUSH_IMM32 = 44
+
+///|
+pub const PUSH_MEM32 = 45
+
+///|
+pub const INDIRECT32 = 46
+
+///|
+pub const INDIRECT_MEM32 = 47
+
+///|
+pub const CALL_MEM32 = 48
+
+///|
+pub const COUNT = 49
 
 ///|
 /// Integer detail bits. The low three select the calculation independently

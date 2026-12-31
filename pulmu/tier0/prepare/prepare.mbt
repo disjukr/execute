@@ -437,8 +437,38 @@ pub fn encode(
       )
     Ret(delta) if ins.bits == 32 =>
       (@tape.encode(@tape.RETURN32, n), (delta + 4).to_uint64(), 0UL)
-    Indirect(Reg(i), true) if ins.bits == 32 =>
-      (@tape.encode(@tape.PUSH_IP32, n, a=i), 0UL, 0UL)
+    Indirect(Reg(i), call) if ins.bits == 32 =>
+      (
+        @tape.encode(
+          if call {
+            @tape.PUSH_IP32
+          } else {
+            @tape.INDIRECT32
+          },
+          n,
+          a=i,
+        ),
+        0UL,
+        0UL,
+      )
+    Indirect(Mem(a), call) if ins.bits == 32 && prepared_address(a) =>
+      (
+        @tape.encode(
+          if call {
+            @tape.CALL_MEM32
+          } else {
+            @tape.INDIRECT_MEM32
+          },
+          n,
+          mode=mode(a),
+        ),
+        bias(a, next),
+        0UL,
+      )
+    Push(Imm(x)) if ins.bits == 32 =>
+      (@tape.encode(@tape.PUSH_IMM32, n), x & 0xffffffffUL, 0UL)
+    Push(Mem(a)) if ins.bits == 32 && prepared_address(a) =>
+      (@tape.encode(@tape.PUSH_MEM32, n, mode=mode(a)), bias(a, next), 0UL)
     Push(Reg(i)) if ins.bits == 32 =>
       (@tape.encode(@tape.PUSH32, n, a=i), 0UL, 0UL)
     Pop(Reg(i)) if ins.bits == 32 =>

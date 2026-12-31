@@ -448,6 +448,7 @@ fn Block::extra_work(self : Block) -> Int32 {
         continue i + n * 3
       }
       @tape.HANDLER => extra += 6
+      @tape.PUSH_MEM32 | @tape.CALL_MEM32 => extra += 2
       @tape.ALU | @tape.TEST_REG | @tape.FIELD | @tape.SHIFT | @tape.PRODUCT =>
         extra += 2
       @tape.FLOAT | @tape.FLOAT4 | @tape.COMPARE_FLOAT => extra += 4
@@ -457,6 +458,8 @@ fn Block::extra_work(self : Block) -> Int32 {
       | @tape.CALL32
       | @tape.RETURN32
       | @tape.PUSH_IP32
+      | @tape.PUSH_IMM32
+      | @tape.INDIRECT_MEM32
       | @tape.PUSH32
       | @tape.POP32
       | @tape.CALL
