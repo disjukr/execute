@@ -63,6 +63,91 @@ fn SingleExpression::owns_top(plan : SingleExpression, depth : Int32) -> Bool {
 }
 
 ///|
+/// Use the exact groups that the emitter will commit. Every stage,
+/// including a partial exit after a store, is relative to this header.
+fn float_sites(
+  block : @cfg.Block,
+  body : Array[Fragment],
+  evidence : Map[UInt64, Int32]?,
+  sites : Map[Int32, FloatSite],
+  incoming : Int32,
+  defer_tags : Bool,
+) -> (Int32, Int32)? {
+  let mut height = incoming
+  let mut shifts = 0
+  let mut end = 0
+  for i, part in body {
+    if i < end {
+      continue
+    }
+    if block.steps[part.start].x87 is Some(_) &&
+      single_x87(
+        block.steps,
+        body,
+        i,
+        x87=evidence,
+        comparison_tail=true,
+        fixed_cells=true,
+      )
+      is Some((until, plan)) {
+      // Self loops can have a separate invariant preheader and a
+      // store cycle. Do not bypass either representation here.
+      guard !block.successors.contains(block.pc) else { return None }
+      guard !defer_tags || plan.owns_top(height) else { return None }
+      sites[i] = { height, until, plan, }
+      let delta = plan.stages[plan.stages.length() - 1].height
+      height = (height + delta) & 7
+      shifts += ((delta & 7) != 0).to_int()
+      end = until
+    } else {
+      guard !touches_cells(part.step, defer_tags) else { return None }
+      for k in part.start..<part.end {
+        // An unsupported x87 group might be consumed by a masked
+        // helper later. Only planned groups can observe this stack.
+        guard block.steps[k].x87 is None &&
+          !touches_cells(block.steps[k], defer_tags) else {
+          return None
+        }
+      }
+    }
+  }
+
+  Some((height, shifts))
+}
+
+///|
+/// In a baseline, any public label can start with an unrelated stack.
+/// Require each block to own all its pushes and to leave no additional
+/// value at a link. Earlier exits use the existing rotation and tag
+/// recovery. An unplanned MMX, state save or tag observer rejects the
+/// whole layout, even on an otherwise integer-only arm.
+pub fn baseline_frame32(
+  blocks : Array[@cfg.Block],
+  fragments : (Int32) -> Array[Fragment],
+  evidence : Map[UInt64, Int32]?,
+) -> Array[Map[Int32, FloatSite]]? {
+  let sites = Array::makei(blocks.length(), _ => Map([]))
+  let mut any = false
+  for b, block in blocks {
+    if block.steps.any(s => s.x87 is Some(_)) {
+      guard !block.successors.contains(block.pc) &&
+        float_sites(block, fragments(b), evidence, sites[b], 0, true)
+        is Some((0, _)) else {
+        return None
+      }
+      any = any || !sites[b].is_empty()
+    } else if block.steps.any(s => touches_cells(s, true)) {
+      return None
+    }
+  }
+  if any {
+    Some(sites)
+  } else {
+    None
+  }
+}
+
+///|
 /// Solve the congruence on each incoming edge, including checked RETs,
 /// independently requested entries and backedges. A disagreement means
 /// this region needs an edge shuffle, which we do not speculate on.
@@ -90,45 +175,18 @@ fn RegionGraph::float_frame(
       }
     }
     guard entry[b] >= 0 else { return None }
-    let block = blocks[b]
-    let body = parts[b]
-    let mut height = entry[b]
-    let mut end = 0
-    for i, part in body {
-      if i < end {
-        continue
-      }
-      if block.steps[part.start].x87 is Some(_) &&
-        single_x87(
-          block.steps,
-          body,
-          i,
-          x87=evidence,
-          comparison_tail=true,
-          fixed_cells=true,
-        )
-        is Some((until, plan)) {
-        // Self loops can have a separate invariant preheader and a
-        // store cycle. Do not bypass either representation here.
-        guard !block.successors.contains(block.pc) else { return None }
-        guard !defer_tags || plan.owns_top(height) else { return None }
-        sites[b][i] = { height, until, plan, }
-        let delta = plan.stages[plan.stages.length() - 1].height
-        height = (height + delta) & 7
-        shifts += ((delta & 7) != 0).to_int()
-        end = until
-      } else {
-        guard !touches_cells(part.step, defer_tags) else { return None }
-        for k in part.start..<part.end {
-          // An unsupported x87 group might be consumed by a masked
-          // helper later. Only planned groups can observe this stack.
-          guard block.steps[k].x87 is None &&
-            !touches_cells(block.steps[k], defer_tags) else {
-            return None
-          }
-        }
-      }
+    guard float_sites(
+        blocks[b],
+        parts[b],
+        evidence,
+        sites[b],
+        entry[b],
+        defer_tags,
+      )
+      is Some((height, changes)) else {
+      return None
     }
+    shifts += changes
     out[b] = height
   }
   guard shifts > 0 else { return None }

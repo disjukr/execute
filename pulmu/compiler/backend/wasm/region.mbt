@@ -1852,22 +1852,6 @@ pub fn emit(
   let mut single_groups = 0
   let mut single_steps = 0
   let mut single_reads = 0
-  let baseline_x87 = pe32 &&
-    !optimize &&
-    !traced &&
-    short_access &&
-    call_group is None &&
-    parameters == 0 &&
-    !mapped &&
-    series is None &&
-    !batch &&
-    blocks.any(dense_x87)
-  let prove_single = optimize || baseline_x87
-  let check_counts = if prove_single && measure is Some(_) {
-    Some(FixedArray::make(5, 0))
-  } else {
-    None
-  }
   let mut pointer_loops = 0
   let mut mixed_blocks = 0
   let mut mixed_stack = 0
@@ -1940,12 +1924,64 @@ pub fn emit(
   let mut failed_guards = 0
   let mut avoided_paths = 0
   // Integer loops need neither a recovery mask nor ST inputs.
+  let pe32_float = pe32 &&
+    !optimize &&
+    !traced &&
+    short_access &&
+    call_group is None &&
+    parameters == 0 &&
+    !mapped &&
+    series is None &&
+    !batch &&
+    blocks.any(b => b.steps.length() >= 4 && b.steps.any(s => s.x87 is Some(_)))
+  // Share the baseline fragments between the layout proof and lowering.
+  // The persistent memo is not present for every compilation.
+  let float_parts : Map[Int32, Array[@optimize.Fragment]]? = if pe32_float &&
+    plans is None {
+    Some(Map([]))
+  } else {
+    None
+  }
   let cells = match region {
     Some(plan) => plan.cells
+    None if float_parts is Some(cached) =>
+      @optimize.baseline_frame32(
+        blocks,
+        i => {
+          let body = if reuse is Some((memo, facts)) {
+            memo.baseline(facts[i], group_reads~, group_stores~)
+          } else {
+            @optimize.baseline(blocks[i].steps, group_reads~, group_stores~)
+          }
+          cached[i] = body
+          body
+        },
+        x87,
+      )
     None => None
   }
+  let baseline_x87 = pe32_float && (cells is Some(_) || blocks.any(dense_x87))
+  let prove_single = optimize || baseline_x87
+  let check_counts = if prove_single && measure is Some(_) {
+    Some(FixedArray::make(5, 0))
+  } else {
+    None
+  }
+
   if cells is Some(_) {
-    c.cells = Some({ height: 0, inputs: 0, written: 0UL, defer_tags, })
+    if baseline_x87 && c.sparse is Some(sparse) {
+      // A deferred binary32 and its tag are local until recovery.
+      for slot in @ir.ST..<(@ir.ST + 16) {
+        sparse[slot] = FRAME_WRITE_LIMIT + 1
+      }
+    }
+    c.cells = Some({
+      height: 0,
+      inputs: 0,
+      written: 0UL,
+      defer_tags: baseline_x87 || defer_tags,
+      shifted: false,
+    })
   }
   let float_states = if traced &&
     blocks.any(b => b.steps.any(s => s.x87 is Some(_))) {
@@ -2408,6 +2444,8 @@ pub fn emit(
       }
       let parts = if plans is Some(flow) {
         flow[index].parts
+      } else if float_parts is Some(cached) && cached.get(index) is Some(body) {
+        body
       } else if reuse is Some((memo, facts)) {
         memo.baseline(facts[index], group_reads~, group_stores~)
       } else {
@@ -2543,7 +2581,7 @@ pub fn emit(
         series is None &&
         parameters == 0 &&
         combined is None &&
-        sites is None &&
+        !(sites is Some(groups) && !groups.is_empty()) &&
         !cycle &&
         motion is None &&
         search is None &&

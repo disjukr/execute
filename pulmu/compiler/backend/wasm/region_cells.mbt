@@ -9,6 +9,7 @@ priv struct Cells {
   mut height : Int32
   mut inputs : Int32
   mut written : UInt64
+  mut shifted : Bool
   defer_tags : Bool
 }
 
@@ -36,6 +37,7 @@ fn Code::commit_cells(
   let writes = words | (full << 1)
   homes.written = homes.written | writes
   let shift = (delta & 7) != 0
+  homes.shifted = homes.shifted || shift
   let clear = if shift { full | CELL_SHIFT } else { full }
   let set = if shift {
     writes | (((homes.height + delta) & 7).to_uint64() << 4)
@@ -89,6 +91,9 @@ fn Code::save_cells(c : Code, homes : Cells) -> Unit {
       c.used[slot] = false
       c.used[slot + 1] = false
     }
+  }
+  if !homes.shifted {
+    return
   }
   // The frequent balanced exit needs no shuffle. For a cut between
   // pushes and pops, read all eight pairs before overwriting any of

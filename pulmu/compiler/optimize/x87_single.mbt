@@ -519,7 +519,9 @@ pub fn single_x87(
   // An isolated operation still publishes its own C1 or comparison.
   // FLDPI and the other extended constants need their special
   // WriteConstant stage, even when an isolated load is otherwise safe.
-  if last.count == 1 && (!fixed_cells || constant is Some(_)) {
+  // Splitting a profiled FLD from its arithmetic would start the
+  // next group without the evidence for the wider control word.
+  if last.count == 1 && (!fixed_cells || wide || constant is Some(_)) {
     guard entry &&
       (start + 1 == steps.length() || steps[start + 1].x87 is None) &&
       single_candidate(steps[start]) else {
