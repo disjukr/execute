@@ -25,6 +25,8 @@
   (import "engine" "beginBody" (func $begin (param i32 i64)))
   (import "engine" "beginWindow" (func $beginWindow (param i32) (result i32)))
   (import "engine" "finishWindow" (func $finishWindow (param i32 i64 i64 i64 i32)))
+  (import "engine" "startGraphs" (func $startGraphs (param i64) (result i64)))
+  (import "engine" "sampleGraph" (func $sampleGraph (param i32 i64 i64) (result i64)))
   (import "engine" "sampleEdge" (func $sample (param i32 i64 i64 i32 i64)))
   (import "engine" "miss" (func $miss (param i64 i64 i64)))
   (import "engine" "mayEnter" (func $mayEnter (param i64) (result i32)))
@@ -105,6 +107,11 @@
   (func (export "releaseMappingLease")
     (call $endLease (i64.const 0)))
 
+  ;; Work sampling is independent of clock instrumentation and edge votes.
+  ;; An unconfigured CPU starts beyond any normal run budget.
+  (global $untilGraph (mut i64) (i64.const -1))
+  (func (export "useRegions") (param $work i64)
+    (global.set $untilGraph (call $startGraphs (local.get $work))))
   (global $tick (mut i32) (i32.const 4093))
   ;; Keep the minimum work for admission and completion identical.
   (global $minWindow i64 (i64.const 8192))
@@ -159,6 +166,7 @@
     (local $left i64) (local $previous i64) (local $mapping i64) (local $n i64)
     (local $limit i32) (local $tick i32) (local $flags i32) (local $slice i64)
     (local $head i64) (local $first i64) (local $own i64) (local $work i64)
+    (local $remaining i64)
     (local $timing i32) (local $visits i32) (local $peer i64) (local $dest i64)
     (if (i64.eqz (local.get $budget)) (then (return (i64.const 0))))
     (if (global.get $trace) (then (call $beginSamples)))
@@ -170,6 +178,7 @@
     (local.set $base (call $links))
     (call $beginLease (local.get $budget))
     (local.set $tick (global.get $tick))
+    (local.set $remaining (global.get $untilGraph))
     (local.set $left (local.get $budget))
     (local.set $previous (local.get $pc))
     (block $done
@@ -293,6 +302,12 @@
                       (i64.eqz (i64.load $guest offset=992 (local.get $frame))))
                   (then (i64.store $guest offset=992 (local.get $frame) (i64.const 1)))))))
           (br_if $done (i64.eqz (local.get $n)))
+          ;; A self-contained loop can end the whole slice in one call.
+          ;; Charge it even without an external edge or a next PC.
+          (if (i64.ge_u (local.get $n) (local.get $remaining))
+            (then (local.set $remaining (call $sampleGraph (local.get $slot)
+              (local.get $pc) (local.get $n))))
+            (else (local.set $remaining (i64.sub (local.get $remaining) (local.get $n)))))
           (br_if $done (i64.eqz (local.tee $left (i64.sub (local.get $left) (local.get $n)))))
           (local.set $previous (local.get $pc))
           (local.set $pc (call $next (local.get $frame) (local.get $epoch)))
@@ -311,6 +326,7 @@
     (global.set $empty (select (local.get $pc) (i64.const -1) (i64.eqz (local.get $n))))
     (call $endLease (i64.sub (local.get $budget) (local.get $left)))
     (global.set $tick (local.get $tick))
+    (global.set $untilGraph (local.get $remaining))
     (i64.sub (local.get $budget) (local.get $left)))
 
   ;; A JS caller without a native prefix can take the same linked

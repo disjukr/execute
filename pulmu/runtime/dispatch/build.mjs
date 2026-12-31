@@ -56,7 +56,7 @@ export function buildPulmuEngine({ inspect = false } = {}) {
       ...Array.from({length:10}, (_, i) => "t" + i),
       "cachedSplit", "enterDecode", "leaveDecode", "decodeSet", "copyDecode", "putDecode", "matchDecode",
       "sharedEpoch", "pollBudget", "selectWarm", "completeWarm", "retryWarm", "miss", "mayEnter",
-      "chargeShort", "resetDispatch", "beginBody", "beginSamples", "beginWindow", "finishWindow"];
+      "startGraphs", "sampleGraph", "chargeShort", "resetDispatch", "beginBody", "beginSamples", "beginWindow", "finishWindow"];
     if (!inspect) internal.push("inspect*", "operand*", "registerPage", "registerEntry",
       "targets", "releaseSlot", "resetTable", "linkBase", "refill", "account", "sampleEdge");
     runCommand(["wasm-opt", "linked.wasm", ...features, ...internal.map(n => "--remove-exports=" + n),

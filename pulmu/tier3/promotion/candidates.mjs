@@ -4,7 +4,7 @@ import { transferCredit } from "../trace/demand.mjs";
 // keeps the exact baseline binding (including its observer) for as long
 // as this code snapshot lives. Never walk a chain of old versions.
 export function pathSource(entry) {
-  return entry?.proposal?.source ?? entry;
+  return entry?.cfgSource ?? entry?.proposal?.source ?? entry;
 }
 
 // An optimized entry publishes only its head. The compiler's private

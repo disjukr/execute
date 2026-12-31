@@ -1048,6 +1048,11 @@ fn Code::finish(
     m.op(attempt)
     m.op(actual)
   }
+  if shortcut is Some(_) && summary is Some(_) {
+    m.op(0)
+    m.uint(13)
+    m.raw(b"\x0cpulmu:t1fast")
+  }
   if cfg is Some(selected) && self.relocate is Some((origin, _)) {
     // Distinct from a path spine. Cold arms need no request ordinal.
     // Record the single entry and the size of its checked graph.
