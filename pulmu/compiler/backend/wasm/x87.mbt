@@ -1396,7 +1396,10 @@ fn Code::fp_expression(
         c.pinned = false
         c.value(pointer)
         c.raw(b"\x50\x04\x40")
-        c.move_call(FP_ADDRESS, 4, None, FP_VALUE + i, 1, window_miss=true)
+        // A two-base read group failed before any access. Check each
+        // field against its own page before asking the shared adapter.
+        // No store or forwarded value is part of this probe.
+        c.move_call(FP_ADDRESS, 4, None, FP_VALUE + i, 1, indexed=false)
         c.op(0x05)
         if cached >= 0 {
           c.get(READ_COPY + cached)
