@@ -13,12 +13,13 @@ const {values,positionals}=parseArgs({allowPositionals:true,options:{
   before:{type:"string"},after:{type:"string"},out:{type:"string"},
   mode:{type:"string",default:"exclusive"},rounds:{type:"string",default:"15"},
   repeats:{type:"string",default:"8"},warmup:{type:"string",default:"32"},
-  "split-repair":{type:"boolean"},cuts:{type:"boolean"},slots:{type:"boolean"},synthetic:{type:"boolean"},help:{type:"boolean"},
+  tier0:{type:"boolean"},"split-repair":{type:"boolean"},cuts:{type:"boolean"},slots:{type:"boolean"},synthetic:{type:"boolean"},help:{type:"boolean"},
 }});
 if(values.help) {
   console.log("node dev/bench-pe32.mjs --before DIR --after DIR [--mode exclusive|shared|checked]"+
-    " [--rounds N --repeats N --warmup N] [--slots --cuts --split-repair --out FILE] [--synthetic] [RECORDING_OR_DIRECTORY ...]\n"+
+    " [--rounds N --repeats N --warmup N] [--cuts --out FILE] [--tier0 | --slots --split-repair] [--synthetic] [RECORDING_OR_DIRECTORY ...]\n"+
     "Use --synthetic for deterministic i386 code without external recordings.\n"+
+    "--tier0 compares prepared execution and counts handler calls separately from timing.\n"+
     "--split-repair compiles two-page Tier 1 repairs for the recorded entries on both builds.\n"+
     "--slots counts CPU frame accesses and executed Wasm operations in a separate untraced replay.\n"+
     "Supply process runtime directories or standalone Pulmu Wasm images. Keep recorded data private.");
@@ -28,7 +29,7 @@ if(!values.before || !values.after || !(values.synthetic || positionals.length))
   throw Error("Expected two builds and recordings or --synthetic");
 const sha=data=>createHash("sha256").update(data).digest("hex");
 const config={mode:values.mode,rounds:Number(values.rounds),repeats:Number(values.repeats),
-  splitRepair:!!values["split-repair"],warmup:Number(values.warmup),slots:!!values.slots,cuts:!!values.cuts};
+  tier0:!!values.tier0,splitRepair:!!values["split-repair"],warmup:Number(values.warmup),slots:!!values.slots,cuts:!!values.cuts};
 const report={config,builds:[],runs:[]};
 const sources=["before","after"].map(name=>{
   const bytes=readPe32Compiler(values[name]);
@@ -41,7 +42,8 @@ function compare(file,input) {
   for(const [index,part] of parts.entries()) {
     const run=comparePe32(sources,part,{...config,reverse:!!(report.runs.length%2)});
     report.runs.push({file:basename(file),input:sha(input),index,...run});
-    console.log(basename(file),index,part.retired,run.results.map(r=>r.counters.jit).join("/"),
+    const count=config.tier0?"handlerAttempts":"jit";
+    console.log(basename(file),index,part.retired,run.results.map(r=>r.counters[count]).join("/"),
       run.ratio.median.toFixed(3),"±",run.ratio.mad.toFixed(3));
   }
 }
@@ -62,6 +64,8 @@ const totals=sources.map(({name},i)=>{
   return {name,ms,median:summary(ms).median,compileMs:sum(pages,p=>p.compileMs??0),
     bytes:sum(pages,p=>p.wasmBytes??0),jit:sum(rows,r=>r.counters.jit),
     calls:sum(rows,r=>r.counters.calls),repairs:sum(rows,r=>r.counters.repairs),
+    ...(config.tier0 && {directRetired:sum(rows,r=>r.counters.directRetired),
+      handlerAttempts:sum(rows,r=>r.counters.handlerAttempts),replays:sum(rows,r=>r.counters.replays)}),
     ...(config.slots && {loads:sum(rows,r=>r.probe?.loads??0),stores:sum(rows,r=>r.probe?.stores??0)})};
 });
 report.aggregate={parts:report.runs.length,retired:sum(report.runs,r=>r.retired),

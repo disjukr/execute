@@ -219,7 +219,12 @@ export function bind(module, part, wide, id, desc, trace, mode="checked", observ
         shortBudget:Number(shortBudget-initial.shortBudget),misses:Number(misses-initial.misses),
         inputs:inputs-initial.inputs,outputs:outputs-initial.outputs,pathInstallMs};
     }
-    return {...(worker && {mode:id.name,worker:{...worker.counters}}),
+    let tape;
+    if(tier===0 && trace) {
+      const {directRetired,directCalls,handlerAttempts,replays}=cpu.transfers();
+      tape={directRetired,directCalls,handlerAttempts,replays};
+    }
+    return {...tape,...(worker && {mode:id.name,worker:{...worker.counters}}),
       installed, compiled, emittedBytes, calls:Number(calls), jit:Number(retired), tier2:Number(tier2Retired),
       aot:Number(precompiledRetired), repairs:Number(repairs)};
   }

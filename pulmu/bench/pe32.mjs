@@ -18,6 +18,13 @@ const sha=bytes=>createHash("sha256").update(bytes).digest("hex");
 function prepare(source,part,desc,mode) {
   const {name,module,compile}=source;
   const pages=[];
+  if(source.tier0) {
+    // No offers or JIT training. Let both engines cache their own
+    // decoded operands during the same number of untimed passes.
+    const run=(_,trace)=>bind(module,part,false,0,desc,trace?"execution":false,mode);
+    const id={name};
+    return {cpu:run(id,false),pages,id,run,ms:[]};
+  }
   let plan;
   // Each CPU sees the very same offers, including the module metadata.
   const {training}=pathTraining(module,part,false,desc,()=>job=>{
@@ -61,7 +68,11 @@ function repairCompiler(module) {
   };
 }
 
-export function pe32Source(name,module,{splitRepair=false}={}) {
+export function pe32Source(name,module,{splitRepair=false,tier0=false}={}) {
+  if(tier0) {
+    assert.ok(!splitRepair,"Tier 0 cannot use a JIT repair");
+    return {name,module,tier0};
+  }
   const compile=splitRepair?repairCompiler(module):createPulmuOptimizer(module,{byteFills:true});
   return {name,module,compile};
 }
@@ -86,6 +97,7 @@ function checkpoints(module,part,desc,mode,rows) {
 export function comparePe32(sources,part,{mode="exclusive",warmup=32,rounds=15,repeats=8,
   slots=false,cuts=false,reverse=false}={}) {
   assert.equal(sources.length,2);
+  assert.ok(!slots || !sources.some(s=>s.tier0),"Slot probes require JIT bodies");
   assert.ok(["checked","shared","exclusive"].includes(mode));
   for (const n of [warmup,rounds,repeats]) assert.ok(Number.isSafeInteger(n) && n>0);
   const desc=describePart(part,false);
