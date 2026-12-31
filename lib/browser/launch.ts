@@ -162,6 +162,16 @@ interface PulmuMetrics {
   profiledWriteGroups?:number;
   profiledSections?:number;
   profiledChecksSaved?:number;
+  privateRecords?:number;
+  privateChecksSaved?:number;
+  privateSpanBlocks?:number;
+  wideX87Groups?:number;
+  wideX87Steps?:number;
+  deferredPCs?:number;
+  deferredFlagSets?:number;
+  lazyFlagInputs?:number;
+  loopBodies?:number;
+  loopPacks?:number;
   workerStarts?:number;
   startupMs?:number;
   coldJobs?:number;
@@ -206,6 +216,8 @@ export type PulmuEvent = {group:number; pid:number} & (
      metrics?:PulmuMetrics; subscribers?:number; sourceBytes?:number;
      outcome:"built"|"restored"|"unsupported"|"failed"|"unchanged"|"cancelled"|"abandoned"}
   | {kind:"pulmuStats"; tid:number; installed:number; calls:bigint; retired:bigint; charged:bigint;
+     /** Execution profiles keep private translations and omit per-move counters. */
+     traceMode?:"execution";
      /** Body timings for tiers 0..3, then 4x4 transitions in source order, then clock overhead. */
      timings?:{samples:number; ns:number; calls?:number; retired?:number}[];
      /** Only for builds with PULMU_X87_TRACE and runtime tracing enabled. */
@@ -348,6 +360,8 @@ interface LaunchOptions {
   /** Select passes per path (default), force page promotion (true), test paths or PE32 loops, or disable promotion (false). */
   tier2?: boolean | "loop" | "paths" | "auto";
   onPulmu?: (event: PulmuEvent) => void;
+  /** With onPulmu, sample execution with private translations or also count adapter moves (default). */
+  pulmuTrace?: "execution" | "full";
   audioState?: EventTarget;
   isMuted?: () => boolean;
   fileSystem: ExecuteFileSystem;
@@ -375,6 +389,7 @@ export async function runExecutable(
     locale: requestedLocale,
     d3d9FrameBudgetMs,
     tier2,
+    pulmuTrace,
     onPulmu,
     audioState,
     isMuted,
@@ -524,6 +539,7 @@ export async function runExecutable(
       d3d11,
       runtimeVulkan: !x86,
       tier2,
+      pulmuTrace,
       onPulmu,
       runtimeD3D11: preview,
       d3d11Status: d3d11?.statusWord,

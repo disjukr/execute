@@ -21,6 +21,7 @@ import {installGameAudioMeter} from "./game-audio-meter.mjs";
 
 const {values} = parseArgs({options:{interactive:{type:"boolean"},"tm-solo":{type:"boolean"},
   "tm-fixed-step":{type:"boolean"},"tm-engine":{type:"string"},"reuse-from":{type:"string"},"trace-pulmu":{type:"boolean"},
+  "trace-pulmu-execution":{type:"boolean"},
   "tm-views":{type:"boolean"},"tm-reuse-choices":{type:"boolean"},"record-pulmu":{type:"boolean"},"record-page":{type:"string",multiple:true},
   "tm-no-notices":{type:"boolean"},
   "record-image":{type:"string"},"record-stride":{type:"string"},
@@ -49,9 +50,11 @@ const repeat=choices || mode==="profile" || mode==="profile-aot";
 if (repeat && (!roundtrip || !values["tm-fixed-step"] || !values.out))
   throw Error("Profile comparisons require --tm-fixed-step, --tm-roundtrip and --out");
 const engine=mode && prepareEngine("tm="+mode+"="+runtime);
-const detailed=!!values["trace-pulmu"];
+const executionTrace=!!values["trace-pulmu-execution"];
+if (executionTrace && values["trace-pulmu"]) throw Error("Select only one Pulmu trace mode");
+const detailed=executionTrace || !!values["trace-pulmu"];
 if (detailed && (!engine || !values.out))
-  throw Error("--trace-pulmu requires --tm-engine and --out");
+  throw Error("Pulmu tracing requires --tm-engine and --out");
 if (solo && target!=="tm") throw Error("--tm-solo requires --tm FILE");
 const realTime=!!values["tm-real-time"];
 if (realTime && (!solo || values["tm-frame-ms"]!==undefined))
@@ -247,6 +250,7 @@ function guestUrl() {
     const policy=promotionPolicy(mode);
     if (policy!==undefined) params.set("promotions",typeof policy==="string" ? policy : policy ? "1" : "0");
   }
+  if (executionTrace) params.set("pulmuTrace","execution");
   return "http://127.0.0.1:"+server.address().port+prefix+page+"?"+params+(detailed ? "#trace-pulmu" : "");
 }
 async function connect() {
@@ -433,6 +437,7 @@ async function run(call,training) {
   if (engine || fixed) {
     report.engine=first && !choices ? {...engine.config,mode:"profile",sha256:engine.trainingSha256} : engine?.config;
     report.detailed=detailed || !!recording;
+    if (executionTrace) report.traceMode="execution";
     if (views) report.views=true;
     report.inputs={driveMs,steer,openings,roundtrip,fixed,presentKeys:fixed||undefined};
     if (quiet) report.inputs.notices=false;
@@ -604,6 +609,9 @@ async function run(call,training) {
     if (!snapshot.result?.value?.threads?.length) {
       report.ok=false;
       report.traceError="Missing Pulmu samples";
+    } else if (executionTrace && snapshot.result.value.threads.some(t=>t.traceMode!=="execution")) {
+      report.ok=false;
+      report.traceError="The runtime did not provide execution-only Pulmu samples";
     } else {
       writeFileSync(join(out,"pulmu.json"),JSON.stringify(snapshot.result.value)+"\n");
     }

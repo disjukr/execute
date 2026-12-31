@@ -3,8 +3,10 @@
 // per thread so its time totals and entry counters have the same age.
 // A newer summary can arrive between reports with per-entry samples.
 export function captureBodyTimes({session,capturedMs,threads,entries}) {
+  const traceMode=threads[0]?.traceMode;
+  if (threads.some(t=>t.traceMode!==traceMode)) throw Error("Inconsistent CPU trace modes");
   return {
-    session,capturedMs,
+    session,capturedMs,...(traceMode && {traceMode}),
     // Even an untimed binding can receive its first sample after this cut.
     ...(entries.some(e=>e.promotion) && {promotions:entries.filter(e=>e.tier==="tier1")
       .map(({thread,instance,pc,bodyId,cache,frameInputs,frameOutputs,links,blockCounts,unlinkedBlocks,
@@ -148,6 +150,7 @@ function intervalFunctions(end,start) {
 // adjacent reads for the clock cost. A few short samples can fall below
 // that noise floor. Pool by PC before subtracting the clock cost.
 export function bodyTimes(end,start) {
+  if (start && start.traceMode!==end.traceMode) throw Error("Inconsistent CPU trace modes");
   if (start && (!start.session || end.session!==start.session || end.capturedMs<start.capturedMs))
     throw Error("Expected ordered CPU snapshots of the same session");
   const key=e=>e.thread+"/"+e.instance;
@@ -208,6 +211,7 @@ export function bodyTimes(end,start) {
     return {...e,direct,resumed};
   });
   return {fromMs:start?.capturedMs??0,toMs:end.capturedMs,totals,blocks,
+    ...(end.traceMode && {traceMode:end.traceMode}),
     ...(functions.length && {functions}),
     ...(callGroups.length && {callGroups}),
     entries:entries.sort((a,b)=>b.estimatedMs-a.estimatedMs)};

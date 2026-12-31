@@ -259,6 +259,16 @@ successive bodies. The report subtracts the average cost of a clock
 read on that thread. An estimate multiplies the mean sampled interval
 by the corresponding call count. Missing estimates have no samples.
 
+For TrackMania in `dev/graphics-targets.mjs`, select
+`--trace-pulmu-execution` to retain private translations while
+sampling the same dispatcher. The browser option is
+`pulmuTrace: "execution"` together with `onPulmu`. In this mode
+snapshots mark each thread and interval with `traceMode: "execution"`.
+Adapter move and probe counts are absent. For those counts use
+`--trace-pulmu`, which routes moves through the shared adapter.
+Both profiles add accounting overhead. Measure wall time separately
+with tracing disabled.
+
 The Tier 0 timing covers warm re-entry. Host calls, scheduling gaps
 between slices, page discovery, compilation and installation are outside
 the sampled intervals. Transfers include dispatcher accounting in the

@@ -48,6 +48,25 @@ test("direct call and checked return counters survive worker collection and bind
   assert.throws(()=>bodyTimes(capture(2,[1,7,3,2,45,"call"])),/direct returns/);
 });
 
+test("execution profiles preserve the mode and omit unobserved memory moves",()=>{
+  const stats={},send=collectPulmu(stats);
+  for (const tid of [3,4]) send({kind:"pulmuStats",group:1,pid:2,tid,traceMode:"execution",
+    transfers:{leaseAttempts:5,leaseRetired:17},entries:[],retired:17n,charged:17n});
+  const threads=stats.pulmuThreads();
+  assert.equal(threads.length,2);
+  for (const t of threads) {
+    assert.equal(t.traceMode,"execution");
+    assert.equal(t.transfers.leaseRetired,17);
+    assert.equal("load4" in t.transfers,false);
+  }
+  const end=captureBodyTimes({session:"a",capturedMs:2,threads,entries:[]});
+  assert.equal(bodyTimes(end).traceMode,"execution");
+  const old=captureBodyTimes({session:"a",capturedMs:1,threads:[{}],entries:[]});
+  assert.equal("traceMode" in bodyTimes(old),false);
+  assert.throws(()=>bodyTimes(end,old),/trace modes/);
+  assert.throws(()=>captureBodyTimes({threads:[...threads,{}],entries:[]}),/trace modes/);
+});
+
 test("body times isolate measured entries between synchronized thread snapshots",()=>{
   function thread(id,clock,scale=1) {
     const timings=Array(21).fill(null);

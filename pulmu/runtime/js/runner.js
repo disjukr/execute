@@ -24,6 +24,7 @@ export function createProcessor(module, core, memory, maximum, location, options
   // the first compiler workers are still starting.
   const warmup = compiled => compiled < 8 ? 48 : compiled < 32 ? 192 : compiled < 128 ? 1024 : 4096;
   const trace = options.jit?.traceCpu;
+  const traceMode = trace && options.jit.traceMode === "execution" ? "execution" : !!trace;
   const transitions = trace && new Map();
   // Measure the two delays separately. A parked guest can receive a
   // module long before the next validated entry on its original page.
@@ -64,7 +65,7 @@ export function createProcessor(module, core, memory, maximum, location, options
         indirectCalls: options.jit?.indirectCalls === true,
         priceCalls: options.jit?.priceCalls === true,
         shareCallers: options.jit?.shareCallers === true,
-        warmup, follow: "observed", deopt: true, pages: options.jit?.pages, trace: !!trace,
+        warmup, follow: "observed", deopt: true, pages: options.jit?.pages, trace: traceMode,
         onInstall: trace ? ({ms}) => { ++installed; installMs += ms; } : undefined });
       instances.set(key, machine);
       if (!trace && machine.warmChain) {
@@ -101,6 +102,7 @@ export function createProcessor(module, core, memory, maximum, location, options
     const entries = (final || now - details >= 2500) ? [] : undefined;
     if (entries) details = now;
     const result = {kind:"pulmuStats",cpuMs,serviceMs:core.serviceMs(),installMs,
+      ...(traceMode === "execution" && {traceMode}),
       ...(baselineStats && {baseline:{...baselineStats}}),
       charged,installed,final,calls:0n,retired:0n,entries,
       tier2Retired:0n,precompiledRetired:0n,misses:0n,shortBudget:0n,repairs:0n,builtinCalls:core.builtinLeafCalls()};

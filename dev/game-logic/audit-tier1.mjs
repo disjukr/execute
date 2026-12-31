@@ -241,6 +241,7 @@ export function audit(costs,trace) {
   const rows=costs.entries.toSorted((a,b)=>b.estimatedMs-a.estimatedMs);
   const bindings=trace && installations(costs,trace);
   return {all:summary(rows,bindings),after100:summary(rows.slice(100),bindings),
+    ...(costs.traceMode && {traceMode:costs.traceMode}),
     ...(trace && costs.blocks && {advice:observedBlocks(costs,trace),unlinked:unlinkedWork(costs,trace)})};
 }
 

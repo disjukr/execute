@@ -27,7 +27,9 @@ export function collectPulmu(target: object) {
     "recordPaths","recordBlocks","recordCalls","deadStores","recordLoops",
     "workerStarts","startupMs","coldJobs","preparedModules","entrySetupMs",
     "advisedBlocks","avoidedMixed","avoidedArrays","failedGuards","avoidedPaths",
-    "profiledReadGroups","profiledWriteGroups","profiledSections","profiledChecksSaved"] as const;
+    "profiledReadGroups","profiledWriteGroups","profiledSections","profiledChecksSaved",
+    "privateRecords","privateChecksSaved","privateSpanBlocks","wideX87Groups","wideX87Steps",
+    "deferredPCs","deferredFlagSets","lazyFlagInputs","loopBodies","loopPacks"] as const;
   const empty = () => ({jobs:0, wasmBytes:0, browserMs:0, queueMs:0, peak:0, dispatchMs:0, sourceBytes:0, subscribers:0,
     ...Object.fromEntries(counts.map(name => [name,0])) as Record<typeof counts[number],number>,
     timings:{} as Record<string,number>});
@@ -42,6 +44,7 @@ export function collectPulmu(target: object) {
         const entries = details.get(thread)?.entries ?? [];
         const attributed = entries.reduce((n,e) => n + e.retired,0n);
         return {thread,final:t.final,cpuMs:t.cpuMs,serviceMs:t.serviceMs,installMs:t.installMs,
+          ...(t.traceMode && {traceMode:t.traceMode}),
           ...(t.baseline && {baseline:t.baseline}),
           ...(t.timings && {timings:t.timings}),
           ...(details.get(thread)?.x87 && {x87:details.get(thread)?.x87}),
