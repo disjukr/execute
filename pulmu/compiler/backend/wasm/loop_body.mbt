@@ -143,6 +143,8 @@ fn Code::span_address(
 /// Validate physical intervals, not merely guest bases. Disjoint
 /// fields can share one page. The first dependent read below guards
 /// the whole input page against the writable intervals separately.
+/// Only a straight-line plan that preserves all cross-span dependencies
+/// can set ordered and omit the pairwise disjointness tests.
 fn Code::loop_spans(
   c : Code,
   spans : Array[@optimize.ArraySpan],
@@ -151,6 +153,7 @@ fn Code::loop_spans(
   anchors~ : Map[Int32, (Int32, Int32)]? = None,
   definitions~ : (@optimize.FloatLeaf, FixedArray[Bool])? = None,
   private32~ : Bool = false,
+  ordered~ : Bool = false,
   opening~ : UInt64? = None,
   opened~ : UInt64 = 0UL,
   fail~ : Int32 = 0,
@@ -247,7 +250,7 @@ fn Code::loop_spans(
         }
       }
       let old = spans[j]
-      if ((old.rights | span.rights) & 2) != 0 {
+      if !ordered && ((old.rights | span.rights) & 2) != 0 {
         let other = c.slot(@ir.SLOTS + j)
         if old.stride != span.stride && window is Some(w) {
           c.loop_convergence(w, pointer, other)
@@ -399,6 +402,7 @@ fn Code::loop_body(
   pc : UInt64,
   vectors : @optimize.LoopVectors?,
   private32~ : Bool = false,
+  ordered~ : Bool = false,
 ) -> Int32 {
   let mut lifted = 0
   let snapshot = if private32 {
@@ -434,7 +438,7 @@ fn Code::loop_body(
     c.lit(4096UL)
     c.set(w.room)
   }
-  c.loop_spans(plan.spans, snapshot, window, private32~)
+  c.loop_spans(plan.spans, snapshot, window, private32~, ordered~)
   if snapshot is Some(s) {
     c.loop_sample(s, 0, n)
   }

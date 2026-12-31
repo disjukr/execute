@@ -185,18 +185,34 @@ pub fn loop_body(
 /// The private PE32 backend has no version snapshot or floating-point
 /// recovery. Prove that every access is a fixed field and that the
 /// whole trip can run without a trap or a helper after the page probes.
-pub fn private_walk32(block : @cfg.Block) -> LoopBody? {
-  guard block.successors.contains(block.pc) &&
-    block.steps.all(s => {
-      s.nodes.all(n => {
-        pure_integer(n) || n is (Check(_, _, false, _) | Load(_, _, _))
-      })
-    }) &&
-    walk_spans(block.steps, false, true, private32=true) is Some(walk) &&
-    !walk.partial else {
+pub fn private_body32(block : @cfg.Block) -> (LoopBody, Int32, Bool)? {
+  let once = !block.successors.contains(block.pc)
+  guard walk_spans(block.steps, false, true, private32=true, once~)
+    is Some(walk) &&
+    !walk.partial &&
+    form_body(block, walk, false, false) is Some(body) else {
     return None
   }
-  form_body(block, walk, false, false)
+  guard once else { return Some((body, 0, false)) }
+  // All loads precede the store commit. Disjointness is unnecessary
+  // for one trip if no load moved above a store to a different span.
+  // Stores remain in order. Elimination covers only complete overwrites.
+  let mut checks = 0
+  let mut written = 0
+  let mut ordered = true
+  for i, field in walk.fields {
+    guard field is Some((span, _)) else { continue }
+    checks += 1
+    let bit = 1 << span
+    let s = walk.parts[i].step
+    if (written & bit.lnot()) != 0 && s.nodes.any(n => n is Load(_, _, _)) {
+      ordered = false
+    }
+    if !s.stores.is_empty() {
+      written = written | bit
+    }
+  }
+  Some((body, checks - walk.spans.length(), ordered))
 }
 
 ///|

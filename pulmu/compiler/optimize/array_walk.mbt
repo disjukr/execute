@@ -34,6 +34,7 @@ fn array_field(
   k : Int32,
   s : @ir.Step,
   address : Int32,
+  once~ : Bool = false,
 ) -> (Array[(Int32, UInt64)], Bool, Int32, Int32)? {
   guard range_form(s, address) is Some(form) else { return None }
   let mask = if form.masked { 0xffffffffUL } else { 0xffffffffffffffffUL }
@@ -46,7 +47,25 @@ fn array_field(
       continue
     }
     terms.push((reg, factor))
-    if changes[reg] is Some((pos, id)) {
+    // A single trip only needs the prefix before this operand. A POP
+    // can kill a base after its last use and several earlier stack
+    // adjustments may all contribute to the same address.
+    if once && changes[reg] is Some(_) {
+      for j in 0..<k {
+        let mut seen = false
+        for (slot, id) in steps[j].writes {
+          if slot == reg {
+            // Register outputs of one step commit in parallel.
+            guard !seen else { return None }
+            seen = true
+            guard form.advance(steps[j], reg, id) is Some(delta) else {
+              return None
+            }
+            bias += factor * delta
+          }
+        }
+      }
+    } else if changes[reg] is Some((pos, id)) {
       guard pos >= 0 && form.advance(steps[pos], reg, id) is Some(delta) else {
         return None
       }
@@ -99,10 +118,11 @@ fn walk_spans(
   partial : Bool,
   independent : Bool,
   private32~ : Bool = false,
+  once~ : Bool = false,
 ) -> ArrayWalk? {
   guard steps.length() >= 4 &&
     steps.length() <= (if partial { 192 } else { 20 }) &&
-    steps.any(s => !s.stores.is_empty()) else {
+    (once || steps.any(s => !s.stores.is_empty())) else {
     return None
   }
   let changes : FixedArray[(Int32, Int32)?] = FixedArray::make(@ir.PC, None)
@@ -126,23 +146,29 @@ fn walk_spans(
     }
     for n in s.nodes {
       match n {
-        Check(_, _, _, _) => checks += 1
+        Check(_, _, aligned, _) => {
+          if private32 && aligned {
+            return None
+          }
+          checks += 1
+        }
+        Load(_, _, _) => ()
         // The numeric evaluator operates on bits and MXCSR only.
         // A lane trap still exits at the original in-order instruction.
-        Load(_, _, _)
-        | FloatEval(_, _, _, _, _, _)
+        // The PE32 integer path has no speculative floating-point exit.
+        FloatEval(_, _, _, _, _, _)
         | FloatMeta(_)
         | FloatBinary(_, _, _, _)
         | Int32ToDouble(_, _)
         | Float4(_, _, _, _, _, _)
         | Float4Half(_, _)
         | Lanes(_, _, _, _)
-        | TrapIf(_, 19) => ()
+        | TrapIf(_, 19) => if private32 { return None }
         _ => if !pure_integer(n) { return None }
       }
     }
   }
-  guard checks >= (if private32 { 2 } else { 3 }) &&
+  guard checks >= (if private32 && !once { 2 } else { 3 }) &&
     checks <= (if partial { 48 } else { 8 }) else {
     return None
   }
@@ -206,7 +232,7 @@ fn walk_spans(
           return None
         }
       }
-      guard array_field(steps, changes, part.start, s, a)
+      guard array_field(steps, changes, part.start, s, a, once~)
         is Some((terms, narrow, d, advance)) else {
         // A varying index can depend on an earlier load or a store
         // through another mapping. Keep that access in program order.
@@ -259,8 +285,10 @@ fn walk_spans(
   // prefix for sparse fields or an entirely invariant set of bases.
   // A private PE32 walk amortizes even one probe per field over the
   // following trips. It must account for every check up front.
-  guard distance > 0 &&
-    (private32 || (spans.length() >= 2 && spans.length() < covered)) &&
+  // A straight-line block must save a probe relative to its scalar
+  // path. Single-span records already have a cheaper specialized path.
+  guard (once || distance > 0) &&
+    ((private32 && !once) || (spans.length() >= 2 && spans.length() < covered)) &&
     (covered == checks || (covered >= 4 && 2 * covered >= checks)) else {
     return None
   }

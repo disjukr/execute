@@ -1771,8 +1771,11 @@ pub fn emit(
     }
   }
 
-  // An ordinary PE32 loop may have fewer labels than a compact
-  // baseline. Reserve lease imports only after proving a whole trip.
+  // Whole PE32 blocks may have fewer labels than a compact baseline.
+  // Reserve lease imports only after proving a complete trip. Separate
+  // the multi-base one-shot blocks from the repeating bodies.
+  let private_spans : Map[Int32, Bool] = Map([])
+  let mut private_checks_saved = 0
   let invariant_records = if pe32 &&
     !optimize &&
     !traced &&
@@ -1785,14 +1788,19 @@ pub fn emit(
     series is None {
     let result = Map([])
     for i, b in blocks {
-      if !b.successors.contains(b.pc) || arrays.contains(i) {
+      if arrays.contains(i) {
         continue
       }
-      if @optimize.invariant_record32(b.steps) is Some(group) {
+      let repeats = b.successors.contains(b.pc)
+      if repeats && @optimize.invariant_record32(b.steps) is Some(group) {
         result[i] = group
         c.leased = true
-      } else if @optimize.private_walk32(b) is Some(walk) {
-        bodies[i] = walk
+      } else if @optimize.private_body32(b) is Some((plan, saved, ordered)) {
+        if !repeats {
+          private_spans[i] = ordered
+          private_checks_saved += saved
+        }
+        bodies[i] = plan
         c.leased = true
       }
     }
@@ -1859,8 +1867,7 @@ pub fn emit(
   let mut profiled_write_groups = 0
   let mut profiled_sections = 0
   let mut profiled_checks_saved = 0
-  let mut private_records = 0
-  let mut private_checks_saved = 0
+  let mut private_records = private_spans.length()
   let mixed_skips = if measure is Some(_) {
     Some(FixedArray::make(10, 0))
   } else {
@@ -2128,6 +2135,7 @@ pub fn emit(
       None
     }
     let body = bodies.get(index)
+    let ordered = private_spans.get(index)
     let motion = if cycle &&
       body is None &&
       !arrays.contains(index) &&
@@ -2301,10 +2309,15 @@ pub fn emit(
       }
       hoisted += c.loop_body(
         program,
-        loop_bodies,
+        if pe32 {
+          0
+        } else {
+          loop_bodies
+        },
         block.pc,
         vectors,
         private32=pe32,
+        ordered=ordered.unwrap_or(false),
       )
       forwarded_loads += program.forwarded
       reused_loads += program.reused
@@ -2572,7 +2585,8 @@ pub fn emit(
       // No branch profile is needed to prove a straight-line fragment.
       // Use only whole, already budgeted fragments in ordinary PE32
       // baselines. A profiled retry keeps its existing stripe protocol.
-      let record = if !optimize &&
+      let record = if body is None &&
+        !optimize &&
         !traced &&
         !mapped &&
         c.outline &&
@@ -2825,10 +2839,13 @@ pub fn emit(
         } else {
           None
         }
-        let private_miss = !optimize &&
-          record is Some(group) &&
-          i >= group.first &&
-          i <= group.last
+        let private_miss = ordered is Some(_) ||
+          (
+            !optimize &&
+            record is Some(group) &&
+            i >= group.first &&
+            i <= group.last
+          )
         if (fragment.grouped_reads || fragment.grouped_stores) &&
           c.low_index() &&
           !c.batch &&
@@ -3472,7 +3489,7 @@ pub fn emit(
     mark(72, changed_counters)
     mark(73, restricted_loops)
     mark(74, array_loops)
-    mark(111, bodies.length())
+    mark(111, bodies.length() - private_spans.length())
     mark(112, loop_packs)
     if leaf is Some(plan) {
       mark(113, 1)
@@ -3499,6 +3516,7 @@ pub fn emit(
     mark(92, profiled_checks_saved)
     mark(132, private_records)
     mark(133, private_checks_saved)
+    mark(134, private_spans.length())
     mark(106, c.range_reads)
     mark(107, c.range_scans)
     mark(93, single_groups)
