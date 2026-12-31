@@ -12,6 +12,12 @@ const programs={
   // Stack traffic, one call with callee cleanup, and two-sided branches.
   spill:"l: 89442404 03542404 89542408 33442408 8944240c 0354240c 49 75 @l",
   nested:"l: 52 50 e8 ^fn 01c2 49 75 @l eb @l fn: 55 8bec 53 8b4508 8b5d0c 0fafc3 01d8 5b 5d c20800",
+  // Stack-relative arguments read before each PUSH. The two helpers
+  // return to different sites in the same caller and clean their arguments.
+  member:"l: 52 50 e8 ^method 01c2 49 75 @l eb @l method: 56 8bf3 ff742408 e8 ^first 8b16 ff74240c e8 ^second 8b4604 5e c20800 first: 8b442404 0106 c20400 second: 8b442404 014604 c20400",
+  // Two calls to the same channel scaling routine. The inner RET
+  // alternates targets and must retain both observations in order.
+  blend:"l: 8b0b 8bc1 c1e818 40 8b17 50 e8 ^blend 83c404 8907 01c6 83c304 81fb00086000 75 @l eb @l blend: 55 8bec 53 57 56 8bf2 8b7d08 8bd7 e8 ^scale 8bd8 ba00010000 2bd7 8bce e8 ^scale 01d8 c1e808 25ff00ff00 5e 5f 5b 5d c3 scale: 55 8bec 8bc1 25ff00ff00 0fafc2 5d c3",
   stack:"l: 890424 f6c101 74 @even 89442404 03442404 eb @next even: 89542404 03442404 next: 01542408 8b542408 330424 49 75 @l",
   locals:"l: 8945fc 0355fc 8955f8 f6c102 74 @even 3345f8 8945f4 0355f4 eb @next even: 8b45fc 8b55f8 29c2 next: 49 75 @l",
   // Byte streams, backward dwords, and repeating a 17-byte physical pattern.

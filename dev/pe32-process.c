@@ -287,6 +287,31 @@ NOINLINE static U consume(void) {
     return result;
 }
 
+/* Two consecutive calls to the same helper, with independent weights.
+ * Each product stays within a 16-bit lane, including the sum. */
+NOINLINE static U scale_pair(U rg, U weight) {
+    return (rg & 0x00ff00ffu) * weight;
+}
+
+NOINLINE static U blend_pair(U left, U right, U alpha) {
+    U x = scale_pair(left, alpha);
+    U y = scale_pair(right, 256 - alpha);
+    return ((x + y) >> 8) & 0x00ff00ffu;
+}
+
+NOINLINE static U blend(void) {
+    U sum = 0;
+    for (U j = 0; j < 96; j++) {
+        for (U i = 0; i < N; i++) {
+            U alpha = (a[i] >> 24) + 1;
+            U output = blend_pair(a[i], b[i], alpha);
+            b[i] = output;
+            sum += output;
+        }
+    }
+    return sum;
+}
+
 /* Three short callbacks with a data-dependent destination. Keep
  * the indirect call in both the PE and its checksum reference. */
 typedef U (*Action)(const struct Item *, U);
