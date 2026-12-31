@@ -78,7 +78,29 @@ pub fn float_transfer(
       path(right, state, depth + 1, []) is Some(no) else {
       return None
     }
-    Some(Guarded(checks, Fork(flag, yes, no)))
+    // A conditional jump only observes whether its predicate is zero.
+    // Peel inversions without changing the two already built arms.
+    let mut predicate = flag
+    let mut invert = false
+    while predicate >= @ir.SLOTS {
+      match g.v.nodes[predicate - @ir.SLOTS] {
+        Bin(Eq, a, b) if g.v.constant(b) == Some(0UL) => predicate = a
+        Bin(Xor, a, b) if g.v.constant(b) == Some(1UL) && g.v.bits(a).may <= 1UL =>
+          predicate = a
+        _ => break
+      }
+      invert = !invert
+    }
+    Some(
+      Guarded(
+        checks,
+        if invert {
+          Fork(predicate, no, yes)
+        } else {
+          Fork(predicate, yes, no)
+        },
+      ),
+    )
   }
   let guards = []
   guard g.cycle_step(initial, caller, guards) &&

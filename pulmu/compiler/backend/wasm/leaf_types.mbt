@@ -30,6 +30,10 @@ fn Code::begin_reals(
         } else {
           64
         }
+      Bin(And, a, k) if a >= @ir.SLOTS &&
+        widths[a - @ir.SLOTS] == 32 &&
+        k >= @ir.SLOTS &&
+        plan.nodes[k - @ir.SLOTS] is Literal(0x7fffffffUL) => 32
       FloatEval(_, _, _, _, _, _) => 32
       FloatBinary(FAdd | FSub | FMul | FDiv | FSqrt, w, _, _) => w
       _ => 0
@@ -73,6 +77,11 @@ fn Code::real_definition(
         c.mem(if w == 32 { 0x2a } else { 0x2b }, 0, offset)
         temps.real_loads += 1
       }
+    }
+    Bin(And, a, _) => {
+      // Clearing the sign bit is exact even on negative zero.
+      c.as_float(32, a)
+      c.op(0x8b)
     }
     FloatEval(_, a, _, _, _, _) => {
       // The existing exact f64 -> f32 -> f64 test still precedes

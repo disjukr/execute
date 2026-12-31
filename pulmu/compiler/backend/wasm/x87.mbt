@@ -819,6 +819,9 @@ fn Code::fp_guard(c : Code, plan : @optimize.SingleStage) -> Unit {
 /// Restore a normal number or either signed zero from its exact bits.
 /// The input resides outside the destination and scratch slots.
 fn Code::fp_expand(c : Code, slot : Int32, bits : Int32, double : Bool) -> Unit {
+  // The low word is the entire masked magnitude for binary32. Use it
+  // as select's condition directly, preserving the sign separately.
+  let nonzero = if double { b"\x50\x45\x1b" } else { b"\xa7\x1b" }
   c.get(bits)
   c.lit(if double { 0x7fffffffffffffffUL } else { 0x7fffffffUL })
   c.op(0x83)
@@ -830,7 +833,7 @@ fn Code::fp_expand(c : Code, slot : Int32, bits : Int32, double : Bool) -> Unit 
   c.op(0x86)
   c.lit(0UL)
   c.get(c.slot(FP_TEMP))
-  c.raw(b"\x50\x45\x1b")
+  c.raw(nonzero)
   c.set(slot)
   c.get(c.slot(FP_TEMP))
   c.lit(if double { 52UL } else { 23UL })
@@ -839,7 +842,7 @@ fn Code::fp_expand(c : Code, slot : Int32, bits : Int32, double : Bool) -> Unit 
   c.op(0x7c)
   c.lit(0UL)
   c.get(c.slot(FP_TEMP))
-  c.raw(b"\x50\x45\x1b")
+  c.raw(nonzero)
   c.get(bits)
   c.lit(if double { 48UL } else { 16UL })
   c.op(0x88)
