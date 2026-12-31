@@ -8,6 +8,7 @@ import {benchCycles,directMemory} from "../../pulmu/bench/cycle.mjs";
 import {calculation} from "../../pulmu/bench/calculation.mjs";
 import {pulmuCyclePasses} from "../../pulmu/tier2/specialize/function-options.mjs";
 import {recordedLoop} from "../../pulmu/bench/call-loop.mjs";
+import {probeSlots} from "../../pulmu/bench/slots.mjs";
 import {a01Loops} from "./a01-cases.mjs";
 
 const bytes=process.argv.includes("--cached")?readFileSync("build/wasm-compare/compiler.wasm"):buildPulmuCompiler();
@@ -19,6 +20,7 @@ const recorded=recordedLoop(JSON.parse(profile),0x9cc130n,0x9cec2bn);
 const mode=process.argv.includes("--shared")?"shared":"exclusive";
 const matrix=process.argv.includes("--matrix");
 const checkpoints=process.argv.includes("--checkpoints");
+const slots=process.argv.includes("--slots");
 const prefix="build/a01-auto-"+mode;
 function inspect({part,windows,other}){
   const [body]=other.variants.find(v=>v.name==="tier2").bindings;
@@ -58,12 +60,18 @@ for(const {name,id,lengths,owner,control=name} of a01Loops){
     passes[pass]={bytes,sha256,floatLeaves,leafExits,leafChecks,trips:r.timings.find(t=>t.mode==="candidateTier2").trips};
     console.log(name,pass,bytes,leafExits,passes[pass].trips);
   }
-  const timed=benchCycles(module,JSON.parse(input),{...common,save:({candidateTier2})=>{
+  const timed=benchCycles(module,JSON.parse(input),{...common,probe:slots?probeSlots:undefined,save:({candidateTier2})=>{
     if(candidateTier2)writeFileSync(prefix+"-"+name+".wasm",candidateTier2);
   },...timing});
   assert.equal(timed.fixed.sha256,timed.candidate.fixed.sha256);
   assert.equal(timed.candidate.tier2.sha256,sha(readFileSync(prefix+"-"+name+".wasm")));
   assert.deepEqual(timed.tier1.map(x=>x.sha256),timed.candidate.tier1.map(x=>x.sha256));
+  if(slots) {
+    const actual=mode=>timed.slots.find(s=>s.mode===mode);
+    assert.deepEqual(actual("candidateTier1"),{...actual("tier1"),mode:"candidateTier1"});
+    assert.deepEqual(actual("candidateFixed"),{...actual("fixed"),mode:"candidateFixed"});
+    assert(actual("candidateTier2")?.loads && actual("candidateTier2").stores);
+  }
   if(checkpoints){
     assert.equal(counts.cuts,timed.instructions);
     assert.equal(timed.cuts,timed.instructions);

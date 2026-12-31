@@ -16,7 +16,10 @@ function measure() {
     for(const kind of ["auto","calls"])for(const mode of order) {
       const args=["dev/game-logic/audit-"+kind+".mjs","--cached"];
       if(mode==="shared")args.push("--shared");
-      if(i===0)args.push("--checkpoints");
+      if(i===0) {
+        args.push("--checkpoints");
+        if(kind==="auto")args.push("--slots");
+      }
       execFileSync(process.execPath,args,{stdio:"inherit",windowsHide:true});
       const report=read("build/a01-"+kind+"-"+mode+".json");
       assert.equal(report.mode,mode);
@@ -76,3 +79,20 @@ for(const mode of modes)for(const {name,control=name} of cases) {
 }
 console.table(rows);
 console.table(baseline);
+
+// Independent first replay, not the instrumented image's duration.
+// Report totals so a short slice never counts as a full-length loop.
+const frames=[];
+for(const {mode,rows} of reports)for(const {name,timed} of rows??[]) {
+  if(!timed.slots?.length)continue;
+  const counts=key=>{
+    const {loads,stores}=timed.slots.find(s=>s.mode===key);
+    return loads+" / "+stores;
+  };
+  frames.push({mode,name,trips:timed.trips,tier1:counts("tier1"),tier2:counts("tier2"),
+    auto:counts("candidateTier2")});
+}
+if(frames.length) {
+  console.log("Replayed frame slot reads / writes");
+  console.table(frames);
+}
