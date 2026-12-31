@@ -156,6 +156,11 @@ fn Code::leaf_choose(
       let after = if schedule is Some((snapshot, opened)) {
         let needed = leaf_scope(continuation, plan.span_masks)
         let more = needed & opened.lnot()
+        let late = more & snapshot.late
+        if late != 0UL {
+          c.leaf_late(plan, snapshot, ready, late, opened, depth)
+        }
+        let more = more & late.lnot()
         if more != 0UL {
           c.loop_spans(
             plan.spans,
@@ -164,7 +169,7 @@ fn Code::leaf_choose(
             anchors=Some(plan.reads),
             definitions=Some((plan, ready)),
             opening=Some(more),
-            opened~,
+            opened=opened | late,
             fail=depth,
           )
           if plan.operand_masks.is_empty() {
@@ -476,8 +481,18 @@ fn Code::float_leaf(
   } else {
     None
   }
+  let grouped = window is Some(w) &&
+    c.sparse is None &&
+    w.can_batch(plan, entry)
+  let (window, late) = if grouped &&
+    window is Some(w) &&
+    plan.window(optional=true) is Some(broad) {
+    (Some({ ..broad, fixed: w.fixed, }), broad.fixed & w.fixed.lnot())
+  } else {
+    (window, 0UL)
+  }
   let plan = if window is Some(w) {
-    { ..plan, pinned_spans: w.fixed, }
+    { ..plan, pinned_spans: w.fixed | late, }
   } else {
     plan
   }
@@ -489,7 +504,7 @@ fn Code::float_leaf(
         c.set(pages + 2 * i)
         c.lit(0UL)
         c.set(pages + 2 * i + 1)
-      } else if source is None {
+      } else if source is None || (late & (1UL << i)) != 0UL {
         c.lit(0UL)
         c.set(pages + 2 * i)
       }
@@ -504,9 +519,11 @@ fn Code::float_leaf(
   // Frozen operands survive the preparation of the next trip,
   // including a failed guard after a partial output calculation.
   let seed = homes.active + 2 + 2 * n
-  let batch = if window is Some(w) && c.sparse is None && w.can_batch(plan, entry) {
+  let batch = if grouped {
     Some(leaf_batch(seed + 8, c.arm_steps.length()))
-  } else { None }
+  } else {
+    None
+  }
   let homes = { ..homes, batch, }
   if recovery is Some(_) {
     c.get(FUEL)
@@ -532,6 +549,7 @@ fn Code::float_leaf(
     pages~,
     held~,
     active=if batch is Some(_) { homes.active } else { -1 },
+    late~,
     roots=if plan.share_stamps { plan.pages } else { [] },
   )
   if plan.prefix is None && plan.pages.is_empty() && plan.span_masks.is_empty() {
@@ -563,7 +581,7 @@ fn Code::float_leaf(
     )
   }
   if plan.prefix is Some(p) {
-    let pinned = plan.pinned_spans
+    let pinned = plan.pinned_spans & late.lnot()
     if window is Some(w) {
       c.get(FUEL)
       c.set(seed + 7)
@@ -673,7 +691,11 @@ fn Code::float_leaf(
   }
   if !c.arm_steps.is_empty() {
     c.count_aborts = false
-    if batch is Some(b) { c.batch_tick(b, false) } else { c.trip_tick(2) }
+    if batch is Some(b) {
+      c.batch_tick(b, false)
+    } else {
+      c.trip_tick(2)
+    }
   }
   c.loop_claim(
     snapshot,

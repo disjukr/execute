@@ -16,11 +16,20 @@ pub(all) struct LeafWindow {
 /// Simulate more than one trip before claiming the writer only when
 /// all reads of written words have exact feedback and the final words
 /// can be published in any order, even across mutually exclusive arms.
-pub fn LeafWindow::can_batch(w : LeafWindow, p : FloatLeaf, entry : UInt64) -> Bool {
-  guard p.prefix is Some(prefix) && prefix.return_pc == entry &&
-    !w.carry.is_empty() && !p.span_masks.is_empty() &&
-    p.pages.all(page => !(page is Some(root) &&
-      (w.fixed & (1UL << root.source)) == 0UL)) else { return false }
+pub fn LeafWindow::can_batch(
+  w : LeafWindow,
+  p : FloatLeaf,
+  entry : UInt64,
+) -> Bool {
+  guard p.prefix is Some(prefix) &&
+    prefix.return_pc == entry &&
+    !w.carry.is_empty() &&
+    !p.span_masks.is_empty() &&
+    p.pages.all(page => {
+      !(page is Some(root) && (w.fixed & (1UL << root.source)) == 0UL)
+    }) else {
+    return false
+  }
   for i, span in p.spans {
     if (w.fixed & (1UL << i)) == 0UL &&
       (!span.narrow || span.rights != 1 || p.field_bias(i) != 0) {
@@ -28,7 +37,9 @@ pub fn LeafWindow::can_batch(w : LeafWindow, p : FloatLeaf, entry : UInt64) -> B
     }
   }
   for id, (index, _) in p.reads {
-    if index == 0 && !w.loads.contains(id) && !w.carry.any(t => t.0 == id) &&
+    if index == 0 &&
+      !w.loads.contains(id) &&
+      !w.carry.any(t => t.0 == id) &&
       !w.checks.any(t => t.0 == id) {
       return false
     }
@@ -39,12 +50,16 @@ pub fn LeafWindow::can_batch(w : LeafWindow, p : FloatLeaf, entry : UInt64) -> B
     match out.target {
       Register(@ir.PC) => {
         let id = out.values[0]
-        returns = out.common && id >= @ir.SLOTS &&
-          p.nodes[id - @ir.SLOTS] is CodeAddress(pc) && pc == entry
+        returns = out.common &&
+          id >= @ir.SLOTS &&
+          p.nodes[id - @ir.SLOTS] is CodeAddress(pc) &&
+          pc == entry
       }
       Word(0, offset) => {
         for d in words {
-          if d < offset + 4 && offset < d + 4 { return false }
+          if d < offset + 4 && offset < d + 4 {
+            return false
+          }
         }
         words.push(offset)
       }
@@ -78,7 +93,10 @@ fn FloatLeaf::stack_source(p : FloatLeaf, id : Int32) -> Int32? {
 /// Match the actual SSA outputs rather than observations at the
 /// backedge. The first argument may differ from all later ones, so
 /// only use a copied invariant after comparing the incoming value.
-pub fn FloatLeaf::window(p : FloatLeaf) -> LeafWindow? {
+pub fn FloatLeaf::window(
+  p : FloatLeaf,
+  optional~ : Bool = false,
+) -> LeafWindow? {
   guard p.hold_stack &&
     p.range_writer == 0 &&
     p.spans[0].pointer == @ir.SP &&
@@ -120,7 +138,7 @@ pub fn FloatLeaf::window(p : FloatLeaf) -> LeafWindow? {
     guard i > 0 &&
       span.narrow &&
       span.rights == 1 &&
-      p.span_masks.all(m => (m & bit) != 0UL) &&
+      (optional || p.span_masks.all(m => (m & bit) != 0UL)) &&
       !(p.pages[i] is Some(page) && (fixed & (1UL << page.source)) == 0UL) else {
       continue
     }

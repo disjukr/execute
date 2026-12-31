@@ -145,3 +145,47 @@ fn Code::batch_tick(c : Code, b : LeafBatch, success : Bool) -> Unit {
   }
   c.with_index(0x24, slot)
 }
+
+///|
+/// A read-only argument may be invariant but not needed until a late
+/// return. Keep the interval tag as a valid bit. Only a complete set
+/// of checked inputs for that span may be reused, with the original
+/// generation still validated for every group that uses the span.
+fn Code::leaf_late(
+  c : Code,
+  plan : @optimize.FloatLeaf,
+  snapshot : LoopSnapshot,
+  ready : FixedArray[Bool],
+  late : UInt64,
+  opened : UInt64,
+  depth : Int32,
+) -> Unit {
+  for i, _ in plan.spans {
+    let bit = 1UL << i
+    if (late & bit) == 0UL {
+      continue
+    }
+    let valid = snapshot.pages + 2 * i
+    c.get(valid)
+    c.raw(b"\x50\x04\x40")
+    c.loop_spans(
+      plan.spans,
+      Some(snapshot),
+      None,
+      anchors=Some(plan.reads),
+      definitions=Some((plan, ready)),
+      opening=Some(bit),
+      opened~,
+      fail=depth + 1,
+    )
+    c.leaf_inputs(plan, ready, mask=Some(bit), depth=depth + 1)
+    for id, (span, _) in plan.reads {
+      if span == i {
+        c.leaf_define(plan, id, ready)
+      }
+    }
+    c.lit(1UL)
+    c.set(valid)
+    c.op(0x0b)
+  }
+}

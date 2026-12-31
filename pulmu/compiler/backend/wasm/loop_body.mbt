@@ -204,6 +204,7 @@ fn Code::loop_spans(
       } else {
         let cache = if interval >= 0 ||
           s.pages < 0 ||
+          (s.late & (1UL << i)) != 0UL ||
           (s.held >= 0 && s.writers[0] == i) {
           -1
         } else {
@@ -273,12 +274,15 @@ fn Code::loop_spans(
       // still checks it after every read. A changing sibling could
       // have supplied the original sample, so only the invariant
       // writer can be a source for this optimization.
-      let cached = s.active >= 0 || (s.held >= 0 &&
+      let cached = s.active >= 0 ||
         (
-          s.roots.is_empty() ||
-          s.roots[i] is None ||
-          (s.roots[i] is Some(page) && page.source == s.writers[0])
-        ))
+          s.held >= 0 &&
+          (
+            s.roots.is_empty() ||
+            s.roots[i] is None ||
+            (s.roots[i] is Some(page) && page.source == s.writers[0])
+          )
+        )
       if cached {
         c.loop_sample(s, i, i + 1, fail=depth)
       }
