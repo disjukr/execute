@@ -208,7 +208,7 @@ fn Code::fp_memory(
       c.lit(0UL)
       c.set(ALIAS)
       c.raw(b"\x0c\x01\x0b")
-      c.move_call(FP_ADDRESS, 4, Some(FP_BITS), ALIAS, 1, indexed=false)
+      c.move_call(FP_ADDRESS, 4, Some(FP_BITS), ALIAS, 1, window_miss=true)
       c.op(0x0b)
       return
     }
@@ -1396,7 +1396,7 @@ fn Code::fp_expression(
         c.pinned = false
         c.value(pointer)
         c.raw(b"\x50\x04\x40")
-        c.move_call(FP_ADDRESS, 4, None, FP_VALUE + i, 1, indexed=false)
+        c.move_call(FP_ADDRESS, 4, None, FP_VALUE + i, 1, window_miss=true)
         c.op(0x05)
         if cached >= 0 {
           c.get(READ_COPY + cached)

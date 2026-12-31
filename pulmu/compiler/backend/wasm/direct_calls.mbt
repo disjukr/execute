@@ -439,7 +439,6 @@ fn CallGroup::merge_code(group : CallGroup, main : Code) -> Unit {
     append(main.version_calls, piece.version_calls)
     append(main.probe_calls, piece.probe_calls)
     append(main.lease_calls, piece.lease_calls)
-    main.retry_low = main.retry_low | piece.retry_low
     for (offset, index, retry) in piece.move_calls {
       main.move_calls.push((base + offset, index, retry))
     }

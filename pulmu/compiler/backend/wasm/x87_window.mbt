@@ -134,9 +134,9 @@ fn Code::fp_window_move(
   c.value(window.first)
   c.raw(b"\x50\x04\x40")
   if write {
-    c.move_call(FP_ADDRESS, 4, Some(FP_BITS), ALIAS, 1, indexed=false)
+    c.move_call(FP_ADDRESS, 4, Some(FP_BITS), ALIAS, 1, window_miss=true)
   } else {
-    c.move_call(FP_ADDRESS, 4, None, FP_BITS, 1, indexed=false)
+    c.move_call(FP_ADDRESS, 4, None, FP_BITS, 1, window_miss=true)
   }
   c.op(0x05)
   if write {

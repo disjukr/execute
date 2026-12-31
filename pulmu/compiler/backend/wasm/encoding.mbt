@@ -8,6 +8,15 @@ fn Code::entry_type(types : Code) -> Unit {
 }
 
 ///|
+/// Keep the synchronized service, tag lookup and private page index
+/// distinct even when two paths use the same width and direction.
+priv enum MoveProbe {
+  ImportMove
+  PageTags
+  PageIndex
+}
+
+///|
 /// The compiler's own memory is never part of the generated module.
 priv struct Code {
   bytes : Array[Byte]
@@ -63,10 +72,7 @@ priv struct Code {
   lease_calls : Array[Int32]
   // Patch the imported move first. Only unguarded accesses may
   // redirect it through a module-local lease probe.
-  move_calls : Array[(Int32, Int32, Bool)]
-  // One bit per outlined scalar helper. A failed range check need
-  // not invalidate any individual operand of that range.
-  mut retry_low : Int32
+  move_calls : Array[(Int32, Int32, MoveProbe)]
   mut range_reads : Int32
   mut range_scans : Int32
   mut outline : Bool
@@ -157,7 +163,6 @@ fn Code::new(
     probe_calls: [],
     lease_calls: [],
     move_calls: [],
-    retry_low: 0,
     range_reads: 0,
     range_scans: 0,
     outline: false,
@@ -555,7 +560,8 @@ fn Code::finish(
     None => 0
   }
   let reader_type = guard_type + 2 * guards.to_int()
-  let wrap = self.leased && self.move_calls.any(m => m.1 < 8 && m.2)
+  let wrap = self.leased &&
+    self.move_calls.any(m => m.1 < 8 && !(m.2 is ImportMove))
   let probe = !self.lease_calls.is_empty()
   let low = self.low_index()
   let values = call_group is Some({ mode: 4, .. })
@@ -685,25 +691,19 @@ fn Code::finish(
     }
   }
   if wrap {
-    let refs = FixedArray::make(8, -1)
-    for (offset, index, retry) in self.move_calls {
-      if index >= 8 || !retry {
+    let refs = FixedArray::make(16, -1)
+    for (offset, index, probe) in self.move_calls {
+      if index >= 8 || probe is ImportMove {
         continue
       }
-      if refs[index] < 0 {
-        refs[index] = imported + start + helpers.length()
+      let retry_low = low && probe is PageIndex
+      let key = index + 8 * retry_low.to_int()
+      if refs[key] < 0 {
+        refs[key] = imported + start + helpers.length()
         let tags = self.epoch_global.to_int()
-        helpers.push(
-          indexed_move(
-            index,
-            tags,
-            move_ids[index],
-            low,
-            (self.retry_low & (1 << index)) != 0,
-          ),
-        )
+        helpers.push(indexed_move(index, tags, move_ids[index], low, retry_low))
       }
-      self.bytes[offset] = refs[index].to_byte()
+      self.bytes[offset] = refs[key].to_byte()
     }
   }
   let ordinary = helpers.length()

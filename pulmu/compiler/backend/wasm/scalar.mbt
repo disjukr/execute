@@ -842,12 +842,17 @@ fn Code::move_call(
   depth : Int32,
   high~ : Int32? = None,
   indexed~ : Bool = true,
+  window_miss~ : Bool = false,
   retry_lease~ : Bool = true,
   word~ : (Int32, Int32?)? = None,
   from_stack~ : @optimize.SavedWord? = None,
 ) -> Unit {
   c.publish_word()
-  let direct = retry_lease && indexed && bytes == 4 && c.low_index()
+  let direct = retry_lease &&
+    indexed &&
+    !window_miss &&
+    bytes == 4 &&
+    c.low_index()
   let tested = direct && c.indexed_dword(a, store, result, word, from_stack)
   c.get(FRAME)
   if direct {
@@ -877,13 +882,17 @@ fn Code::move_call(
   } else {
     bytes.ctz() + (if store is Some(_) { 4 } else { 0 })
   }
-  // All callers of this width share one helper. Keep the scalar
-  // lookup if even one caller only checked a wider span or skipped
-  // the inline probe. A split last store must not hide earlier loads.
-  if retry_lease && !tested && index < 8 {
-    c.retry_low = c.retry_low | (1 << index)
+  // An integer range can straddle the page while its leading fields
+  // fit. Probe those fields separately. A failed x87 window must keep
+  // the original ordered tag and service checks for every operand.
+  let probe : MoveProbe = if !retry_lease {
+    ImportMove
+  } else if tested || window_miss {
+    PageTags
+  } else {
+    PageIndex
   }
-  c.move_calls.push((c.bytes.length(), index, retry_lease))
+  c.move_calls.push((c.bytes.length(), index, probe))
   c.op(0)
   c.set(STOP)
   if store is None {
