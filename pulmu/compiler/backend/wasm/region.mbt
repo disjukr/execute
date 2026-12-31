@@ -35,6 +35,7 @@ fn Code::step(
   step : @ir.Step,
   depth : Int32,
   count : Int32,
+  inline_moves~ : Bool = true,
   scan~ : @optimize.Scan? = None,
   single~ : Array[Int32]? = None,
   grouped_reads~ : Bool = false,
@@ -352,7 +353,15 @@ fn Code::step(
             depth,
             saved=stack_word,
           ) {
-          self.move_call(a, bytes, None, ptr + 1, depth, from_stack~)
+          self.move_call(
+            a,
+            bytes,
+            None,
+            ptr + 1,
+            depth,
+            from_stack~,
+            indexed=inline_moves,
+          )
         }
         i = next
         continue
@@ -519,7 +528,14 @@ fn Code::step(
         ALIAS,
         depth,
       ) {
-      self.move_call(a, store.bytes, Some(store.value), ALIAS, depth)
+      self.move_call(
+        a,
+        store.bytes,
+        Some(store.value),
+        ALIAS,
+        depth,
+        indexed=inline_moves,
+      )
     }
   } else if self.shared &&
     !self.held &&
@@ -1830,6 +1846,8 @@ pub fn emit(
   let mut profiled_write_groups = 0
   let mut profiled_sections = 0
   let mut profiled_checks_saved = 0
+  let mut private_records = 0
+  let mut private_checks_saved = 0
   let mixed_skips = if measure is Some(_) {
     Some(FixedArray::make(10, 0))
   } else {
@@ -2477,10 +2495,28 @@ pub fn emit(
         }
         None
       }
-      // Only retry on matching live Tier 1 evidence. Keep blocks which
-      // already hold their stores across instructions on that path.
       let sites = cells.map(groups => groups[index])
-      let record = if combined is None &&
+      // No branch profile is needed to prove a straight-line fragment.
+      // Use only whole, already budgeted fragments in ordinary PE32
+      // baselines. A profiled retry keeps its existing stripe protocol.
+      let record = if !optimize &&
+        !traced &&
+        !mapped &&
+        c.outline &&
+        c.low_index() &&
+        !c.batch &&
+        series is None &&
+        parameters == 0 &&
+        combined is None &&
+        sites is None &&
+        !cycle &&
+        motion is None &&
+        search is None &&
+        compare is None &&
+        parts.length() >= 2 &&
+        !block.steps.any(s => s.x87 is Some(_)) {
+        @optimize.private_record32(block.steps, parts)
+      } else if combined is None &&
         !(sites is Some(groups) && !groups.is_empty()) &&
         retry_mixed &&
         !c.batch &&
@@ -2569,16 +2605,23 @@ pub fn emit(
           i >= group.first &&
           i <= group.last {
           if i == group.first {
-            if group.first != 0 || group.last + 1 != parts.length() {
-              profiled_sections += 1
-            } else if group.plan.rights == 1 {
-              profiled_read_groups += 1
-            } else {
-              profiled_write_groups += 1
-            }
-            profiled_checks_saved += group.checks - 1
             let count = parts[group.last].end - fragment.start
-            c.mixed(group.plan, count, None)
+            if !optimize {
+              c.private_record(group.plan, count)
+              private_records += 1
+              private_checks_saved += group.checks - 1
+              dead_stores += group.plan.removed
+            } else {
+              if group.first != 0 || group.last + 1 != parts.length() {
+                profiled_sections += 1
+              } else if group.plan.rights == 1 {
+                profiled_read_groups += 1
+              } else {
+                profiled_write_groups += 1
+              }
+              profiled_checks_saved += group.checks - 1
+              c.mixed(group.plan, count, None)
+            }
             forwarded_loads += group.plan.forwarded
             reused_loads += group.plan.reused
           }
@@ -2685,13 +2728,17 @@ pub fn emit(
         } else {
           None
         }
+        let private_miss = !optimize &&
+          record is Some(group) &&
+          i >= group.first &&
+          i <= group.last
         if (fragment.grouped_reads || fragment.grouped_stores) &&
           c.low_index() &&
           !c.batch &&
           motion is None &&
           known is None &&
           repeated is None &&
-          record is None &&
+          (record is None || !optimize) &&
           scan is None &&
           span is None &&
           compare is None {
@@ -2711,6 +2758,11 @@ pub fn emit(
             c.step(block.steps[pos], depth + 1, 1)
           }
           c.op(0x0b)
+          // This fragment has its own scalar restart. The range may
+          // split while an individual push group still fits.
+          if record is Some(group) && i == group.last {
+            c.op(0x0b)
+          }
           continue
         }
         if motion is Some(pre) {
@@ -2765,6 +2817,9 @@ pub fn emit(
           fragment.step,
           depth,
           count,
+          // The range already missed. Let the ordinary move helper
+          // decide each individual operand on this path.
+          inline_moves=!private_miss,
           deferred~,
           returned~,
           activation~,
@@ -3342,6 +3397,8 @@ pub fn emit(
     mark(90, profiled_write_groups)
     mark(91, profiled_sections)
     mark(92, profiled_checks_saved)
+    mark(132, private_records)
+    mark(133, private_checks_saved)
     mark(106, c.range_reads)
     mark(107, c.range_scans)
     mark(93, single_groups)

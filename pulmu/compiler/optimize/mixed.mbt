@@ -18,14 +18,28 @@ pub(all) struct Mixed {
 }
 
 ///|
-/// Prove a full-width base plus constant displacement using the renamed
-/// operands. This handles stack adjustments and rejects truncations,
-/// scaled indices, segment bases and addresses loaded from memory.
-fn Values::relative(v : Values, address : Int32) -> (Int32, Int32)? {
+/// Recover a base plus displacement after renaming. The private PE32
+/// emitter masks the lowest byte address and guards the entire span
+/// against a page crossing (including wrap through zero). Thus inner
+/// dword masks on additions preserve the same offsets. Prove that the
+/// original effective address itself cannot contain a high half first.
+/// Full-width and strided plans must still reject truncation.
+fn Values::relative(
+  v : Values,
+  address : Int32,
+  private32~ : Bool = false,
+) -> (Int32, Int32)? {
+  if private32 && v.bits(address).may > 0xffffffffUL {
+    return None
+  }
   let mut id = address
   let mut delta = 0UL
   while id >= @ir.SLOTS {
     match v.nodes[id - @ir.SLOTS] {
+      Bin(And, a, b) if private32 && v.constant(b) == Some(0xffffffffUL) =>
+        id = a
+      Bin(And, a, b) if private32 && v.constant(a) == Some(0xffffffffUL) =>
+        id = b
       Bin(Add, a, b) if v.constant(a) is Some(k) => {
         delta += k
         id = b
@@ -40,6 +54,9 @@ fn Values::relative(v : Values, address : Int32) -> (Int32, Int32)? {
       }
       _ => return None
     }
+  }
+  if private32 {
+    delta = delta.to_int().to_int64().reinterpret_as_uint64()
   }
   guard id < @ir.PC && delta + 4095UL < 8191UL else { return None }
   Some((id, delta.to_int()))
@@ -81,6 +98,7 @@ fn record_block(
   stream : Bool,
   path~ : Bool = false,
   fields~ : Bool = false,
+  private32~ : Bool = false,
   stack~ : ((@ir.Step, Int32, Int32) -> Int32?)? = None,
 ) -> Result[Mixed, MixedSkip] {
   guard steps.length() >= 2 && steps.length() <= 24 else { return Err(Shape) }
@@ -134,7 +152,7 @@ fn record_block(
           let projection = match (stack, node) {
             (Some(project), Check(id, _, _, _)) =>
               project(s, id, width).map(d => (@ir.SP, d))
-            _ => v.relative(a)
+            _ => v.relative(a, private32~)
           }
           guard projection is Some((reg, d)) && (base == -1 || base == reg) else {
             return Err(Address)
@@ -271,7 +289,7 @@ fn record_block(
     offset: offsets[s.address].0 - low + s.offset,
     value: remap(s.value),
   })
-  let committed = if path || stack is Some(_) {
+  let committed = if path || private32 || stack is Some(_) {
     remaining_stores(writes)
   } else {
     writes
@@ -326,14 +344,33 @@ pub(all) struct RecordGroup {
 }
 
 ///|
-/// Tier 1 attempts mixed reads and writes over complete blocks. After
-/// promotion, try its checked-address proof on the remaining single-
+/// Private baselines permit both reads and writes under one low-page
+/// guard. The profiled path uses the ordinary full-width stripe proof.
+pub fn private_record32(
+  steps : Array[@ir.Step],
+  parts : Array[Fragment],
+) -> RecordGroup? {
+  record_group(steps, parts, true, true)
+}
+
+///|
+/// After promotion, try the checked-address proof on the remaining single-
 /// direction accesses, or on a section ending before a second base.
 /// Work only on an integer schedule with no cross-fragment vector group.
 pub fn profiled_record(
   steps : Array[@ir.Step],
   parts : Array[Fragment],
   single_direction~ : Bool,
+) -> RecordGroup? {
+  record_group(steps, parts, single_direction, false)
+}
+
+///|
+fn record_group(
+  steps : Array[@ir.Step],
+  parts : Array[Fragment],
+  single_direction : Bool,
+  private32 : Bool,
 ) -> RecordGroup? {
   guard steps.length() <= 48 else { return None }
   let checked : Array[(Int32, Int32)] = []
@@ -355,8 +392,8 @@ pub fn profiled_record(
   // Adjacent loads and spills may already have one check in baseline SSA.
   guard total >= 2 else { return None }
   if single_direction &&
-    record_block(steps, false, fields=true) is Ok(plan) &&
-    plan.rights is (1 | 2) {
+    record_block(steps, false, fields=true, private32~) is Ok(plan) &&
+    (private32 || plan.rights is (1 | 2)) {
     return Some({ plan, first: 0, last: parts.length() - 1, checks: total, })
   }
   // A failing base, extent or overlap proof is common. Bound the number
@@ -374,7 +411,7 @@ pub fn profiled_record(
       }
       attempts += 1
       let group = steps[low:high].to_owned()
-      if record_block(group, false, fields=true) is Ok(plan) {
+      if record_block(group, false, fields=true, private32~) is Ok(plan) {
         let before = if start == 0 { 0 } else { checked[start - 1].1 }
         return Some({ plan, first, last, checks: end_checks - before, })
       }

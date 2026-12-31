@@ -9,6 +9,7 @@ fn Code::record_values(
   alignment : Int32,
   reduced : Bool,
   stream : Bool,
+  direct~ : Bool = false,
   offset~ : Int32? = None,
   deferred~ : @optimize.DeferredFlags? = None,
 ) -> Unit {
@@ -25,7 +26,9 @@ fn Code::record_values(
       Literal(_) | CodeAddress(_) => continue
       Check(_, _, _, _) => {
         checked = true
-        if offset is Some(at) {
+        if direct {
+          c.get(TARGET)
+        } else if offset is Some(at) {
           c.field_pointer()
           if at != 0 {
             c.lit(at.to_uint64())
@@ -83,6 +86,37 @@ fn Code::stack_span(
   } else {
     c.assign(span.step.writes)
   }
+  c.retire(count)
+  c.constants = None
+  c.raw(b"\x0c\x01\x0b")
+}
+
+///|
+/// The low-page entry proves the complete range is resident, private
+/// and writable under the live lease. From that point until commit,
+/// all operands are plain Wasm accesses with no calls or traps. A
+/// miss resumes the original checked fragments before any change.
+fn Code::private_record(
+  c : Code,
+  plan : @optimize.Mixed,
+  count : Int32,
+) -> Unit {
+  let s = plan.step
+  c.raw(b"\x02\x40\x02\x40")
+  c.value(plan.base)
+  if plan.low != 0UL {
+    c.lit(plan.low)
+    c.op(0x7c)
+  }
+  c.raw(b"\xa7\xad")
+  c.set(MOVE_ADDRESS)
+  c.indexed_span(plan.extent, TARGET)
+  c.set(TARGET)
+  c.record_values(s, 1, false, false, direct=true)
+  for store in s.stores {
+    c.store(store)
+  }
+  c.assign(s.writes)
   c.retire(count)
   c.constants = None
   c.raw(b"\x0c\x01\x0b")
