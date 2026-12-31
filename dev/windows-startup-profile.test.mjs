@@ -59,8 +59,8 @@ test("private profiling separates Pulmu installations, service returns and waits
   const dest=join(folder,"profile");
   await instrumentWorkers(folder,dest);
   const worker=await readFile(join(dest,"execute-runtime","process-worker.js"),"utf8");
-  const start=worker.indexOf("const profile=(");
-  const end=worker.indexOf("const timing={ profile,",start);
+  const end=worker.indexOf("const timing={ profile,");
+  const start=worker.lastIndexOf("const profile=(",end);
   assert.ok(start>=0 && end>start);
   const events=[];
   const collector=new Function("data","totalActive","console",
