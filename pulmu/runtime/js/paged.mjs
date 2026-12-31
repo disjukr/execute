@@ -1102,7 +1102,8 @@ export class PagedCpu {
     try {
       const exports = new WebAssembly.Instance(module, { env: this.#env }).exports;
       const { f, j, p, v } = exports;
-      if (this.#measured && exports.q && (entry.path || (this.#autoPasses && entry.tier===2)))
+      if (this.#measured && exports.q && (entry.path || (this.#autoPasses && entry.tier===2) ||
+          (profile && entry.tier===1 && typeof p==="function")))
         entry.completions = completionCounters(module,exports);
       // Both entries accept zero as an unhinted lookup. Only linked
       // calls can provide a label, after matching the installed PC.
@@ -2825,7 +2826,11 @@ export class PagedCpu {
     const request = {tier, entries, windows, edges, atomicEpoch:!!this.#env.epochAddress,
       maximum:this.#maximum, longMode:this.#longMode,
       shared:this.#options.soleThread ? false : this.#options.shared};
-    if (tier === "tier1") this.#baselineAdvice(request, chunks.size > 1 && chunks.get(origin).channel?.promote);
+    if (tier === "tier1") {
+      this.#baselineAdvice(request, chunks.size > 1 && chunks.get(origin).channel?.promote);
+      if (this.#measured && !this.#longMode && chunks.size>1 && request.advice)
+        request.countPasses=true;
+    }
     if (this.#baseline.pageRefs && !this.#options.soleThread) {
       const channels = Array.from(chunks.values(), region => region.channel);
       if (channels.every(channel => channel?.reference)) return {...request, channels};

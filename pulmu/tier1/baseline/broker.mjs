@@ -186,7 +186,8 @@ export function createPulmuBaselineBroker(compile,notify=postPulmuUpdate) {
       const variant=request.directCalls ? path+calls+request.directCalls+(request.countPasses?"/count":"")+
         (request.inlineHeat?"/heat-"+request.inlineHeat.join(","):"") :
         request.passPlan ? path+"/select-v1-"+request.passPlan.budget+(request.countPasses?"/count":"") :
-        request.fpFunctions ? path+"/fp-"+request.fpFunctions : path;
+        request.fpFunctions ? path+"/fp-"+request.fpFunctions :
+        request.tier==="tier1" && request.countPasses ? path+"/count" : path;
       const key=[variant,page.key,+!!request.atomicEpoch,layout.join(","),entries.join(","),
         request.edges.join(","),installed?.join(",")].join("/")+profile;
       const baseline=request.tier==="tier1";

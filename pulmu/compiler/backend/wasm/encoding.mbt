@@ -800,8 +800,11 @@ fn Code::finish(
     (indexed is Some(_)).to_int() +
     (routes > 0).to_int() +
     polls.to_int()
+  // An observed Tier 1 transaction counts commits after the complete
+  // advice table. Its global index can cross the one-byte LEB limit.
+  let counter = globals_count + routes
   m.op(7)
-  m.uint(1 + 4 * exported)
+  m.uint(1 + 4 * exported + (trip_counter && counter >= 128).to_int())
   m.op(exported)
   m.raw(b"\x01f\x00")
   if indexed is Some(_) {
@@ -824,10 +827,9 @@ fn Code::finish(
     m.op(imported + with_entry)
   }
   if trip_counter {
-    // Diagnostic Tier 2 compilations have no Tier 1 route globals.
     m.raw(b"\x01q\x03")
-    m.op(globals_count)
-    m.export_arms(self.arm_steps, globals_count)
+    m.uint(counter)
+    m.export_arms(self.arm_steps, counter)
   }
   // Direct groups have no path profile or per-trip arm counters.
   for i in 0..<crossings {

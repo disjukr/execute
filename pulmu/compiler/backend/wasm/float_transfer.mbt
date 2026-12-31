@@ -143,6 +143,7 @@ fn Code::baseline_transfer(
   order : Map[UInt64, Int32],
   origin : UInt64,
   segments : Int32,
+  count : Bool,
 ) -> Code? {
   guard parent.low_index() &&
     parent.epoch_global &&
@@ -220,6 +221,9 @@ fn Code::baseline_transfer(
           c.observe_transfer(block, index, false, ret, actual=next)
         }
         c.leaf_group(homes, previous, 0UL)
+        if count {
+          c.trip_tick(words.length())
+        }
       }),
     )
     return Some(c.transfer_fallback())

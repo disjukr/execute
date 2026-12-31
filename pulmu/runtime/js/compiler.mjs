@@ -232,7 +232,7 @@ export class Compiler {
       Number(deopt), Number(privateMemory), Number(bindTemplates), Number(planRegion), Number(splitRepair),
       Number(!!callLoop) | (hotPath ? 2 : 0) | (tier === 1 && advice === "returns" ? 4 : 0) | initial << 3 | passes,
       Number(byteFills === true) | (tier === 2 ? passBudget << 1 : 0) |
-      (tier === 2 && (passBudget || transfer) && countPasses ? 16 : 0) |
+      (countPasses && (tier === 1 ? !!advice : tier === 2 && (passBudget || transfer)) ? 16 : 0) |
       // Keep bit 8 and the next two bits for the prefix and root count.
       (callChain ? 65536 : 0) | (indirectCall ? 131072 : 0) | (pair ? 262144 : 0) |
       (tier === 2 ? ((transfer & 7) << 5) | ((transfer >> 3) << 11) : 0) |

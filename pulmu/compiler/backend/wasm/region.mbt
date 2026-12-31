@@ -3354,7 +3354,7 @@ pub fn emit(
     relocate is Some((origin, _)) &&
     region_order is Some(order) &&
     summary is Some(words) {
-    c.baseline_transfer(blocks, words, order, origin, segments)
+    c.baseline_transfer(blocks, words, order, origin, segments, count_passes)
   } else if cycle &&
     !indexed &&
     call_group is None &&
@@ -3409,7 +3409,8 @@ pub fn emit(
       None
     },
     trip_counter=((loop_bodies & 2) != 0 && !bodies.is_empty()) ||
-      (float_functions == 2 && leaf is Some(_)),
+      (float_functions == 2 && leaf is Some(_)) ||
+      (!optimize && count_passes && region_order is Some(_) && shortcut is Some(_)),
     route=if entry_layout &&
       loop_edges is Some(edges) &&
       region_order is Some(roots) {
