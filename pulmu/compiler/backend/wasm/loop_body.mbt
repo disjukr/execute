@@ -234,10 +234,23 @@ fn Code::loop_spans(
       }
     }
     if interval >= 0 && definitions is Some(leaf) && snapshot is Some(s) {
+      // Keep the original even stamp on interval hits. The commit
+      // still checks it after every read. A changing sibling could
+      // have supplied the original sample, so only the invariant
+      // writer can be a source for this optimization.
+      let cached = s.held >= 0 &&
+        (
+          s.roots.is_empty() ||
+          s.roots[i] is None ||
+          (s.roots[i] is Some(page) && page.source == s.writers[0])
+        )
+      if cached {
+        c.loop_sample(s, i, i + 1, fail=depth)
+      }
       c.span_interval(interval, pointer, width, leaf)
-      // Both hits and misses sample the current generation before
-      // the first dereference. No previous data observation survives.
-      c.loop_sample(s, i, i + 1, fail~)
+      if !cached {
+        c.loop_sample(s, i, i + 1, fail~)
+      }
     }
   }
 }

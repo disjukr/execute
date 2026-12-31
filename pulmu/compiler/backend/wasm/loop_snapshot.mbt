@@ -202,6 +202,27 @@ fn Code::loop_claim(
   // Already owned writers need no second claim. Every active
   // read must still agree with the version sampled for this trip.
   let held = if window is Some(w) { w.done } else { s.held }
+  if s.held >= 0 && count == 1 {
+    // A private stack writer may span several committed trips. Share
+    // the validation tail, but roll back only a fresh acquisition.
+    // Earlier commits are published by the common exit on a miss.
+    let (word, stamp) = s.words[s.writers[0]]
+    c.get(s.held)
+    c.raw(b"\x50\x04\x40")
+    c.get(word)
+    c.get(stamp)
+    c.get(stamp)
+    c.raw(b"\x42\x01\x84\xfe\x49\x03\x00")
+    c.get(stamp)
+    c.raw(b"\x52\x0d\x02\x0b\x02\x40")
+    c.loop_validate(s, indexed, 0, deferred~)
+    c.raw(b"\x0c\x01\x0b")
+    c.get(s.held)
+    c.raw(b"\x50\x04\x40")
+    c.loop_release(s, 0, false)
+    c.raw(b"\x0b\x0c\x01\x0b")
+    return
+  }
   if held >= 0 {
     c.get(held)
     c.raw(b"\x50\x45\x04\x40")
