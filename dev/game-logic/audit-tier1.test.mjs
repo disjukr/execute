@@ -69,6 +69,11 @@ test("shared body costs are split across barriers without counting a PC twice",(
   assert.equal(all.bodies.multipleMs,6);
   assert.deepEqual(all.barriers.map(r=>[r.key,r.ms,r.shortMs,r.multipleMs,r.shortMultipleMs]),[
     ["promoted",3,3,3,3],["spine",2,0,2,0],["sampling",1,1,1,1]]);
+  Object.assign(end.promotions[0].promotion,{edges:12,run:8,pairs:1,suppressed:1});
+  const second=audit({fromMs:1,toMs:2,entries,totals:[{...common,clockNs:0}]},
+    {start:{session:"id",capturedMs:1,promotions:[]},end});
+  assert.deepEqual(second.all.barriers.map(r=>[r.key,r.ms]),[
+    ["promoted",3],["spine",2],["suppressed",1]]);
 });
 
 test("incoming handoffs do not imply an outgoing nomination",()=>{
@@ -91,6 +96,12 @@ test("one advice record per block is weighted by interval visits across pages",(
   assert.deepEqual(observedBlocks(costs,{end:{promotions:[row]}}),{
     blocks:1,visits:10,steps:30,checks:30,writers:10,branches:0,cycles:10,mixed:{address:10}});
   assert.throws(()=>observedBlocks(costs,{end:{promotions:[row,row]}}),/Duplicate/);
+  const mixed={...row,unlinkedBlocks:[["28",5,99,-1,0x115]]};
+  costs.blocks.push({thread:"one",body:2,pc:"28",visits:4,size:5,taken:2});
+  assert.deepEqual(observedBlocks(costs,{end:{promotions:[mixed]}}),{
+    blocks:2,visits:14,steps:50,checks:50,writers:14,branches:4,cycles:10,mixed:{address:10,accepted:4}});
+  mixed.unlinkedBlocks.push(["8212",3,900,-1,0]);
+  assert.throws(()=>observedBlocks(costs,{end:{promotions:[mixed]}}),/Duplicate/);
 });
 
 test("unlinked blocks use interval visits once per body, even across several public PCs",()=>{

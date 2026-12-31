@@ -106,14 +106,17 @@ function lengthClass(e) {
 // once per physical block and use interval visits, never public calls.
 export function observedBlocks(costs,trace) {
   const hints=new Map();
-  for (const {thread,bodyId,pc,blockCounts} of trace.end.promotions) {
-    for (const [offset,size,,,word] of blockCounts??[]) {
-      if (word===undefined) continue;
-      const at=(BigInt(pc)&-4096n)+BigInt(offset);
+  for (const {thread,bodyId,pc,blockCounts,unlinkedBlocks} of trace.end.promotions) {
+    function add(at,size,word) {
+      if (word===undefined) return;
       const key=[thread,bodyId,at].join("/");
       if (hints.has(key)) throw Error("Duplicate observed block");
       hints.set(key,{size,word});
     }
+    for (const [offset,size,,,word] of blockCounts??[])
+      add((BigInt(pc)&-4096n)+BigInt(offset),size,word);
+    // A private page has no public PC from which to infer its base.
+    for (const [address,size,,,word] of unlinkedBlocks??[]) add(address,size,word);
   }
   const result={blocks:0,visits:0,steps:0,checks:0,writers:0,branches:0,cycles:0,mixed:{}};
   const codes=["none","accepted","shape","barrier","address","extent","access","overlap","effect"];
@@ -194,7 +197,7 @@ function barrier({stage}) {
   if (stage.startsWith("spine") || stage==="multipleStops") return "spine";
   if (["ineligible","replaced","fallback"].includes(stage)) return "inactive";
   if (["passPrice","callPrice","pending","replacement"].includes(stage)) return "admission";
-  if (stage==="merged" || stage==="promoted") return stage;
+  if (stage==="merged" || stage==="promoted" || stage==="suppressed") return stage;
   return "other";
 }
 
