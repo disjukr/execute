@@ -1,8 +1,29 @@
 // SPDX-License-Identifier: MIT
 
 ///|
+/// Compare translated bytes, not guest addresses. For [a,a+n) and
+/// [b,b+m), 1-n <= a-b < m detects partial and complete overlaps.
+/// On a hit return to the original header before the first store.
+fn Code::guard_prior_store(
+  c : Code,
+  store : @ir.Store,
+  pointer : Int32,
+  width : Int32,
+) -> Unit {
+  c.value(store.address)
+  c.value(pointer)
+  c.op(0x7d)
+  if store.bytes > 1 {
+    c.lit((store.bytes - 1).to_uint64())
+    c.op(0x7c)
+  }
+  c.lit((store.bytes + width - 1).to_uint64())
+  c.raw(b"\x54\x0d\x00")
+}
+
+///|
 /// A failed probe branches to the untouched header. All memory reads
-/// precede the optional store, including for aliased virtual mappings.
+/// precede the ordered stores, including for aliased virtual mappings.
 /// The backedge alone commits and consumes its exact path length.
 fn Code::branch_trip(
   c : Code,
@@ -26,7 +47,7 @@ fn Code::branch_trip(
   c.get(FUEL)
   c.lit(minimum.to_uint64())
   c.raw(b"\x54\x0d\x00")
-  if plan.fixed is Some(_) {
+  if plan.fixed is Some(_) && plan.updates is None {
     // Wait for two trips before probing. Short chains often end on
     // the first or second lookup. This fuel sample shares the pointer
     // walk's backoff slot. Coincidences cannot bypass a safety check.
@@ -50,7 +71,6 @@ fn Code::branch_trip(
   c.get(FUEL)
   c.set(ACQUIRED_FUEL)
   c.loop_limit(minimum)
-  c.raw(b"\x03\x40\x02\x40")
   c.constants = Some(step.nodes)
   // Predicates, captures and counters are additional uses outside
   // the compacted step. Keep them out of single-use expression trees.
@@ -62,6 +82,9 @@ fn Code::branch_trip(
       }
     }
     pin(plan.repeat)
+    if plan.updates is Some(u) {
+      pin(u.keep)
+    }
     pin(plan.debit)
     for (_, id) in plan.votes {
       pin(id)
@@ -75,32 +98,59 @@ fn Code::branch_trip(
     c.typed = Some(words)
     words.start(step, uses, None)
   }
-  for i, node in step.nodes {
-    let id = @ir.SLOTS + i
-    if (plan.flags is Some(flags) && !flags.early[id]) ||
-      (c.stack is Some(uses) && uses[i] == 1) {
-      continue
-    }
-    match node {
-      Literal(_) | CodeAddress(_) => continue
-      Check(addr, width, _, _) => {
-        c.value(addr)
-        c.set(MOVE_ADDRESS)
-        c.indexed_pointer(width, TARGET)
-      }
-      Load(pointer, _, width) => {
-        c.value(pointer)
-        c.mem(loop_load(width), 0, 0)
-      }
-      _ => {
-        if c.save_word(i) {
+  // Move invariant translation probes ahead of the loop, preserving
+  // the original order of guest reads. A miss before the loop falls
+  // through to the public header with the entire budget intact.
+  fn emit(preheader : Bool) -> Unit {
+    for i, node in step.nodes {
+      let id = @ir.SLOTS + i
+      if plan.updates is Some(u) {
+        if !preheader && id == u.first {
+          c.value(u.keep)
+          c.raw(b"\x50\x0d\x00")
+        }
+        if preheader != u.fixed[id] {
           continue
         }
-        c.node(node, 0, id)
       }
+      if (plan.flags is Some(flags) && !flags.early[id]) ||
+        (c.stack is Some(uses) && uses[i] == 1) {
+        continue
+      }
+      match node {
+        Literal(_) | CodeAddress(_) => continue
+        Check(addr, width, _, _) => {
+          c.value(addr)
+          c.set(MOVE_ADDRESS)
+          c.indexed_pointer(width, TARGET)
+        }
+        Load(pointer, _, width) => {
+          if plan.updates is Some(_) {
+            for store in step.stores {
+              if store.address >= pointer {
+                break
+              }
+              c.guard_prior_store(store, pointer, width)
+            }
+          }
+          c.value(pointer)
+          c.mem(loop_load(width), 0, 0)
+        }
+        _ => {
+          if c.save_word(i) {
+            continue
+          }
+          c.node(node, 0, id)
+        }
+      }
+      c.set(c.slot(id))
     }
-    c.set(c.slot(id))
   }
+  if plan.updates is Some(_) {
+    emit(true)
+  }
+  c.raw(b"\x03\x40\x02\x40")
+  emit(false)
   c.value(plan.repeat)
   c.raw(b"\x50\x0d\x00")
   for store in step.stores {

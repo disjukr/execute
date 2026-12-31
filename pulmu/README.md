@@ -1105,6 +1105,18 @@ or precise restart. The fallback saves an even stripe generation,
 so a private update can use the value one to skip just that release.
 Explicit LOCK and implicit memory XCHG keep the ordered path.
 
+A private PE32 loop with two exits can combine a read-only test and
+a conditional block that updates up to three scalar operands. For
+example, a stream reader might copy one byte, advance a cursor and add
+to a checksum. The loop can translate invariant fields before entering
+but still reads their values on every trip. The first branch must
+select the update block before any of its guest data is read.
+If a later read overlaps a pending store in physical memory, or if a
+probe fails, the public header executes the uncommitted trip in order.
+Only a completed backedge writes the bytes, debits the budget and
+contributes to transfer counts. Both exit paths retain their original
+labels and precise flag results.
+
 A wide PE32 baseline can bind one range of dword fields to a stack or
 object register that no label in the body writes. The compiler requires
 at least three checks across two or more labels with the same 32-bit

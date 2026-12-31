@@ -14,6 +14,37 @@ pub(all) struct BranchTrip {
   debit : Int32
   repeat : Int32
   votes : Array[(Int32, Int32)]
+  updates : TripUpdates?
+}
+
+///|
+/// The early-exit predicate must hold before reading any data in
+/// the latch. Only invariant arithmetic and private translation
+/// probes are movable. In particular the field values are mutable.
+pub(all) struct TripUpdates {
+  keep : Int32
+  first : Int32
+  fixed : FixedArray[Bool]
+}
+
+///|
+fn trip_updates(s : @ir.Step, keep : Int32, first : Int32) -> TripUpdates {
+  let fixed = FixedArray::make(@ir.SLOTS + s.nodes.length(), false)
+  for i in 0..<8 {
+    fixed[i] = true
+  }
+  for (slot, _) in s.writes {
+    fixed[slot] = false
+  }
+  for i, node in s.nodes {
+    if node is Load(_, _, _) {
+      continue
+    }
+    let mut pinned = true
+    node.each_input(id => if !fixed[id] { pinned = false })
+    fixed[@ir.SLOTS + i] = pinned
+  }
+  { keep, first, fixed, }
 }
 
 ///|
@@ -34,7 +65,7 @@ priv struct TripBuilder {
 }
 
 ///|
-/// Every speculative access belongs to a dominating block. Arms may
+/// Each speculative read belongs to a dominating block. Arms may
 /// contain only total integer operations. In particular neither a
 /// speculative load nor a division may execute on an untaken arm.
 fn TripBuilder::lift(
@@ -42,6 +73,7 @@ fn TripBuilder::lift(
   index : Int32,
   slots : FixedArray[Int32],
   active : Int32,
+  updates~ : Bool = false,
 ) -> Int32? {
   let (b, mask) = flat_block(g.blocks[index], true)
   g.mask = g.mask | mask
@@ -59,19 +91,32 @@ fn TripBuilder::lift(
     for slot in 0..<@ir.SLOTS {
       ids[slot] = slots[slot]
     }
+    // Record at most one checked operand per latch instruction.
+    // Its check ID orders it relative to every earlier store, even
+    // if an invariant translation is hoisted in the backend.
+    if updates && s.stores.length() > 1 {
+      return None
+    }
+    let mut checked = false
     for j, node in s.nodes {
       match node {
         Check(_, 1 | 2 | 4, false, write) => {
-          guard (index == g.header && !write) || (index == g.latch && write) else {
+          if updates && checked {
+            return None
+          }
+          checked = true
+          guard (!write && (index == g.header || updates)) ||
+            (index == g.latch && write) else {
             return None
           }
         }
         Load(pointer, 0, width) => {
-          guard index == g.header &&
+          guard (index == g.header || updates) &&
             pointer >= @ir.SLOTS &&
-            s.nodes[pointer - @ir.SLOTS] is Check(_, w, false, false) &&
+            s.nodes[pointer - @ir.SLOTS] is Check(_, w, false, modified) &&
+            (!modified || (updates && s.single_update())) &&
             w == width &&
-            g.loads < 4 else {
+            g.loads < (if updates { 8 } else { 4 }) else {
             return None
           }
           g.loads += 1
@@ -82,7 +127,7 @@ fn TripBuilder::lift(
     }
     for store in s.stores {
       guard index == g.latch &&
-        g.stores.is_empty() &&
+        g.stores.length() < (if updates { 3 } else { 1 }) &&
         store.offset == 0 &&
         store.address >= @ir.SLOTS &&
         s.nodes[store.address - @ir.SLOTS] is Check(_, w, false, true) &&
@@ -284,7 +329,13 @@ fn TripBuilder::finish(g : TripBuilder) -> BranchTrip? {
       (work, hi, one)
     }
   }
-  guard g.loads > 0 && g.lift(g.latch, args, one) is Some(cond) && cond >= 0 else {
+  let start = v.nodes.length()
+  // A guarded update loop earns a larger access budget because each
+  // validated operation also removes a writer's stripe acquisition.
+  let updates = gate is Some(_) && end.steps.any(s => s.single_update())
+  guard g.loads > 0 &&
+    g.lift(g.latch, args, one, updates~) is Some(cond) &&
+    cond >= 0 else {
     return None
   }
   let again = if end.successors[0] == first.pc {
@@ -303,8 +354,26 @@ fn TripBuilder::finish(g : TripBuilder) -> BranchTrip? {
   } else {
     (g.votes, None)
   }
+  if updates {
+    let mut first = start
+    while first < v.nodes.length() && !(v.nodes[first] is Check(_, _, _, _)) {
+      first += 1
+    }
+    guard first < v.nodes.length() else { return None }
+    roots.push((keep, 0UL))
+    roots.push((@ir.SLOTS + first, 0UL))
+  }
   roots.push((v.fold(Bin(Add, work, v.add(Literal(len.to_uint64())))), 0UL))
-  roots.push((v.fold(Select(keep, again, v.add(Literal(0UL)))), 0UL))
+  roots.push(
+    (
+      if updates {
+        again
+      } else {
+        v.fold(Select(keep, again, v.add(Literal(0UL))))
+      },
+      0UL,
+    ),
+  )
   let step = compact(
     { ..end.steps[len - 1], nodes: v.nodes, writes, stores: g.stores, },
     Some(v),
@@ -343,6 +412,12 @@ fn TripBuilder::finish(g : TripBuilder) -> BranchTrip? {
     // Materialize that bit if it would overflow the capture bank.
     None => split_flags(step, slot => slot != @ir.CF, covered=true, extra~)
   }
+  let updates = if updates {
+    let first = roots.pop().unwrap().0
+    Some(trip_updates(step, roots.pop().unwrap().0, first))
+  } else {
+    None
+  }
   let votes = if g.observe { roots.map(p => (p.1.to_int(), p.0)) } else { [] }
   Some({
     step,
@@ -351,6 +426,7 @@ fn TripBuilder::finish(g : TripBuilder) -> BranchTrip? {
     fixed,
     budget: hi + len,
     debit,
+    updates,
     repeat,
     votes,
   })

@@ -39,6 +39,41 @@ test "PE32 early exits require a complete guarded backedge before committing a w
 }
 
 ///|
+test "PE32 guarded latches move only stable probes above ordered updates" {
+  let head = ssa_block(0UL, b"\x8b\x06\x3b\x46\x04\x73\x10", [23UL, 7UL])
+  let copy = b"\x0f\xb6\x54\x06\x10\x88\x17"
+  let tail = b"\x01\x56\x08\x47\x49\x75\xe9"
+  let body = ssa_block(7UL, copy + b"\xff\x06" + tail, [0UL, 23UL])
+  let labels = Map([(0UL, 0), (7UL, 1)])
+  let plan = private_branches32([head, body], labels, true)[0]
+  let u = plan.updates.unwrap()
+  assert_eq(plan.budget, 10)
+  assert_true(plan.fixed is Some([(0, 0x100000001UL), (1, 0x200000001UL)]))
+  assert_true(plan.step.nodes[u.first - @ir.SLOTS] is Check(_, 1, false, false))
+  assert_true(!u.fixed[plan.step.stores[0].address])
+  assert_true(u.fixed[plan.step.stores[1].address])
+  assert_true(u.fixed[plan.step.stores[2].address])
+  for i, node in plan.step.nodes {
+    if node is Load(_, _, _) {
+      assert_false(u.fixed[@ir.SLOTS + i])
+    }
+  }
+  // A memory XCHG carries an implicit barrier. A faulting operation
+  // or a fourth pending store also needs the ordinary path.
+  for op in [b"\x87\x06", b"\xf7\xf1", b"\x50\x50"] {
+    let rejected = ssa_block(7UL, copy + op + tail, [0UL, 23UL])
+    assert_true(private_branches32([head, rejected], labels, true).is_empty())
+  }
+  let lock_head = ssa_block(0UL, b"\x8b\x06\x3b\x46\x04\x73\x11", [24UL, 7UL])
+  let locked = ssa_block(
+    7UL,
+    copy + b"\xf0\xff\x06\x01\x56\x08\x47\x49\x75\xe8",
+    [0UL, 24UL],
+  )
+  assert_true(private_branches32([lock_head, locked], labels, false).is_empty())
+}
+
+///|
 test "PE32 branch trips bound both arms and reject non-speculative effects" {
   let blocks = [
     ssa_block(0UL, b"\x0f\xb6\x1e\x84\xdb\x78\x11", [24UL, 7UL]),
