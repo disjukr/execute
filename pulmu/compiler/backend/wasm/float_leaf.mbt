@@ -61,6 +61,7 @@ fn Code::leaf_inputs(
   fields~ : UInt64? = None,
   depth~ : Int32 = 0,
 ) -> Unit {
+  let mut magnitude = -1
   for raw, id in plan.reals {
     if fields is Some(active) && (active & plan.fields.unwrap()[raw]) == 0UL {
       continue
@@ -76,10 +77,6 @@ fn Code::leaf_inputs(
       c.op(0x62)
       c.trip_abort(TRIP_CONVERSION, depth)
     }
-    c.value(id)
-    c.lit(0x7fffffffUL)
-    c.op(0x83)
-    c.tee(TARGET)
     let (low, width) = if plan.limits is Some(limits) {
       limits[id]
     } else if plan.arithmetic_inputs is Some(needed) && !needed[id - @ir.SLOTS] {
@@ -87,15 +84,20 @@ fn Code::leaf_inputs(
     } else {
       (0x2f800000UL, 0x1c000000UL)
     }
-    c.lit(low)
-    c.op(0x7d)
-    c.lit(width)
-    c.op(0x56)
-    // A normal input needs just the unsigned interval check. On a
-    // miss both signed zeros have a zero low word after masking.
-    c.raw(b"\x04\x40")
-    c.get(TARGET)
-    c.op(0xa7)
+    if magnitude < 0 {
+      magnitude = c.typed_slot(0x7f)
+    }
+    // The interval is inclusive and both signed zeros are valid.
+    // Keep normal inputs on the unsigned i32 comparison alone.
+    c.as_float(32, id)
+    c.raw(b"\x8b\xbc")
+    c.with_index(0x22, magnitude)
+    c.op(0x41)
+    c.signed(low.to_int().to_int64())
+    c.raw(b"\x6b\x41")
+    c.signed(width.to_int().to_int64())
+    c.raw(b"\x4b\x04\x40")
+    c.with_index(0x20, magnitude)
     c.trip_abort(TRIP_MAGNITUDE, depth + 1)
     c.op(0x0b)
   }
