@@ -1096,6 +1096,15 @@ body. That body cannot renew the lease. A later invocation starts
 without local proofs, even if it observes the same guest PC or virtual
 page. Checks for a change to executable code remain independent.
 
+For an unlocked PE32 read-modify-write with one scalar load and
+one store to the same bytes, the exclusive reader can use this index
+for the whole instruction. There must be no possible fault, callback,
+second address or control transfer between them. A missing entry,
+a revoked lease or a split uses the usual translation, writer stripe
+or precise restart. The fallback saves an even stripe generation,
+so a private update can use the value one to skip just that release.
+Explicit LOCK and implicit memory XCHG keep the ordered path.
+
 A wide PE32 baseline can bind one range of dword fields to a stack or
 object register that no label in the body writes. The compiler requires
 at least three checks across two or more labels with the same 32-bit

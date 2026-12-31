@@ -779,6 +779,37 @@ fn Code::indexed_pointer(
 }
 
 ///|
+/// Keep the computation, flags and retirement on one path. An exclusive
+/// mapping lease and a resident RW page replace the stripe only for this
+/// instruction. On a miss take the ordinary writer lock. Its saved
+/// generation is always even (including saturation), so one marks a
+/// private update without reserving an address or a generation.
+fn Code::update_pointer(
+  c : Code,
+  depth : Int32,
+  address : Int32,
+  bytes : Int32,
+  aligned : Bool,
+  ptr : Int32,
+) -> Unit {
+  if aligned {
+    c.require_aligned(depth, address, bytes)
+  }
+  c.value(address)
+  c.set(MOVE_ADDRESS)
+  c.raw(b"\x02\x40\x02\x40")
+  c.indexed_span(bytes, TARGET)
+  c.set(c.slot(ptr))
+  c.lit(1UL)
+  c.set(STAMP)
+  c.raw(b"\x0c\x01\x0b")
+  c.map_operand(depth + 1, address, bytes, true, ptr, aligned~)
+  c.set(c.slot(ptr))
+  c.acquire(ptr)
+  c.op(0x0b)
+}
+
+///|
 /// On a miss resume at indexed_move with the original address.
 /// STOP is scratch only between a successful probe and the outer exit.
 /// Return true only if this exact scalar address had its own check.

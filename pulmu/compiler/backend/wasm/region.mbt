@@ -116,6 +116,22 @@ fn Code::step(
         step.single_update()
       )
     )
+  // A single_update has exactly one load and one store, with no
+  // possible exit, service call or other memory operation in between.
+  let private_update = rmw &&
+    !step.barrier &&
+    self.paged &&
+    self.short_access &&
+    self.versioned &&
+    !self.batch &&
+    self.low_index() &&
+    self.aliases is None &&
+    inline_moves &&
+    !grouped_stores &&
+    saved < 0 &&
+    array_pointer < 0 &&
+    array_cache < 0 &&
+    cursor is None
   if step.barrier {
     self.publish_word()
   }
@@ -196,6 +212,12 @@ fn Code::step(
       )
       // Uncached writes in a loop can still notify a code alias.
       field_access = !looping
+      i += 1
+      continue
+    }
+    if private_update && node is Check(a, bytes, aligned, true) {
+      self.update_pointer(depth, a, bytes, aligned, @ir.SLOTS + i)
+      self.held = true
       i += 1
       continue
     }
@@ -573,7 +595,14 @@ fn Code::step(
       self.shared &&
       !step.stores.is_empty() &&
       (!self.batch || step.barrier) {
+      if private_update {
+        self.get(STAMP)
+        self.raw(b"\x42\x01\x52\x04\x40")
+      }
       self.release()
+      if private_update {
+        self.op(0x0b)
+      }
     }
   }
   self.held = false
