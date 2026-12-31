@@ -224,6 +224,7 @@ pub fn batch(
   let mut low = 0L
   let mut high = 0L
   let mut rights = 0
+  let mut bias = 0UL
   for i = 0; i < code.length(); i = i + 3 {
     let word = code[i]
     let access = match @tape.kind(word) {
@@ -247,13 +248,26 @@ pub fn batch(
       _ => return None
     }
     let r = @tape.base_reg(word)
-    if r >= 16 || (base >= 0 && r != base) {
+    // A dword offset wraps independently of its segment. The
+    // descriptor is only a prediction. Each access checks the actual
+    // translated address, including a changing base or wrapped index.
+    let segmented = (r & 31) > 16
+    if (!segmented && r >= 16) ||
+      (
+        base >= 0 &&
+        (r != base || (segmented && code[i + 1] >> 32 != bias >> 32))
+      ) {
       return None
     }
-    let first = code[i + 1].reinterpret_as_int64()
+    let first = if segmented {
+      code[i + 1].to_int().to_int64()
+    } else {
+      code[i + 1].reinterpret_as_int64()
+    }
     let last = first + @tape.bytes(word).to_int64() - 1L
     if base < 0 || first < low {
       low = first
+      bias = code[i + 1]
     }
     if base < 0 || last > high {
       high = last
@@ -263,8 +277,8 @@ pub fn batch(
   }
   guard base >= 0 && high - low < 4096L else { return None }
   let words = body()
-  words[0] = (base.to_uint64() << 8) | rights.to_uint64()
-  words[1] = low.reinterpret_as_uint64()
+  words[0] = (base.to_uint64() << 32) | rights.to_uint64()
+  words[1] = bias
   words[2] = 4095UL - (high - low).reinterpret_as_uint64()
   Some({ words, kind: Local(period), })
 }
