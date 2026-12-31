@@ -49,6 +49,11 @@ const programs={
   // Three separate x87 groups on the first arm. Each of them can
   // update one previously empty cell without shifting the other seven.
   floats:"c7030000c03f c743040000003f c74308000080bf l: d903 d84b04 d84308 d95b0c d903 d84b04 d84308 d95b10 d903 d84b04 d84308 d95b14 eb @tail tail: 49 75 @l",
+  // FLD / FST(P) retain logical stack order. Include exact signed
+  // zeros and a double whose last bits must be rounded on store.
+  fstack:"l: d903 d94304 d94308 d9430c d95b10 d95b14 d95b18 d95b1c 49 75 @l",
+  fzero:"c70300000080 l: d903 d95314 d95b18 49 75 @l",
+  fround:"c7430455555555 c743085555d53f l: dd4304 d95b20 49 75 @l",
   // Controls for ALU, SSE and branch dispatch.
   flags:"l: 01d0 11c2 39d0 72 @small 31c2 eb @next small: 31d0 next: 49 75 @l",
   pairs:"l: 0f1006 0f104e10 0f57c1 0f1107 83c620 83c710 81fe00086000 72 @next be00006000 bf00086000 next: 49 75 @l",
