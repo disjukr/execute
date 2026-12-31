@@ -556,6 +556,11 @@ fn Code::float_leaf(
     held~,
     active=if batch is Some(_) { homes.active } else { -1 },
     late~,
+    crossing=if held >= 0 && !grouped && plan.resident_pages {
+      crossing_reads(plan)
+    } else {
+      0UL
+    },
     roots=if plan.share_stamps { plan.pages } else { [] },
   )
   if c.typed is Some(temps) && temps.reals {
@@ -629,6 +634,12 @@ fn Code::float_leaf(
           c.loop_sample(snapshot, i, i + 1)
         }
       }
+    }
+    if snapshot.crossing != 0UL {
+      // Mark the spare empty once per trip, before either arm.
+      // This writer already validates every read on its own stripe.
+      c.get(snapshot.words[snapshot.writers[0]].0)
+      c.set(snapshot.words[n].0)
     }
     // Every changing pointer still checks conflicts with all fixed
     // writers, even if it was numbered before them.

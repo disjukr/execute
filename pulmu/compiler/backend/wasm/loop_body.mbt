@@ -198,7 +198,9 @@ fn Code::loop_spans(
           s.pages + 2 * i
         }
         let resident = definitions is Some((leaf, _)) && leaf.resident_pages
-        if anchors is Some(_) &&
+        if (s.crossing & (1UL << i)) != 0UL {
+          c.span_pair(width, pointer, i, s, depth)
+        } else if anchors is Some(_) &&
           span.narrow &&
           span.terms is [(@ir.SP, 1UL)] &&
           span.rights is (1 | 2 | 3) &&

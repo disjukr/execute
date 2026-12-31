@@ -1,6 +1,66 @@
 // SPDX-License-Identifier: MIT
 
 ///|
+/// Restrict the extra probes to moving, read-only field groups
+/// larger than a scalar. Each has an independent interval cache.
+fn crossing_reads(plan : @optimize.FloatLeaf) -> UInt64 {
+  let mut mask = 0UL
+  for i, p in plan.pages {
+    let s = plan.spans[i]
+    if p is None && interval_reader(plan, i) && s.high - s.low > 8 {
+      mask = mask | (1UL << i)
+    }
+  }
+  mask
+}
+
+///|
+/// Probe both ends of a split PE32 interval. It is at most one
+/// page wide. Only consecutive physical frames permit a single host
+/// pointer and the ordinary full-width disjointness check. The
+/// interval cache still admits just starts inside the first page,
+/// so every split takes this path even after a successful read.
+fn Code::span_pair(
+  c : Code,
+  width : Int32,
+  pointer : Int32,
+  i : Int32,
+  s : LoopSnapshot,
+  fail : Int32,
+) -> Unit {
+  let spare = s.words.length() - 1
+  c.array_probe(1, 1, s.words[i].0, fail~, resident=true)
+  c.tee(pointer)
+  c.get(MOVE_ADDRESS)
+  c.lit(4095UL)
+  c.op(0x83)
+  c.lit((4096 - width).to_uint64())
+  c.raw(b"\x56\x04\x40")
+  // A second distinct crossing in the same trip needs another
+  // generation. Never replace one that is still awaiting validation.
+  c.get(s.words[spare].0)
+  c.get(s.words[s.writers[0]].0)
+  c.op(0x52)
+  c.trip_abort(TRIP_SPLIT, fail + 1)
+  c.get(MOVE_ADDRESS)
+  c.get(MOVE_ADDRESS)
+  c.lit((width - 1).to_uint64())
+  c.op(0x7c)
+  c.tee(MOVE_ADDRESS)
+  c.lit(0xffffffffUL)
+  c.op(0x56)
+  c.trip_abort(TRIP_SPLIT, fail + 1)
+  c.array_probe(1, 1, s.words[spare].0, fail=fail + 1, resident=true)
+  c.get(pointer)
+  c.lit((width - 1).to_uint64())
+  c.raw(b"\x7c\x52")
+  c.trip_abort(TRIP_SPLIT, fail + 1)
+  c.set(MOVE_ADDRESS)
+  c.loop_sample(s, spare, spare + 1, fail=fail + 1)
+  c.op(0x0b)
+}
+
+///|
 /// A lease can use the low index directly. On a miss try the checked
 /// tag for the current rights, including read-only mappings.
 fn Code::span_probe(

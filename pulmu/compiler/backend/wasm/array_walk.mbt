@@ -84,12 +84,14 @@ fn Code::array_probe(
   fail~ : Int32 = 0,
   resident~ : Bool = false,
 ) -> Unit {
-  c.get(MOVE_ADDRESS)
-  c.lit(4095UL)
-  c.op(0x83)
-  c.lit((4096 - width).to_uint64())
-  c.op(0x56)
-  c.trip_abort(TRIP_SPLIT, fail)
+  if width > 1 {
+    c.get(MOVE_ADDRESS)
+    c.lit(4095UL)
+    c.op(0x83)
+    c.lit((4096 - width).to_uint64())
+    c.op(0x56)
+    c.trip_abort(TRIP_SPLIT, fail)
+  }
   let frame = if cache < 0 { TARGET } else { cache + 1 }
   c.get(MOVE_ADDRESS)
   c.lit(0xfffffffffffff000UL)

@@ -11,6 +11,9 @@ priv struct LoopSnapshot {
   held : Int32
   active : Int32
   late : UInt64
+  // Non-batched leaves can spend the spare indexed sample on the
+  // second page of one moving input. Bits identify eligible spans.
+  crossing : UInt64
   roots : Array[@optimize.LeafPage?]
 }
 
@@ -22,6 +25,7 @@ fn Code::loop_snapshot(
   held~ : Int32 = -1,
   active~ : Int32 = -1,
   late~ : UInt64 = 0UL,
+  crossing~ : UInt64 = 0UL,
   roots~ : Array[@optimize.LeafPage?] = [],
 ) -> LoopSnapshot {
   let n = spans.length()
@@ -35,7 +39,7 @@ fn Code::loop_snapshot(
     }
   }
   words.push((c.slot(@ir.SLOTS + n + 1), base + n))
-  { words, writers, pages, roots, held, active, late, }
+  { words, writers, pages, roots, held, active, late, crossing, }
 }
 
 ///|
@@ -151,7 +155,8 @@ fn Code::loop_validate(
 ) -> Unit {
   let count = s.writers.length()
   for i, pair in s.words {
-    let spare = i + 1 == s.words.length() && s.active >= 0
+    let spare = i + 1 == s.words.length() &&
+      (s.active >= 0 || s.crossing != 0UL)
     if s.writers.contains(i) ||
       (!indexed && !spare && i + 1 == s.words.length()) {
       continue
