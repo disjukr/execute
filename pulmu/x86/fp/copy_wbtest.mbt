@@ -11,13 +11,13 @@ test "x87 exact copies preserve both words and exception metadata" {
   ) -> Unit raise {
     let desc = code(COPY, src, src, dst)
     let (bits, meta) = apply(desc, x, h, x, h, cw)
-    let (ref_bits, ref_meta) = precise(desc, x, h, x, h, cw)
+    let { lo: ref_bits, hi: ref_meta, } = precise(desc, x, h, x, h, cw)
     assert_eq(bits, ref_bits)
     assert_eq(meta, ref_meta)
     if dst == EXT && (src == F32 || src == F64) {
       let out = code(COPY, EXT, EXT, src)
       let (back, flags) = apply(out, bits, meta & 65535UL, 0UL, 0UL, cw)
-      let (ref_back, ref_flags) = precise(
+      let { lo: ref_back, hi: ref_flags, } = precise(
         out,
         bits,
         meta & 65535UL,

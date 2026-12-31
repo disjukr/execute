@@ -198,7 +198,7 @@ pub fn x87_result(
   if op >= ADD && op <= SQRT {
     return x87_binary(desc, x, xh, y, yh, control)
   }
-  let (lo, hi) = precise(desc, x, xh, y, yh, control)
+  let { lo, hi, } = precise(desc, x, xh, y, yh, control)
   X87Result::new(lo, hi, 4)
 }
 
@@ -314,8 +314,7 @@ pub fn apply_words(
     }
     return FPWords::new(value.reinterpret_as_uint().to_uint64(), status)
   }
-  let (lo, hi) = precise(desc, x, xh, y, yh, control)
-  { lo, hi, }
+  precise(desc, x, xh, y, yh, control)
 }
 
 ///|
@@ -326,15 +325,18 @@ fn precise(
   y : UInt64,
   yh : UInt64,
   control : UInt64,
-) -> (UInt64, UInt64) {
+) -> FPWords {
   let op = desc & 31
   let dst = (desc >> 11) & 7
   let sse = (desc & 16384) != 0
   let ctrl = control.to_int()
   let daz = sse && (ctrl & 64) != 0
-  let (a, fa) = decode((desc >> 5) & 7, x, xh, daz)
-  let (b, fb) = if op == COPY || op == SQRT || op == TRUNCATE || op == ROUND {
-    (zero(false), 0)
+  let { value: a, flags: fa, } = decode((desc >> 5) & 7, x, xh, daz)
+  let { value: b, flags: fb, } = if op == COPY ||
+    op == SQRT ||
+    op == TRUNCATE ||
+    op == ROUND {
+    Evaluated::new(zero(false), 0)
   } else {
     decode((desc >> 8) & 7, y, yh, daz)
   }
@@ -346,7 +348,7 @@ fn precise(
       fa | fb
     }
     let status = compare(a, b, op == UCMP) | inputs
-    return (0UL, status.to_uint64() << 16)
+    return FPWords::new(0UL, status.to_uint64() << 16)
   }
   if !sse && dst == EXT && (a.nan() || b.nan()) {
     // An unsupported encoding takes precedence over any NaN. Choose
@@ -361,9 +363,9 @@ fn precise(
     } else {
       a.quiet()
     }
-    let (lo, hi) = extended(selected)
+    let { lo, hi, } = extended(selected)
     let invalid = unsupported || a.signaling() || b.signaling()
-    return (lo, hi | (invalid.to_uint64() << 16))
+    return FPWords::new(lo, hi | (invalid.to_uint64() << 16))
   }
   let priority = (op == DIV && b.exp == ZERO) ||
     (op == SQRT && a.neg && a.exp != ZERO)
@@ -375,7 +377,7 @@ fn precise(
     ((fa | fb) & DENORMAL) != 0 {
     // An unmasked source exception prevents the operation, including
     // any inexact result it would otherwise produce.
-    return (0UL, DENORMAL.to_uint64() << 16)
+    return FPWords::new(0UL, DENORMAL.to_uint64() << 16)
   }
   let (result, flags) = if op == ROUND {
     let mode = if !sse || (desc & (4 << 15)) != 0 {
@@ -404,7 +406,7 @@ fn precise(
   } else {
     fa | fb | flags
   }
-  let (lo, hi) = match dst {
+  let { lo, hi, } = match dst {
     EXT => extended(result)
     F32 | F64 => {
       if !sse &&
@@ -420,7 +422,10 @@ fn precise(
       if flush {
         raised = raised | UNDERFLOW | INEXACT
       }
-      (pack(if flush { zero(result.neg) } else { result }, dst == F32), 0UL)
+      FPWords::new(
+        pack(if flush { zero(result.neg) } else { result }, dst == F32),
+        0UL,
+      )
     }
     _ => {
       let { word: n, flags: extra, } = integer(
@@ -433,7 +438,7 @@ fn precise(
         },
       )
       raised = raised | extra
-      (n, 0UL)
+      FPWords::new(n, 0UL)
     }
   }
   if !sse && dst != EXT && (raised & ctrl.lnot() & (UNDERFLOW | OVERFLOW)) != 0 {
@@ -442,7 +447,7 @@ fn precise(
   if sse {
     raised = raised & 63
   }
-  (lo, hi | (raised.to_uint64() << 16))
+  FPWords::new(lo, hi | (raised.to_uint64() << 16))
 }
 
 ///|

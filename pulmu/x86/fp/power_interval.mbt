@@ -66,7 +66,7 @@ fn fraction_round(
     head,
     tail | 1UL,
   )
-  let (sig, se) = extended(value)
+  let { lo: sig, hi: se, } = extended(value)
   (sig, se | (flags.to_uint64() << 16))
 }
 
@@ -205,14 +205,14 @@ pub fn x87_power_result(
     (xh & 32767UL) < 32767UL &&
     (yh & 32767UL) > 0UL &&
     (yh & 32767UL) < 32767UL {
-    let (a, _) = decode(EXT, x, xh, false)
+    let { value: a, .. } = decode(EXT, x, xh, false)
     let (lo, hi) = if desc == EXP2M1 && a.exp < 0 && a.exp >= -46 {
       binary_exp2m1(a, ctrl)
     } else if desc == LOG &&
       (yh & 32768UL) == 0UL &&
       y > TOP &&
       (y & 1UL) == 0UL {
-      let (b, _) = decode(EXT, y, yh, false)
+      let { value: b, .. } = decode(EXT, y, yh, false)
       binary_log_product(a, b, ctrl)
     } else {
       (0UL, 0UL)

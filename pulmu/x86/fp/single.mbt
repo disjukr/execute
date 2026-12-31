@@ -131,6 +131,6 @@ fn x87_binary(
       route = 7
     }
   }
-  let (lo, hi) = precise(desc, x, xh, y, yh, control)
+  let { lo, hi, } = precise(desc, x, xh, y, yh, control)
   { lo, hi, route, }
 }

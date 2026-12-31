@@ -64,7 +64,8 @@ test "FSIN and FCOS preserve the last bit, C1 and exception status" {
           let xh = se | sign
           let (lo, hi, route) = x87_trig(op, sig, xh, sig, xh, ctrl)
           assert_eq(route, 4)
-          assert_eq((lo, hi), precise(op, sig, xh, sig, xh, ctrl))
+          let expected = precise(op, sig, xh, sig, xh, ctrl)
+          assert_eq((lo, hi), (expected.lo, expected.hi))
         }
       }
     }

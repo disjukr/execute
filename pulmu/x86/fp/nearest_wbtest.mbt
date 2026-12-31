@@ -33,7 +33,9 @@ test "binary64 arithmetic and conversions match complete exception metadata" {
   fn check(a : UInt64, b : UInt64, control : UInt64) -> Unit raise {
     for desc in operations {
       let (lo, flags) = apply(desc, a, 0UL, b, 0UL, control)
-      let (ref_lo, ref_flags) = precise(desc, a, 0UL, b, 0UL, control)
+      let { lo: ref_lo, hi: ref_flags, } = precise(
+        desc, a, 0UL, b, 0UL, control,
+      )
       assert_eq(lo, ref_lo)
       assert_eq(flags, ref_flags)
       check_sticky(desc, a, b, control, ref_lo, ref_flags)
@@ -88,7 +90,7 @@ test "SSE integer conversions preserve sign, rounding, high garbage and precisio
       ] {
       for ctrl in [0UL, 0x1f80UL, 0x3f80UL, 0x5f80UL, 0x7f80UL] {
         let (lo, status) = apply(desc, x, 0UL, 0UL, 0UL, ctrl)
-        let (value, flags) = precise(desc, x, 0UL, 0UL, 0UL, ctrl)
+        let { lo: value, hi: flags, } = precise(desc, x, 0UL, 0UL, 0UL, ctrl)
         assert_eq(lo, value)
         assert_eq(status, flags)
       }
@@ -102,7 +104,9 @@ test "binary32 shortcut agrees with full results and sticky exceptions" {
     for op in [ADD, SUB, MUL, DIV, SQRT] {
       let desc = code(op, F32, F32, F32, sse=true)
       let (lo, flags) = apply(desc, a, 0UL, b, 0UL, control)
-      let (ref_lo, ref_flags) = precise(desc, a, 0UL, b, 0UL, control)
+      let { lo: ref_lo, hi: ref_flags, } = precise(
+        desc, a, 0UL, b, 0UL, control,
+      )
       assert_eq(lo, ref_lo)
       assert_eq(flags, ref_flags)
       check_sticky(desc, a, b, control, ref_lo, ref_flags)

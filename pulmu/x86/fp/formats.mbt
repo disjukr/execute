@@ -36,17 +36,24 @@ fn integer_bits(kind : Int32) -> Int32 {
 }
 
 ///|
-fn decode(kind : Int32, lo : UInt64, hi : UInt64, daz : Bool) -> (Value, Int32) {
+fn decode(kind : Int32, lo : UInt64, hi : UInt64, daz : Bool) -> Evaluated {
   match kind {
     EXT => {
       let exp = hi.to_int() & 32767
       let neg = (hi & 32768UL) != 0UL
       if exp == 0 {
-        (normalized(neg, -16382, lo), if lo != 0UL { DENORMAL } else { 0 })
+        Evaluated::new(
+          normalized(neg, -16382, lo),
+          if lo != 0UL {
+            DENORMAL
+          } else {
+            0
+          },
+        )
       } else if lo < TOP {
-        (indefinite(), INVALID)
+        Evaluated::new(indefinite(), INVALID)
       } else {
-        (
+        Evaluated::new(
           {
             neg,
             exp: if exp == 32767 {
@@ -66,24 +73,24 @@ fn decode(kind : Int32, lo : UInt64, hi : UInt64, daz : Bool) -> (Value, Int32) 
       let mask = 0xffffffffffffffffUL >> (64 - bits)
       let neg = kind != U32 && ((lo >> (bits - 1)) & 1UL) != 0UL
       let n = (if neg { 0UL - lo } else { lo }) & mask
-      (normalized(neg, 63, n), 0)
+      Evaluated::new(normalized(neg, 63, n), 0)
     }
   }
 }
 
 ///|
-fn extended(x : Value) -> (UInt64, UInt64) {
+fn extended(x : Value) -> FPWords {
   let sign = if x.neg { 32768UL } else { 0UL }
   if x.exp == SPECIAL {
-    return (x.sig, sign | 32767UL)
+    return FPWords::new(x.sig, sign | 32767UL)
   }
   if x.exp == ZERO {
-    return (0UL, sign)
+    return FPWords::new(0UL, sign)
   }
   if x.exp < -16382 {
-    return (x.sig >> (-16382 - x.exp), sign)
+    return FPWords::new(x.sig >> (-16382 - x.exp), sign)
   }
-  (x.sig, sign | (x.exp + 16383).to_uint64())
+  FPWords::new(x.sig, sign | (x.exp + 16383).to_uint64())
 }
 
 ///|

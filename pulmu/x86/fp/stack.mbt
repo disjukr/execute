@@ -4,7 +4,7 @@
 /// FXTRACT returns a normalized significand above the signed exponent.
 /// Both results are exact and independent of the precision control.
 fn extract_part(op : Int32, lo : UInt64, hi : UInt64) -> X87Result {
-  let (x, flags) = decode(EXT, lo, hi, false)
+  let { value: x, flags, } = decode(EXT, lo, hi, false)
   let exponent = op == EXPONENT
   let (part, status) = if x.nan() {
     (x.quiet(), flags | x.signaling().to_int())
@@ -18,7 +18,7 @@ fn extract_part(op : Int32, lo : UInt64, hi : UInt64) -> X87Result {
   } else {
     ({ ..x, exp: 0, }, flags)
   }
-  let (sig, high) = extended(part)
+  let { lo: sig, hi: high, } = extended(part)
   X87Result::new(sig, high | (status.to_uint64() << 16), 4)
 }
 
@@ -30,13 +30,15 @@ fn unpack_decimal(lo : UInt64, hi : UInt64) -> X87Result {
   for i in 0..<16 {
     n = n * 10UL + ((lo >> (60 - i * 4)) & 15UL)
   }
-  let (sig, high) = extended(normalized((hi & 0x8000UL) != 0UL, 63, n))
+  let { lo: sig, hi: high, } = extended(
+    normalized((hi & 0x8000UL) != 0UL, 63, n),
+  )
   X87Result::new(sig, high, 4)
 }
 
 ///|
 fn pack_decimal(lo : UInt64, hi : UInt64, control : UInt64) -> X87Result {
-  let (x, _) = decode(EXT, lo, hi, false)
+  let { value: x, .. } = decode(EXT, lo, hi, false)
   let { word, flags, } = integer(x, I64, (control.to_int() >> 10) & 3)
   let mut n = if x.neg { 0UL - word } else { word }
   // Check the rounded magnitude. Overflow replaces PE/C1 with IE.

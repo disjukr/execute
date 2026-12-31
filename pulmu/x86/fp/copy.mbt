@@ -81,7 +81,7 @@ fn x87_copy(
       }
     }
   }
-  let (lo, hi) = precise(desc, x, xh, 0UL, 0UL, control)
+  let { lo, hi, } = precise(desc, x, xh, 0UL, 0UL, control)
   X87Result::new(lo, hi, 3)
 }
 
@@ -132,7 +132,7 @@ fn x87_compare(
       return X87Result::new(0UL, below.to_uint64() << 24, 9)
     }
   }
-  let (lo, hi) = precise(desc, a, ah, b, bh, control)
+  let { lo, hi, } = precise(desc, a, ah, b, bh, control)
   X87Result::new(lo, hi, 10)
 }
 
@@ -166,6 +166,6 @@ fn x87_integer(
     )
     return X87Result::new(lo, flags.to_uint64() << 16, 11)
   }
-  let (lo, hi) = precise(desc, x, xh, 0UL, 0UL, control)
+  let { lo, hi, } = precise(desc, x, xh, 0UL, 0UL, control)
   X87Result::new(lo, hi, 3)
 }

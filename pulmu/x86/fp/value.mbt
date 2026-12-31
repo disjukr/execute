@@ -89,20 +89,34 @@ fn normalized(neg : Bool, exp : Int32, sig : UInt64) -> Value {
 }
 
 ///|
-fn unpack(n : UInt64, single : Bool, daz : Bool) -> (Value, Int32) {
+/// Preserve the value and its exception flags as one unboxed result
+/// between decoding, arithmetic and rounding.
+#valtype
+priv struct Evaluated {
+  value : Value
+  flags : Int32
+}
+
+///|
+fn Evaluated::new(value : Value, flags : Int32) -> Evaluated {
+  { value, flags, }
+}
+
+///|
+fn unpack(n : UInt64, single : Bool, daz : Bool) -> Evaluated {
   let (m, bias, sign) = if single { (23, 127, 31) } else { (52, 1023, 63) }
   let neg = ((n >> sign) & 1UL) != 0UL
   let exp = (n >> m).to_int() & (bias * 2 + 1)
   let sig = (n << (63 - m)) & (TOP - 1UL)
   if exp == 0 {
     if sig == 0UL || daz {
-      return (zero(neg), 0)
+      return Evaluated::new(zero(neg), 0)
     }
-    (normalized(neg, 1 - bias, sig), DENORMAL)
+    Evaluated::new(normalized(neg, 1 - bias, sig), DENORMAL)
   } else if exp == bias * 2 + 1 {
-    ({ neg, exp: SPECIAL, sig: sig | TOP, }, 0)
+    Evaluated::new({ neg, exp: SPECIAL, sig: sig | TOP, }, 0)
   } else {
-    ({ neg, exp: exp - bias, sig: sig | TOP, }, 0)
+    Evaluated::new({ neg, exp: exp - bias, sig: sig | TOP, }, 0)
   }
 }
 

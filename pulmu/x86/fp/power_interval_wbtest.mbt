@@ -67,7 +67,7 @@ test "power intervals reject uncertain halfway, carry and cancellation" {
           all,
           tail,
         )
-        let (expected, upper) = extended(v)
+        let { lo: expected, hi: upper, } = extended(v)
         assert_eq((sig, meta), (expected, upper | (flags.to_uint64() << 16)))
       }
     }
@@ -102,9 +102,9 @@ test "live powers match the full series for every rounding direction" {
     let ah = sign | (16383 + (a.to_int() & 63) - 32).to_uint64()
     let bh = (16383 + (b.to_int() & 127) - 65).to_uint64()
     let eh = sign | (16382 - ((b >> 32).to_int() & 15)).to_uint64()
-    let (x, _) = decode(EXT, a, ah, false)
-    let (y, _) = decode(EXT, b, bh, false)
-    let (z, _) = decode(EXT, a, eh, false)
+    let { value: x, .. } = decode(EXT, a, ah, false)
+    let { value: y, .. } = decode(EXT, b, bh, false)
+    let { value: z, .. } = decode(EXT, a, eh, false)
     let (m, _) = binary_log_product(x, y, ctrl)
     let (n, _) = binary_exp2m1(z, ctrl)
     logs += (m != 0UL).to_int()
