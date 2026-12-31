@@ -79,7 +79,7 @@ const {values:options,positionals}=parseArgs({allowPositionals:true,options:{
   browser:{type:"boolean"},async:{type:"boolean"},handlers:{type:"boolean"},detail:{type:"boolean"},help:{type:"boolean"},
   tiers:{type:"boolean"},tier0:{type:"boolean"},promote:{type:"boolean"},
 }});
-const columns=options.tiers ? ["tier1","tier2"] : options.promote ? ["tier1","adaptive"] :
+const columns=options.tiers ? ["tier1","tier3"] : options.promote ? ["tier1","adaptive"] :
   options.async ? ["sync","worker"] : ["tier0","tier1"];
 if (options.help) {
   console.log("node dev/bench-tier1.mjs [--runtime DIR] [--rounds N] [--detail] [--peer] [--browser] [--async | --tier0 | --tiers | --promote] [--out JSON] [--all | --controls | --cold | --startup | --fanout | --scene | --handlers | CASE...]\n"+
@@ -88,8 +88,8 @@ if (options.help) {
     "--browser measures the same binaries in a dedicated headless Chrome worker.\n"+
     "--async compares synchronous and asynchronous Tier 1 in Chrome.\n"+
     "--tier0 compares the generated interpreter with synchronous Tier 1 (default).\n"+
-    "--tiers compares synchronous Tier 1 and Tier 2 at a fixed 48 visits.\n"+
-    "--promote compares async Pulmu Tier 1 with and without automatic Tier 2 promotion in Chrome.\n"+
+    "--tiers compares synchronous Tier 1 and Tier 3 at a fixed 48 visits.\n"+
+    "--promote compares async Pulmu Tier 1 with and without automatic Tier 3 promotion in Chrome.\n"+
     "--peer registers a suspended guest thread in both processes before timing. Only the main thread runs.\n"+
     "--controls uses Zig to vary one factor at a time. Cases include "+controls.join(", ")+".\n"+
     "--cold uses Zig to test distinct loops with varying trip counts. Cases include "+cold.join(", ")+".\n"+
@@ -111,7 +111,7 @@ if (options.help) {
     if (!Object.values(groups).some(group=>group.includes(name))) throw Error("Unknown fixture "+name);
   const built=buildControls(cases);
   const build=runtime(options.runtime??windowsTestRuntime());
-  const engines=options.tiers ? [1,2].map(tier=>({...build,tier})) :
+  const engines=options.tiers ? [1,3].map(tier=>({...build,tier})) :
     options.promote ? [false,true].map(promote=>({...build,background:true,promote})) :
     options.async ? [build,{...build,background:true}] : [{...build,tier:0},build];
   const libraries=Object.fromEntries(["kernelbase","ucrtbase","shlwapi","gdi32","user32","ole32",
@@ -136,7 +136,7 @@ if (options.help) {
         k.middleNs?.toFixed(2)??"-",p.middleNs?.toFixed(2)??"-");
       if (options.detail) console.log("  JIT entries",k.trace.calls,p.trace.calls,"modules",k.trace.modules,p.trace.modules);
       if (options.detail && (options.promote || options.tiers))
-        console.log("  Tier 2 retired",p.trace.tier2Retired,"of",row.charged,
+        console.log("  Tier 3 retired",p.trace.tier3Retired,"of",row.charged,
           "baseline repairs retired",p.trace.repairRetired);
       report.results.push(row);
     }

@@ -237,7 +237,7 @@ export function compareTrackManiaViews(reports) {
 // tier vs its predecessor. An odd square balances positions. A reversed
 // second square balances predecessor effects.
 export function compareStartup(reports) {
-  const modes=["worker","promote","reuse-profile","reuse-tier1","reuse-tier2"];
+  const modes=["worker","promote","reuse-profile","reuse-tier1","reuse-tier3"];
   const n=modes.length,rounds=reports.length/n;
   if (!rounds || rounds%n) throw Error("Supply whole five-round startup squares in launch order");
   return compareSquare(reports,modes,[[0,1],[1,2],[2,3],[3,4],[1,4],[0,4]]);

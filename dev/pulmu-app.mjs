@@ -6,9 +6,9 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { outputOf } from "../lib/build-tools.js";
-import { profilePulmuImages } from "../pulmu/tier3/analysis/images.mjs";
-import { appendPulmuManifest, packagePulmuCpu } from "../pulmu/tier3/pack/build.mjs";
-import { createPulmuBuildCache } from "../pulmu/tier3/pack/cache.mjs";
+import { profilePulmuImages } from "../pulmu/tier4/analysis/images.mjs";
+import { appendPulmuManifest, packagePulmuCpu } from "../pulmu/tier4/pack/build.mjs";
+import { createPulmuBuildCache } from "../pulmu/tier4/pack/cache.mjs";
 
 function outside(root,dir) {
   const path=relative(root,dir);

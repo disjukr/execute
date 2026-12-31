@@ -32,11 +32,11 @@
     <text x="296.5" y="359" text-anchor="middle" font-size="18" font-weight="600" fill="#152c46">Baseline JIT</text>
     <path stroke="#308b81" stroke-width="2.5" d="M296.5 381v25"/>
     <rect x="378" y="299" width="147" height="82" rx="10" fill="#fff" stroke="#a8d9cf" stroke-width="1.5"/>
-    <text x="451.5" y="328" text-anchor="middle" font-size="15" font-weight="700" fill="#00675e" letter-spacing="1.6">TIER 2</text>
+    <text x="451.5" y="328" text-anchor="middle" font-size="15" font-weight="700" fill="#00675e" letter-spacing="1.6">TIER 3</text>
     <text x="451.5" y="359" text-anchor="middle" font-size="18" font-weight="600" fill="#152c46">Optimizing JIT</text>
     <path stroke="#308b81" stroke-width="2.5" d="M451.5 381v25"/>
     <rect x="533" y="299" width="147" height="82" rx="10" fill="#fff" stroke="#a8d9cf" stroke-width="1.5"/>
-    <text x="606.5" y="328" text-anchor="middle" font-size="15" font-weight="700" fill="#00675e" letter-spacing="1.6">TIER 3</text>
+    <text x="606.5" y="328" text-anchor="middle" font-size="15" font-weight="700" fill="#00675e" letter-spacing="1.6">TIER 4</text>
     <text x="606.5" y="359" text-anchor="middle" font-size="18" font-weight="600" fill="#152c46">AOT</text>
     <path stroke="#308b81" stroke-width="2.5" d="M606.5 381v25"/>
     <rect x="68" y="405" width="612" height="57" rx="10" fill="#00675e" stroke="none" stroke-width="1.5"/>
@@ -50,11 +50,11 @@
     <text x="792" y="205" text-anchor="start" font-size="24" font-weight="650" fill="#152c46">Compiled code</text>
     <path transform="translate(789 236)" fill="none" stroke="#2c58bc" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" d="M9 2L1 11L9 20 M23 2L31 11L23 20 M18 0L14 22"/>
     <text x="837" y="254" text-anchor="start" font-size="20" font-weight="600" fill="#152c46">Compiler workers</text>
-    <text x="792" y="286" text-anchor="start" font-size="18" font-weight="400" fill="#43556c">Tier 1 and Tier 2 at runtime</text>
+    <text x="792" y="286" text-anchor="start" font-size="18" font-weight="400" fill="#43556c">Tier 1 and Tier 3 at runtime</text>
     <path stroke="#d6e0eb" stroke-width="1.5" d="M792 306H1068"/>
     <path transform="translate(790 325)" fill="none" stroke="#2c58bc" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" d="M1 6L15 0L29 6L15 12Z M1 6V20L15 27L29 20V6 M15 12V27 M8 3L22 9V15"/>
     <text x="837" y="347" text-anchor="start" font-size="20" font-weight="600" fill="#152c46">DLL packs</text>
-    <text x="792" y="379" text-anchor="start" font-size="18" font-weight="400" fill="#43556c">Tier 3 at build time</text>
+    <text x="792" y="379" text-anchor="start" font-size="18" font-weight="400" fill="#43556c">Tier 4 at build time</text>
     <rect x="787" y="405" width="287" height="57" rx="10" fill="#e9effd" stroke="none" stroke-width="1.5"/>
     <text x="930.5" y="440" text-anchor="middle" font-size="19" font-weight="600" fill="#2c58bc">Check live code bytes</text>
     <path fill="none" stroke="#5a728d" stroke-width="2.5" d="M787 433H706" marker-end="url(#tip)"/>

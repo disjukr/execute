@@ -1,5 +1,5 @@
 import {
-  "disjukr/pulmu/tier2/trace",
+  "disjukr/pulmu/tier3/trace",
   "disjukr/pulmu/tier1/baseline",
   "disjukr/pulmu/tier1/templates",
   "disjukr/pulmu/tier1/region",

@@ -62,11 +62,11 @@ function runtimeStack() {
   text(792,205,"Compiled code",24,ink,650);
   icon(789,236,blue,"M9 2L1 11L9 20 M23 2L31 11L23 20 M18 0L14 22");
   text(837,254,"Compiler workers",20,ink,600);
-  text(792,286,"Tier 1 and Tier 2 at runtime",18);
+  text(792,286,"Tier 1 and Tier 3 at runtime",18);
   rows.push('<path stroke="#d6e0eb" stroke-width="1.5" d="M792 306H1068"/>');
   icon(790,325,blue,"M1 6L15 0L29 6L15 12Z M1 6V20L15 27L29 20V6 M15 12V27 M8 3L22 9V15");
   text(837,347,"DLL packs",20,ink,600);
-  text(792,379,"Tier 3 at build time",18);
+  text(792,379,"Tier 4 at build time",18);
   box(787,405,287,57,10,"#e9effd");
   text(930.5,440,"Check live code bytes",19,blue,600,"middle");
   arrow("M787 433H706");

@@ -51,7 +51,15 @@ let plan : Plan = {
 let direct : FixedArray[UInt64] = FixedArray::make(10, 0UL)
 
 ///|
-let counters : FixedArray[UInt64] = FixedArray::make(58, 0UL)
+#export_name("tierSchema")
+pub fn tier_schema() -> Int32 {
+  2
+}
+
+///|
+/// Slot 0 counts JIT calls, 1..4 count retired instructions by tier.
+/// Auxiliary counters start at 5. Slot 58 counts dispatch refills.
+let counters : FixedArray[UInt64] = FixedArray::make(59, 0UL)
 
 ///|
 extern "wasm" fn charge(

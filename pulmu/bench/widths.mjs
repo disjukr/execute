@@ -94,7 +94,7 @@ export function physicalWidths(context,additional=[]) {
     Object.assign(stats,{arithmetic,masks});
     inputs.push(["body",reference],["projected",narrow]);
   }
-  if (!plan.identical) inputs.push(["current",plan.wasm.tier2]);
+  if (!plan.identical) inputs.push(["current",plan.wasm.tier3]);
   for (const {name,image} of additional) if (image) inputs.push([name,image]);
   for (const low of [false,true]) {
     const memory=memoryVariant(module,low);

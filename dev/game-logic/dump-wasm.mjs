@@ -41,7 +41,7 @@ for(const {name,token,base,entries,listing,code} of read(path("methods.json"))){
   const bytes=Buffer.from(code,"hex");
   const info=manifest.cases[name]={token,base,entries,modules:{},instructions:listing.length};
   writeFileSync(path(name+".asm"),listing.join("\n")+"\n");
-  for(const tier of [1,2]){
+  for(const tier of [1,3]){
     for(let i=0;i<entries.length;i+=64){
       const cpu=new Compiler(mod);
       const origin=BigInt(entries[i]);
@@ -98,7 +98,7 @@ function views(part,w){
   }
   for(const [base,end,entries] of [[0x12a5f70n,0x12a6000n,[0x12a5f70n,0x12a5fc0n,0x12a5fe0n]],
     [0x12a605fn,0x12a60c8n,[0x12a605fn,0x12a60b0n]]]){
-    for(const tier of [1,2]){
+    for(const tier of [1,3]){
       const c=new Compiler(mod);
       c.load(views(part,windows[0])(base,Number(end-base)),base,true);
       save("copy","tier"+tier+"-"+base.toString(16),c.compile(entries,262144n,
@@ -166,7 +166,7 @@ for(const {name,recording,lengths,sites,control=name,owner} of [
     pages.forEach((bytes,i)=>emit("tier1-"+(i+1),bytes));
     if(name==="field"||name==="scan"){
       info.timing=result.timings.map(({mode,median,mad})=>({mode,median,mad}));
-      info.ratio=name==="field"?result.results.find(r=>r.name==="groupValues").ratio:result.gap.baseline.tier2.ratio;
+      info.ratio=name==="field"?result.results.find(r=>r.name==="groupValues").ratio:result.gap.baseline.tier3.ratio;
     }
     info.trips=result.trips;
     info.head=result.head;

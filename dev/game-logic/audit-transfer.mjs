@@ -15,7 +15,7 @@ import {createPulmuOptimizer} from "../../pulmu/runtime/js/optimize.mjs";
 import {packTransfer,returnLinks} from "../../pulmu/runtime/js/paged.mjs";
 import {PC} from "../../pulmu/runtime/js/flat.mjs";
 import {VERSIONED_LOCKS} from "../../pulmu/runtime/js/compiler.mjs";
-import {pathShape} from "../../pulmu/tier2/promotion/candidates.mjs";
+import {pathShape} from "../../pulmu/tier3/promotion/candidates.mjs";
 import {a01Calls} from "./a01-cases.mjs";
 
 const sha=b=>createHash("sha256").update(b).digest("hex");
@@ -56,7 +56,7 @@ function pathJob(part,maximum) {
   const sources=pages.map(base=>fetchWindow(part,base));
   return {bytes:Buffer.concat(sources),windows:pages.map((base,i)=>({delta:base-origin,length:sources[i].length})),
     entries:labels.map(pc=>pc-origin),pairCount:labels.length,edges:returnLinks(selected).map(pc=>pc-origin),
-    longMode:false,maximum,tier:"tier2",atomicEpoch:true,shared:VERSIONED_LOCKS,hotPath:true,measure:true,
+    longMode:false,maximum,tier:"tier3",atomicEpoch:true,shared:VERSIONED_LOCKS,hotPath:true,measure:true,
     weights:BigUint64Array.from(selected,(row,i)=>packTransfer(i,row.size,row.visits,row.branch,scale)),
     advice:Uint32Array.from(selected,(row,i)=>i+row.size*4096)};
 }
@@ -135,7 +135,7 @@ for(const mode of ["exclusive","shared"]) {
       info.work=traced.metrics();
       assert.equal(info.work.jit,windows.reduce((n,w)=>n+Number(w.budget),0));
       if(key==="auto") {
-        assert.equal(info.work.tier2,info.work.jit);
+        assert.equal(info.work.tier3,info.work.jit);
         assert.equal(info.work.calls,windows.length);
       }
     }

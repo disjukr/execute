@@ -11,13 +11,13 @@ export function startupReport({mode,identity,seed,summary,events=[],timeOrigin,e
   const sum=(rows,key)=>rows.reduce((n,r)=>n+(r[key]??0),0);
   const usage=threads.flatMap(t=>t.usage?.reuse??[]);
   const out={mode,identity,seed,end,packMs,
-    charged:stats.charged,jit:stats.retired,tier2Retired:stats.tier2Retired,precompiledRetired:stats.precompiledRetired,
+    charged:stats.charged,jit:stats.retired,tier2Retired:stats.tier2Retired,tier3Retired:stats.tier3Retired,tier4Retired:stats.tier4Retired,
     nonJit:String(BigInt(stats.charged)-BigInt(stats.retired)),
-    tier1Retired:String(BigInt(stats.retired)-BigInt(stats.tier2Retired)-BigInt(stats.precompiledRetired)),
+    tier1Retired:String(BigInt(stats.retired)-BigInt(stats.tier2Retired??0)-BigInt(stats.tier3Retired)-BigInt(stats.tier4Retired)),
     ...stats.execution,built:stats.pool.built,restored:stats.pool.restored,
     browserMs:stats.compilation.browserMs,queueMs:stats.compilation.queueMs,
     profileRows:sum(events.filter(e=>e.type==="profile"),"records")};
-  for (const tier of ["profile","tier1","tier2"]) {
+  for (const tier of ["profile","tier1","tier3"]) {
     const all=events.filter(e=>e.tier===tier),loads=all.filter(e=>["index","pack"].includes(e.type));
     const fetched={};
     for (const key of ["compressed","size","readMs","checkMs","inflateMs","parseMs"]) fetched[key]=sum(loads,key);

@@ -5,7 +5,7 @@ import {createHash} from "node:crypto";
 import {PC,STOP,FAULT,LOCK} from "../runtime/js/flat.mjs";
 import {VERSIONED_LOCKS} from "../runtime/js/compiler.mjs";
 import {createPulmuOptimizer} from "../runtime/js/optimize.mjs";
-import {adaptivePulmuCall,inlinePulmuCall,pulmuInlineHeat,pulmuCallChoice,pulmuCallPolicies,pulmuPassRequest,validPulmuCallResult} from "../tier2/specialize/function-options.mjs";
+import {adaptivePulmuCall,inlinePulmuCall,pulmuInlineHeat,pulmuCallChoice,pulmuCallPolicies,pulmuPassRequest,validPulmuCallResult} from "../tier3/specialize/function-options.mjs";
 import {cycleBinder,directMemory,checkedCuts,compareCycles,snapshots} from "./cycle.mjs";
 import {decodeRecording,describePart,fetchWindow} from "./interval.mjs";
 import {bind,sameState} from "./replay.mjs";
@@ -26,7 +26,7 @@ function request(part,wide,maximum,pcs) {
       (code.length===4096 || part.map.get(base+4096n).immutable),"Expected immutable function code");
     pages.set(base,code);
   }
-  return {tier:"tier2",longMode:wide,maximum,atomicEpoch:true,shared:VERSIONED_LOCKS,
+  return {tier:"tier3",longMode:wide,maximum,atomicEpoch:true,shared:VERSIONED_LOCKS,
     windows:[...pages].map(([base,bytes])=>({delta:base-origin,length:bytes.length})),
     entries:pcs.map(pc=>pc-origin),edges:[],bytes:Buffer.concat([...pages.values()]),measure:true};
 }
@@ -76,7 +76,7 @@ function link(ctx,baseline,body,origin,trace) {
       if(opt)engine.markRegion(page(pc),pc,entry,base,0,false);
       else engine.markJit(page(pc),pc,entry,0n,1,false,false,0);
       active.add(pc);
-      labels.push([hex(pc),opt?2:1]);
+      labels.push([hex(pc),opt?3:1]);
     }
   }
   const chosen=body ? body.starts.map(delta=>BigInt.asUintN(wide?64:32,origin+delta)) : [];
@@ -117,7 +117,7 @@ function prepareWindow(ctx,baseline,body,origin,metrics,pcs,name,other,chain) {
   const bindings=new Map();
   function member(pc) {
     const {tier}=owns(pc);
-    const source=tier===2?{body,base:origin}:baseline.find(b=>b.pcs.includes(pc));
+    const source=tier===3?{body,base:origin}:baseline.find(b=>b.pcs.includes(pc));
     check(source?.body,"Missing prepared "+hex(pc));
     return {pc,module:source.body.module,base:source.base};
   }

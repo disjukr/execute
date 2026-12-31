@@ -6,7 +6,7 @@ import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from "node:fs";
 import {createHash} from "node:crypto";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {createPulmuPacks} from "../pulmu/tier3/pack/packs.mjs";
+import {createPulmuPacks} from "../pulmu/tier4/pack/packs.mjs";
 import {samePulmuPage} from "../pulmu/runtime/memory/page-key.mjs";
 import {configureStudy,createStudy,encodeStudy,loadStudy,markStudy,reuseKeys,saveStudy} from "./pulmu-reuse.mjs";
 import {prepareEngine,promotionPolicy} from "./bench-cpu.mjs";
@@ -14,7 +14,7 @@ import {prepareEngine,promotionPolicy} from "./bench-cpu.mjs";
 const baseline={tier:"tier1",longMode:false,shared:2,maximum:1n<<34n,entries:[8],
   key:"baseline/layout/8",coverage:"layout",bytes:Uint8Array.of(4,8,1)};
 const foreign={...baseline,bytes:Uint8Array.of(9,8,1)};
-const path={...baseline,tier:"tier2",key:"path/entry/shape",windows:[{}],entries:[-4n,0n]};
+const path={...baseline,tier:"tier3",key:"path/entry/shape",windows:[{}],entries:[-4n,0n]};
 const wasm=Buffer.from("0061736d01000000","hex");
 function record(m) {
   return {tier:m.tier,keys:reuseKeys(m),wide:!!m.windows,starts:m.entries.map(String),compileMs:4,
@@ -37,10 +37,10 @@ function setup({indexes=study().manifest.indexes,assets=study().assets,detailed=
 }
 
 test("study modes keep page promotion on, async control keeps it off",()=>{
-  for (const mode of ["learn","reuse-profile","reuse-tier1","reuse-tier2","promote"])
+  for (const mode of ["learn","reuse-profile","reuse-tier1","reuse-tier3","promote"])
     assert.equal(promotionPolicy(mode),true);
   assert.equal(promotionPolicy("worker"),false);
-  assert.throws(()=>prepareEngine("x=reuse-tier3=runtime"),/Expected --engine/);
+  assert.throws(()=>prepareEngine("x=reuse-tier4=runtime"),/Expected --engine/);
 });
 
 test("isolated seeds bind the build, select only requested assets and detect damage",t=>{
@@ -51,13 +51,13 @@ test("isolated seeds bind the build, select only requested assets and detect dam
   assert.throws(()=>loadStudy(dir,"other","profile"),/exact game/);
   const a=loadStudy(dir,"training-id","profile");
   const b=loadStudy(dir,"training-id","tier1");
-  const c=loadStudy(dir,"training-id","tier2");
+  const c=loadStudy(dir,"training-id","tier3");
   assert.deepEqual([a.assets.size,b.assets.size,c.assets.size],[1,4,6]);
   assert.equal(a.seed,b.seed);
   assert.equal(c.seed,b.seed);
   assert.equal(c.summary.tier1.records,2);
-  writeFileSync(join(dir,"pulmu-study-tier2-0.bin"),"corrupt");
-  assert.throws(()=>loadStudy(dir,"training-id","tier2"),/Changed study file/);
+  writeFileSync(join(dir,"pulmu-study-tier3-0.bin"),"corrupt");
+  assert.throws(()=>loadStudy(dir,"training-id","tier3"),/Changed study file/);
   assert.equal(loadStudy(dir,"training-id","tier1").seed,b.seed);
 });
 
@@ -133,7 +133,7 @@ test("replay checks all bytes after collisions and joins equivalent baseline lab
   assert.deepEqual(events.filter(e=>e.type==="hit").map(e=>e.slot),[2]);
   assert.equal((await send(baseline)).module,result.module);
   for (const changes of [{longMode:true},{shared:1},{maximum:0n},{atomicEpoch:true},
-    {entries:[9]},{bytes:Uint8Array.of(4,8,0)},{windows:[{}]},{tier:"tier2"}])
+    {entries:[9]},{bytes:Uint8Array.of(4,8,0)},{windows:[{}]},{tier:"tier3"}])
     assert.ok((await send({...baseline,...changes})).miss);
 });
 
@@ -141,7 +141,7 @@ test("wide promotions require the same layout and preserve negative entry offset
   const {send,prepared}=setup();
   const hit=await send(path);
   assert.deepEqual(hit.starts,[-4n,0n]);
-  assert.equal(hit.tier,2);
+  assert.equal(hit.tier,3);
   assert.deepEqual(prepared,[]);
   assert.ok((await send({...path,key:"other edges"})).miss);
   assert.ok((await send({...path,entries:[0n,1n]})).miss);
@@ -174,10 +174,10 @@ test("startup reports deduplicate repeated installs and count bytes not yet used
   const hit={tier:"tier1",type:"hit",slot:2,at:1018,bytes:8,compileMs:1};
   const usage={slot:2,installedAt:1021,firstAt:1024,bytes:8};
   const report=startupReport({mode:"reuse-tier1",timeOrigin:1000,summary,
-    stats:{pool:{},compilation:{},charged:"23",retired:"19",tier2Retired:"3",precompiledRetired:"2"},threads:[{usage:{reuse:[usage,usage]}}],
+    stats:{pool:{},compilation:{},charged:"23",retired:"19",tier3Retired:"3",tier4Retired:"2"},threads:[{usage:{reuse:[usage,usage]}}],
     events:[hit,hit,{...hit,slot:1}]});
   assert.equal(report.tier1Retired,"14");
-  assert.equal(report.tier2Retired,"3");
+  assert.equal(report.tier3Retired,"3");
   assert.equal(report.nonJit,"4");
   assert.equal(report.tier1.hits,3);
   assert.equal(report.tier1.distinct,2);
@@ -188,5 +188,5 @@ test("startup reports deduplicate repeated installs and count bytes not yet used
   assert.equal(report.tier1.firstUseMs,24);
   assert.equal(report.tier1.unusedRestoredBytes,8);
   assert.equal(report.tier1.unusedTrainedBytes,8);
-  assert.equal(report.tier2.firstUseMs,undefined);
+  assert.equal(report.tier3.firstUseMs,undefined);
 });

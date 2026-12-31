@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { pulmuFunctionBits, validPulmuCalls, validPulmuPlan } from "../../tier2/specialize/function-options.mjs";
+import { pulmuFunctionBits, validPulmuCalls, validPulmuPlan } from "../../tier3/specialize/function-options.mjs";
 import { pulmuPageKey, samePulmuPage } from "../../runtime/memory/page-key.mjs";
 
 // The guest only yields to the worker message loop when a notification
@@ -168,10 +168,10 @@ export function createPulmuBaselineBroker(compile,notify=postPulmuUpdate) {
       const layout=request.windows.map(({delta,length})=>delta+":"+length);
       // Branch direction can select a different hot spine from the
       // same immutable inputs and labels. Keep these jobs distinct.
-      if (request.fpFunctions && (request.tier!=="tier2" || longMode ||
+      if (request.fpFunctions && (request.tier!=="tier3" || longMode ||
           !pulmuFunctionBits(request.fpFunctions,request.hotPath,request.callLoop)))
         return finish();
-      if (request.loopBody && (request.tier!=="tier2" || !longMode || request.hotPath ||
+      if (request.loopBody && (request.tier!=="tier3" || !longMode || request.hotPath ||
           request.callLoop || request.windows.length!==1 || entries.length!==1 ||
           request.edges.length || request.weights?.length!==1)) return finish();
       if ((request.hotPath || request.loopBody) && (!(request.weights instanceof BigUint64Array) ||
@@ -191,7 +191,7 @@ export function createPulmuBaselineBroker(compile,notify=postPulmuUpdate) {
       const key=[variant,page.key,+!!request.atomicEpoch,layout.join(","),entries.join(","),
         request.edges.join(","),installed?.join(",")].join("/")+profile;
       const baseline=request.tier==="tier1";
-      job.ticket=compile({...request,kind:"pulmuPageCompile",key,tier:baseline?"tier1":"tier2",
+      job.ticket=compile({...request,kind:"pulmuPageCompile",key,tier:baseline?"tier1":"tier3",
         reason:baseline?"hot":"promote",rva:Number(entries[0])},finish);
       return;
     }

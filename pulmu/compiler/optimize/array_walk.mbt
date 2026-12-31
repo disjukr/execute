@@ -81,7 +81,7 @@ fn array_field(
 /// A single self edge has one latch. A contributing register must
 /// either be invariant or be defined exactly once by adding a constant
 /// to itself. A guard failure keeps the entire ordinary block available.
-/// Tier 2 can keep ordinary indexed reads between certified accesses.
+/// Tier 3 can keep ordinary indexed reads between certified accesses.
 /// Limit the extra analysis to loops with frequent reusable fields.
 pub fn array_walk(
   steps : Array[@ir.Step],

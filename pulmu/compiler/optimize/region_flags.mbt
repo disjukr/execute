@@ -399,7 +399,7 @@ pub fn body_flags(
 }
 
 ///|
-/// Run only on a private Tier 2 path, after baseline analysis and
+/// Run only on a private Tier 3 path, after baseline analysis and
 /// specialization have fixed the precise fault/commit boundaries.
 pub fn optimize_region(
   blocks : Array[@cfg.Block],

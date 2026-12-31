@@ -47,7 +47,7 @@ function setup(module,wide,mode) {
   const compile=tier=>optimize({tier,bytes:code,entries:[0,64,96],
     hints:Uint32Array.of(0,7,12,13,64,96,103,96+length-2,96+length-1),
     longMode:wide,shared:2,maximum:config.maximum});
-  const old=compile("tier1"),current=compile("tier2");
+  const old=compile("tier1"),current=compile("tier3");
   for (const pc of [7,103]) assert(old.starts.includes(pc) && current.starts.includes(pc));
   function snapshot({offset,budget,value}) {
     const before=seed.slice(0,LOCK);
@@ -109,14 +109,14 @@ export function benchRecovery(module,{wide=true,mode="exclusive",rounds=24,repea
       assert.equal(s.factRedirected,Number(name==="afterStore"),name);
       const remaining=Number(w.budget)-(name==="afterStore"?2:0);
       assert.equal(s.factRetired,baseline && reason==="fact"?remaining:0,name);
-      assert.equal(after.tier2Retired-before.tier2Retired,
+      assert.equal(after.tier3Retired-before.tier3Retired,
         name==="matched"||name==="afterStore"?2n:0n,name);
       assert.equal(s.factAttempts,Number(baseline && reason==="fact"),name);
       assert.equal(s.budgetExits,Number(reason==="budget"),name);
       assert.equal(s.factAgain+s.splitExits+s.x87Exits,0);
       assert.equal(after.repairs,0n);
       assert.equal(after.retired-before.retired+BigInt(s.budgetRetired+s.guardRetired-s.factRetired),w.budget,name);
-      return {name:row.name,calls:Number(after.calls-before.calls),tier2:Number(after.tier2Retired-before.tier2Retired),
+      return {name:row.name,calls:Number(after.calls-before.calls),tier3:Number(after.tier3Retired-before.tier3Retired),
         tier1:s.factRetired,tier0:s.budgetRetired+s.guardRetired-s.factRetired};
     });
     const entries=[build(false,false),build(true,false)];

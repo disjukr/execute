@@ -53,7 +53,7 @@ pub fn configure_timing(
       left: 1,
       previous: -1,
       ended: 0.0,
-      totals: FixedArray::make(50, 0UL),
+      totals: FixedArray::make(72, 0UL),
     })
   } else {
     timing.timer = None
@@ -82,13 +82,13 @@ fn next_trial(old : Entry?, joined : Bool, tier : Int32) -> @promotion.Trial? {
   }
   // A larger private path is still measured against the original
   // Tier 1 window. The short prefix is not a new baseline.
-  if tier == 2 &&
-    old is Some({ tier: 2, trial: Some(t), .. }) &&
+  if tier == 3 &&
+    old is Some({ tier: 3, trial: Some(t), .. }) &&
     t.windows &&
     t.baseline > 0.0 {
     return Some(@promotion.Trial::new(t.baseline, windows=true))
   }
-  if tier == 2 && old is Some({ tier: 1, trial: Some(t), .. } as e) {
+  if tier == 3 && old is Some({ tier: 1, trial: Some(t), .. } as e) {
     let matched = if timing.price_paths &&
       e.samples_left == 0 &&
       e.stable == Some(e.candidate) {
@@ -187,7 +187,7 @@ pub fn begin_body(slot : Int32, budget : UInt64) -> Unit {
     // The first call can have a short budget. Replace its entry
     // timestamp until this PC actually retires work. Use the timer's
     // own sample when it is already measuring the current call.
-    if entry.tier <= 2 && entry.sample is Some(row) && row[1] == 0UL {
+    if entry.tier <= 3 && entry.sample is Some(row) && row[1] == 0UL {
       let now = if timing.sampled >= 0.0 {
         timing.sampled
       } else {

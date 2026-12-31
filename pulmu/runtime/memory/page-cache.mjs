@@ -112,7 +112,7 @@ export async function storePulmuPage(cache, build, {disk,bytes}, {starts,wasm,co
 export async function restorePulmuPage(cache, build, {disk,bytes,entries,measure,tier}) {
   if (!disk) return;
   const baseline=tier==="tier1";
-  if (baseline ? disk.length!==5 || disk[3]!=="tier1" : disk.length!==4) return;
+  if ((!baseline && tier!=="tier3") || disk.length!==5 || disk[3]!==tier) return;
   try {
     const begin = measure && performance.now();
     const record = await cache.read(disk);
@@ -131,7 +131,7 @@ export async function restorePulmuPage(cache, build, {disk,bytes,entries,measure
     if (record.used!==undefined && Date.now()-record.used>=3600000)
       void cache.write(disk, record);
     const compileMs=Number.isFinite(record.compileMs) && record.compileMs>0 ? record.compileMs : browserMs;
-    return {module,starts,tier:baseline?1:2,deopt:true,cache:"disk",elapsed:browserMs,compileMs,wasmBytes:wasm.length,
+    return {module,starts,tier:baseline?1:3,deopt:true,cache:"disk",elapsed:browserMs,compileMs,wasmBytes:wasm.length,
       ...(measure && {metrics:{browserMs,lookupMs:start-begin,wasmBytes:wasm.length,timings:{}}})};
   } catch {
     // Unsupported Wasm, partial writes and cache failures are misses.

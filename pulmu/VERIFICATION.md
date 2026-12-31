@@ -11,7 +11,7 @@
 - [공통 실행 모듈](../lib/tests/pulmu-engine.mjs)에서 디코딩과 예산, 캐시, 분기 및 소유권을 검사한다.
 - [컴파일러와 JIT](../lib/tests/pulmu-moonbit.mjs)에서 같은 CPU 프레임으로 실행 전후를 대조한다. [별도 명령·블록 생성기](../lib/tests/pulmu-differential.mjs)와 [워커 검사](../lib/tests/pulmu-workers.mjs)도 사용한다.
 - [SSE](../lib/tests/pulmu-sse.mjs)와 [BCD](../lib/tests/pulmu-decimal.mjs)도 하드웨어에서 얻은 기대값을 사용한다. [PE 체크포인트](../lib/tests/pulmu-checkpoints.mjs)는 참조 인터프리터와 공유하는 오류를 잡는다.
-- [DLL 팩 대조](../lib/tests/pulmu-dll-differential.mjs)는 배포 모듈의 각 진입점에서 짧은 예산과 긴 예산으로 Tier 0과 Tier 3을 참조 실행기와 비교한다.
+- [DLL 팩 대조](../lib/tests/pulmu-dll-differential.mjs)는 배포 모듈의 각 진입점에서 짧은 예산과 긴 예산으로 Tier 0과 Tier 4을 참조 실행기와 비교한다.
 - [호출 경계 비교](../dev/bench-pulmu-boundaries.mjs)는 로컬 Zig로 PE32·AMD64 게스트와 독립 DLL을 빌드한다. `node dev/bench-pulmu-boundaries.mjs --runtime <빌드 경로> --calls 120000 --rounds 18 --out <결과 파일>`로 같은 함수 본문을 직접 호출하거나 포인터와 실제 IAT를 통해 호출한다. 두 번 예열한 뒤 각 쌍의 순서를 뒤집는다. 출력의 `ns`는 호출당 시간 중앙값, `delta`는 같은 회차에 `from` 조건을 뺀 차이의 중앙값이다. 짧은 서비스는 프로세스 ID·힙 핸들 조회와 인자 세 개를 쓰는 힙 크기 조회로 구분한다. 이 차이에는 서비스의 실제 처리도 포함된다.
 - `--trace`는 서비스와 CPU의 경과 시간을 별도 실행에서 확인하는 용도다. `counters` 각 행은 `fields` 순서로 한 구간의 합계를 담는다. 같은 실행 중 구간 경계를 표시하는 콘솔 출력 1회와 분기 비용을 포함한다. `amd64LeafCalls`는 확인된 내장 진입 횟수이고 `fastReturns`에는 출력 함수의 복귀도 포함될 수 있다. 워커 RPC와 게임 시각은 이 도구의 측정 범위 밖이다.
 - `node dev/bench-pulmu-boundaries.mjs --runtime <빌드 경로> --verify`는 고정 시계로 게스트 호출과 서비스의 대응을 검사한다. 표시용 출력 비용을 제외하고 서비스당 한 틱이 집계되어야 한다. 32비트의 프로세스 ID·힙 핸들·힙 크기 조회와 64비트의 힙 크기 조회에서 실행기 호출 수가 5만 명령 단위의 실행 예산과 맞는지 함께 확인한다. `--verify`로 얻은 수치는 시간 비교에서 제외한다.
@@ -21,33 +21,33 @@
 - `SSE and both VEX widths`는 SSE와 VEX.128·256을 섞은 두 JIT의 결과를 명령마다 대조한다. 두 ISA에서 MXCSR, YMM 상위 절반, 각 제수 레인의 예외 PC를 확인한다. `scalar SSE sequences`는 단정밀도·배정밀도에서 직전 결과 읽기, 쓰기 전 읽기, 같은 레지스터에 연속 쓰기와 부분 예산을 검사한다.
 - [내장 함수와 서비스](../lib/tests/pulmu-leaves.mjs), [브라우저 프로세스](../lib/tests/pulmu-browser-fixtures.mjs)는 패키지에서 실제 진입과 개수, 무효화를 확인한다.
 - [게임 구간 재생](bench/replay.mjs)의 `--checkpoints`로 짧은 예산과 분기 전후, 외부 쓰기 경계에서 네 티어와 참조 실행기의 128개 슬롯과 전체 페이지를 대조한다. [회귀 검사](../lib/tests/pulmu-replay.mjs)는 분할 접근과 예외, 혼합 티어, 재개 지점에 따른 AOT 구성도 확인한다.
-- [공통 경로](tier2/trace/hot_path.mbt)는 `Tier 2 follows either`, `a frequent prefix`, `prices individual nested callees`, `stable Tier 1 transfers`로 검사한다. 두 ISA에서 조건 분기의 양쪽 경로, 중첩 호출별 비용과 복귀 주소 변경, 연산 도중의 예외, 예산이 정확히 소진되는 마지막 분기를 비교한다.
+- [공통 경로](tier3/trace/hot_path.mbt)는 `Tier 3 follows either`, `a frequent prefix`, `prices individual nested callees`, `stable Tier 1 transfers`로 검사한다. 두 ISA에서 조건 분기의 양쪽 경로, 중첩 호출별 비용과 복귀 주소 변경, 연산 도중의 예외, 예산이 정확히 소진되는 마지막 분기를 비교한다.
 - `two busy arms`와 `a split callee`는 명령 수가 다른 양쪽 분기로 같은 루프에 복귀할 때 블록마다 예산을 검사한다. 한쪽만 실행한 뒤 되돌아가거나 저장 직전 오류가 나도 참조 실행기와 같은 프레임과 메모리를 남겨야 한다. 호출 지점 외에 스택에 실제로 기록한 복귀 주소도 바꾼다. `a second cycle`은 내부에서 한 번 더 도는 반복과 인덱스로 지정한 주소의 저장 횟수를 대조한다.
 - `installing a private path`와 `short slice tails`는 설치가 늦어지면 잔여 횟수에 따라 같은 제안을 기각하는지, 짧은 예산만 받은 구간이 이후의 시간 비교에 필요한 기회를 소모하지 않는지 검사한다.
 - `a losing private pair`는 손실이 반복돼 원래 진입점으로 돌아간 다음의 분기 방향을 바꾼다. 같은 전이에 대한 중복 요청은 없어야 한다. 새 목적지에서 다시 손해를 본 뒤에는 어느 쪽도 재승급하지 않는다.
 - [기록한 경로 선택](bench/hot-path.mjs)은 `node dev/replay-pulmu.mjs --runtime DIR --hot-path --checkpoints --memory exclusive --rounds 0 SEGMENTS`와 `--memory shared`로 검사한다. 기록된 불변 페이지마다 Tier 1 본문을 준비하고 한 번 실행해 완료된 블록의 방문·분기 수와 연속 RET의 실제 목적지를 읽는다. 주소 기록과 외부 진입 수로 페이지 사이의 전이 후보를 정한다. 기록에 서비스 응답이 있으면 응답 양쪽 모두 경로가 있는 경우만 고른다. 각 경로의 호출과 x87 수는 선택한 코드에만 해당한다. `--loop-repeats`로 완전한 순환의 실행 시간을 비교할 때는 준비·컴파일 비용을 별도로 보고한다.
-- [연속 복귀와 경로 이탈](../lib/tests/pulmu-moonbit.mjs)은 두 ISA에서 첫 번째 또는 두 번째 RET의 주소가 달라지거나 스택에 접근할 수 없는 상황을 대조한다. 내부 반복은 처음 들어온 부분을 한 번만 실행해야 한다. [워커 검사](../lib/tests/pulmu-workers.mjs)는 복귀를 관측하는 Tier 1 본문과 일반 본문의 캐시, 반환 목적지가 다른 Tier 2 요청을 구분한다.
+- [연속 복귀와 경로 이탈](../lib/tests/pulmu-moonbit.mjs)은 두 ISA에서 첫 번째 또는 두 번째 RET의 주소가 달라지거나 스택에 접근할 수 없는 상황을 대조한다. 내부 반복은 처음 들어온 부분을 한 번만 실행해야 한다. [워커 검사](../lib/tests/pulmu-workers.mjs)는 복귀를 관측하는 Tier 1 본문과 일반 본문의 캐시, 반환 목적지가 다른 Tier 3 요청을 구분한다.
 - `a third measured owner`는 세 Tier 1 본문을 넘나드는 루프의 단일 진입점과 실제 복귀 주소를 확인한다. 컴파일을 기다리는 사이 새로 빌린 페이지만 해제해도 승급이 취소되고 정확한 주소에서 중단돼야 한다. `path demand expands`로 후보 탐색 한도와 순환·저빈도 처리도 검사한다.
 - `another private path`는 승급한 진입점에 남은 Tier 1 관측을 빌려 네 페이지를 연결한다. 예전 RET 목적지와 현재 주소가 다를 때 정확히 한 번씩 저장하고, 대기 중 빌린 진입점의 매핑을 해제하면 해당 결과를 설치하지 않아야 한다.
 - `private x87 joins`, `private x87 rotations`, `private x87 exits`는 i386·AMD64에서 정밀도·제어 워드가 다른 분기, 저장 뒤 다음 접근의 실패와 80비트 저장을 짧은 명령 예산마다 참조 실행기와 비교한다. TOP의 여덟 위치, 빈 셀 사이의 태그, 환경 저장과 복원, pop 뒤 남은 가수·지수와 메모리 변경을 포함한다.
 - `a private prefix keeps`는 더 큰 루프가 성립하지 않을 때 두 본문 밖의 경계까지 실행한 상태를 확인한다. 같은 가중치라도 원래 본문에 속한 진입점이 다르면 작업을 구분한다. 다른 진입점을 거치지 않는 내부 순환에는 전이를 제거한 이득을 부여하지 않는다.
 - `--loop-repeats` 결과의 `loopWindow.timings`에서 양쪽 `jobsDuringTiming`이 모두 0인 쌍만 실행 시간 비교에 사용한다. 같은 기록의 여러 구간은 SHA-256과 구간 순번으로 대응시킨다. 실제 앱 비교에는 준비와 컴파일 도중의 실행도 포함한다.
 - 두 게임의 `worker`·`loop`·`paths` 정책은 같은 자산을 사용한다. 상세 추적 실행은 [본문별 실행 시간](../dev/pulmu-body-times.mjs)을 `pulmu-drive-costs.json` 또는 `pulmu-start-costs.json`과 `pulmu-board-costs.json`에 저장한다. 표본 수와 보정한 시간을 스레드·티어별로 비교한다. 프레임 시간과 FPS 실측에는 추적을 끈다.
-- [호출 루프](tier2/trace/call_loop.mbt)의 두 경로와 복귀 주소는 `PE32 call loop`, `sampled Tier 2 call loop`, `published call loop`로 확인한다. 같은 함수를 두 번 호출할 때의 각 복귀 주소, 다른 경로로 덮어쓴 복귀 주소, 경로별로 다른 ESP, 예외 직전의 플래그와 x87 물리 레지스터를 포함한다. [스택 비교 검사](compiler/backend/wasm/encoding_wbtest.mbt)는 정확한 범위와 읽기 명령이 일치할 때만 플래그 계산을 건너뛰는지 확인한다.
+- [호출 루프](tier3/trace/call_loop.mbt)의 두 경로와 복귀 주소는 `PE32 call loop`, `sampled Tier 3 call loop`, `published call loop`로 확인한다. 같은 함수를 두 번 호출할 때의 각 복귀 주소, 다른 경로로 덮어쓴 복귀 주소, 경로별로 다른 ESP, 예외 직전의 플래그와 x87 물리 레지스터를 포함한다. [스택 비교 검사](compiler/backend/wasm/encoding_wbtest.mbt)는 정확한 범위와 읽기 명령이 일치할 때만 플래그 계산을 건너뛰는지 확인한다.
 - `a call loop waits`는 중첩 호출의 목적지나 복귀 지점이 아직 Tier 1에 없으면 승급을 미루는지 확인한다. 일반 경로 선택기가 먼저 같은 진입점을 차지해서도 안 된다. `a recorded loop can name`은 프로필에 목적지가 있고 해당 페이지를 방문하지 않은 경우에 기록된 코드만 사용하는지 확인한다.
 - [기록한 호출 루프 재생](bench/call-loop.mjs)에 `--checkpoints`를 지정하면 두 본문 구성에서 같은 진입 상태를 복원해 가장 짧고 긴 순환의 모든 명령 예산을 검사한다. `loop budget checks`는 진입 시점과 순환 도중에 외부 쓰기가 있는 경우도 확인한다.
 - `--loop-repeats N`은 외부 쓰기를 건너지 않는 온전한 순환만 이어서 실행한다. `recorded PE32 entries`와 `loop budget checks`는 첫 진입과 재개 위치, 명령 수와 실행 횟수를 검증한다. 매번 상태를 초기화하고 실행 시간만 잰 뒤 모든 프레임 슬롯과 페이지를 대조한다.
-- [후보 경합](tier2/promotion/candidates.mjs)은 `a growing handoff`와 `newly observed successors`에서 두 ISA의 제출·설치 순서, 먼저 실행된 본문, 늦거나 비싼 결과와 페이지 변경을 검사한다. `path candidates`는 보관 개수와 확장 횟수, 추가 이익 계산을 검사한다. 첫 설치와 교체 후에 Tier 2 명령 수, 레지스터와 저장 후 메모리를 별도로 비교한다.
+- [후보 경합](tier3/promotion/candidates.mjs)은 `a growing handoff`와 `newly observed successors`에서 두 ISA의 제출·설치 순서, 먼저 실행된 본문, 늦거나 비싼 결과와 페이지 변경을 검사한다. `path candidates`는 보관 개수와 확장 횟수, 추가 이익 계산을 검사한다. 첫 설치와 교체 후에 Tier 3 명령 수, 레지스터와 저장 후 메모리를 별도로 비교한다.
 - `--loop-profile FILE --call-loop HEAD,SITE --early-body ID`는 같은 스레드의 이전 Tier 1 `bodyId`를 사용한다. 두 기존 본문을 유지하고 이전 경계로 생성한 일반 경로를 복귀 PC에 설치한 `early`와, 큰 루프도 함께 설치한 `overlap`을 각각 확인한다. 이전 경계로 후보를 만들지 못한 구간은 제외한다. 이 비교로 후보 자체의 비용을 확인하고, 실제 설치 순서·지연과 회수는 별도 실행에서 확인한다.
-- `--compare-tier2 DIR`을 `--hot-path`나 `--call-loop`와 함께 쓰면 두 빌드가 같은 코드와 분기 기록으로 준비한 Tier 2 본문을 한 실행 환경에서 비교한다. 진입점, 블록 구성과 주 전이가 달라지면 비교를 중단한다. `--loop-repeats N`은 두 본문만 순서를 바꿔 실행하고 참조·일반 티어와 짧은 예산 대조는 유지한다. `parts[].comparison`의 생성 시간은 준비 중 한 번의 측정치다. 설치 시간은 `regions[].pathInstallMs`로 별도 기록하고 실제 앱에서 시작과 주행을 다시 비교한다.
-- `--fold-region`은 비교 대상에만 영역 단위의 정수식 재사용과 조건부 상수 전파를 적용한다. `--compare-tier2`를 생략하면 같은 컴파일러로 대조한다. `--hot-path`나 `--call-loop` 중 하나가 필요하다. `parts[].comparison`의 `regionExpressions`, `regionDeadNodes`, `regionBranches`는 각각 재사용한 식, 줄어든 IR 노드와 상수로 확정한 분기 수다. 게임 실행과 일반 재생의 기본값에는 적용하지 않는다.
+- `--compare-tier3 DIR`을 `--hot-path`나 `--call-loop`와 함께 쓰면 두 빌드가 같은 코드와 분기 기록으로 준비한 Tier 3 본문을 한 실행 환경에서 비교한다. 진입점, 블록 구성과 주 전이가 달라지면 비교를 중단한다. `--loop-repeats N`은 두 본문만 순서를 바꿔 실행하고 참조·일반 티어와 짧은 예산 대조는 유지한다. `parts[].comparison`의 생성 시간은 준비 중 한 번의 측정치다. 설치 시간은 `regions[].pathInstallMs`로 별도 기록하고 실제 앱에서 시작과 주행을 다시 비교한다.
+- `--fold-region`은 비교 대상에만 영역 단위의 정수식 재사용과 조건부 상수 전파를 적용한다. `--compare-tier3`를 생략하면 같은 컴파일러로 대조한다. `--hot-path`나 `--call-loop` 중 하나가 필요하다. `parts[].comparison`의 `regionExpressions`, `regionDeadNodes`, `regionBranches`는 각각 재사용한 식, 줄어든 IR 노드와 상수로 확정한 분기 수다. 게임 실행과 일반 재생의 기본값에는 적용하지 않는다.
 - `--prune-stores`는 같은 방식으로 단독 스택의 x87 저장 생략만 비교한다. `--fold-region`과 함께 사용하면 결합한 결과를 비교한다. `deadStores`는 생략할 수 있는 정적 저장 위치 수다. 실제 실행 횟수는 단독 접근 조건과 페이지 확인 결과에 따라 달라진다.
 - [A01 비교](../dev/compare-trackmania.mjs)의 `--check-reference`는 게임 시각·속도·거리를 161시점에서 대조한다. 카메라 검사는 시간을 재는 실행과 분리한다. [주행 도구](../dev/graphics-targets.mjs)에 `--tm-views`를 지정하고 `--check-reference`의 `views` 결과가 실제로 존재하는지 확인한다. 두 빌드의 기록은 `--compare-views`로도 비교한다. 시점마다 16워드, 총 2,576워드가 같아야 한다. 화면 수치와 카메라만으로 차량 물리 상태 전체를 증명할 수 없다.
 - `node dev/compare-trackmania.mjs --policies REPORT...`에는 같은 빌드의 `tm.json` 18개를 실제 실행 순서대로 준다. A는 `worker`로 비동기 Tier 1, B는 `loop`로 호출 루프, C는 `paths`로 범용 승급을 허용한다. `ABC BCA CAB CBA ACB BAC` 여섯 라운드를 한 묶음으로 반복한다. 각 정책에서 설치가 한 번도 없던 주행도 포함한다. 추적을 켠 보고서, 중복된 관측, 다른 빌드와 속도·거리 기준이 달라진 입력은 거부한다. `pairs`의 `rates`는 게임 시간과 실제 시간의 비율이다. 40ms 고정 간격에서는 25를 곱해 FPS로 환산한다. `fpsPercent`, `wins`, `byOrder`에서 같은 라운드의 증감률, 개선 횟수와 두 실행 순서를 확인한다.
 - `node dev/compare-trackmania.mjs --builds 3 REPORT...`에는 같은 CPU 정책의 세 빌드를 위 여섯 순서로 실행한 보고서를 준다. 네 빌드는 `--builds 4`와 `ABDC BCAD CDBA DACB`를 사용한다. 예를 들어 A는 기준, B는 그래픽, C는 오디오, D는 두 가지 변경을 함께 포함한다. 첫 라운드의 해시로 각 빌드를 식별하고 이후에도 같은 순서 규칙과 HUD 기준을 적용한다. 세 빌드에서 A → B와 B → C가 한 가지씩 바뀌었다면 A → C는 두 변경의 결합 효과다.
 - [헬테이커](../dev/helltaker-frames.mjs)의 `boardMs`, `leftMs`, `downMs`는 해당 타일을 확인한 화면 시각이다. `leftInputMs`, `leftReleaseMs`와 `leftNextFrameMs`는 브라우저가 키를 받은 시각과 뗀 시각, 누른 뒤 첫 비트맵 시각으로 같은 시계를 쓴다. 아래쪽 이동은 `down` 접두사를 쓴다. `Ms`를 `Frame`으로 바꾸면 입력·해제·확인 당시의 누적 화면 수를 볼 수 있다. 키를 보낸 다음 위치를 검사하기 전까지 대기하는 화면이 있다. 첫 비트맵과 위치 확인 시각만으로 이동이 처음 반영된 화면을 특정할 수 없다.
 
-- `a worker can reuse baseline groups`와 `changing one instruction`은 [워커가 보관하는 원본 블록](tier1/baseline/reuse.mbt)에서 같은 범위의 명령과 인자를 가져오고, 바이트·다음 페이지 접두부·실행 모드·분기·블록 경계가 달라진 부분을 재분석하는지 검사한다. [범위 검증](compiler/ir/image.mbt)과 [승급 프로필](tier2/promotion/profile.mjs)은 코드와 관측값의 수명을 구분한다.
+- `a worker can reuse baseline groups`와 `changing one instruction`은 [워커가 보관하는 원본 블록](tier1/baseline/reuse.mbt)에서 같은 범위의 명령과 인자를 가져오고, 바이트·다음 페이지 접두부·실행 모드·분기·블록 경계가 달라진 부분을 재분석하는지 검사한다. [범위 검증](compiler/ir/image.mbt)과 [승급 프로필](tier3/promotion/profile.mjs)은 코드와 관측값의 수명을 구분한다.
 - [컴파일 워커 검사](../lib/tests/pulmu-workers.mjs)에서 `compiler inputs require`는 확인된 코드 창, 누락과 재전송을, `baseline subscribers share`는 서로 다른 구독자의 시작점과 ABI를 검사한다. `busy compilers`는 준비 통지를 기다리지 않는 워커의 수명, `guest pressure`와 `a compiler cap`은 스레드 생성·종료와 동시성 제한을 다룬다.
 - [실제 게임 비교](../dev/bench-cpu.mjs)에서는 같은 초기 프로필로 순서를 바꾼다. 별도 추적에서 워커별 대기와 전송, CPU별로 설치한 본문과 최초 완료한 명령을 확인한다. 대기·컴파일 비용에는 동시 작업이 포함되며 설치 후 사용하지 않은 바이트는 본문마다 한 번만 센다.
 
@@ -63,7 +63,7 @@ node dev/bench-pulmu-cycle.mjs --runtime DIR --page-loop 0xec4c50 --lengths 155 
 
 - `--limit 1`은 각 순환의 끝에서 스택의 비활성 셀까지 포함한 전체 프레임과 모든 페이지를 확인한다. 지정을 생략하면 같은 진입점까지의 연속 순환을 최대 128개씩 묶는다. 진행 중 외부 쓰기는 허용하지 않는다. 계산의 가정이나 메모리 검증이 실패하면 중단한다.
 - `--rounds 42 --warmup 768 --repeats 256`으로 준비된 호출과 실제 디스패처를 교대해 비교한다. `timings[].ns`는 유용한 순환 하나당 시간이다. `audit`은 시간 측정 후 별도 실행에서 집계한 처리 티어와 완료 명령 수다. `--save-wasm NEW_DIR`은 진단용 모듈을 새 디렉터리에 쓴다. 기록과 생성한 코드는 로컬에만 둔다.
-- `--slots`는 [프레임 접근 검사](bench/slots.mjs)를 추가한다. 원본 모듈에서 시간을 잰 다음 `pulmu:layout`을 복사한 계수용 모듈을 따로 실행한다. `audit`의 호출 수·처리 티어·완료량·미스·예산·복구·정적 입출력 수와 결과가 모두 같아야 한다. `slots`의 `reads`와 `writes`는 슬롯별 동적 횟수다. `--limit 1`과 연속 실행을 나누고 T1·통상 T2·고정 본문과 `--compare-runtime`의 같은 세 조건을 비교한다.
+- `--slots`는 [프레임 접근 검사](bench/slots.mjs)를 추가한다. 원본 모듈에서 시간을 잰 다음 `pulmu:layout`을 복사한 계수용 모듈을 따로 실행한다. `audit`의 호출 수·처리 티어·완료량·미스·예산·복구·정적 입출력 수와 결과가 모두 같아야 한다. `slots`의 `reads`와 `writes`는 슬롯별 동적 횟수다. `--limit 1`과 연속 실행을 나누고 T1·통상 T3·고정 본문과 `--compare-runtime`의 같은 세 조건을 비교한다.
 - [독립 계산](bench/calculation.mjs)은 참조 결과를 생성 코드에 넣지 않는다. 모든 입력의 주소 범위를 검증하고 같은 값과 분기, 동일한 메모리 결과를 요구한다. 정상 경로에 한정하므로 이 실행 속도를 제품에서 보장할 수 있는 상한으로 사용하지 않는다.
 - 선택적으로 `zig cc -std=c11 -O3 -ffp-contract=off -fno-fast-math pulmu/bench/calculation.c -o build/cycle.exe`로 로컬 네이티브 대조군을 만들고 `--native build/cycle.exe`를 지정한다. little-endian x64에서 직접 빌드한 실행 파일만 사용한다. 같은 입력과 기대 상태를 별도 프로세스에 전달한다. `native.ns`는 입력 전달·복원과 결과 비교를 제외한 시간이다.
 
@@ -78,10 +78,10 @@ node dev/bench-pulmu-cycle.mjs --runtime BEFORE --compare-runtime AFTER --length
 node dev/bench-pulmu-cycle.mjs --runtime BEFORE --compare-runtime AFTER --page-loop 0xec4c50 --lengths 155 --calculation stereo --memory exclusive --rounds 52 --warmup 768 --repeats 192 --out stereo.json STEREO.json
 ```
 
-- [집계 코드](bench/gap.mjs)는 `timings[].ns`에서 같은 번호의 라운드를 짝짓는다. `gap.directNs`는 직접 구현, `gap.baseline`과 `gap.candidate` 아래의 `tier1`·`tier2`·`fixed`는 각 조건에서 잰 준비 본문, 디스패처 포함, 본문/직접 배율, 본문−직접 ns, 디스패처 포함−본문 ns의 중앙값과 MAD를 담는다. `gap.change`는 후보−대조군의 쌍별 변화와 단축 횟수다. 음수 경계 비용도 그대로 표시한다. 서로 다른 인스턴스와 V8 최적화·시계 변동이 함께 들어간 추정치다.
+- [집계 코드](bench/gap.mjs)는 `timings[].ns`에서 같은 번호의 라운드를 짝짓는다. `gap.directNs`는 직접 구현, `gap.baseline`과 `gap.candidate` 아래의 `tier1`·`tier3`·`fixed`는 각 조건에서 잰 준비 본문, 디스패처 포함, 본문/직접 배율, 본문−직접 ns, 디스패처 포함−본문 ns의 중앙값과 MAD를 담는다. `gap.change`는 후보−대조군의 쌍별 변화와 단축 횟수다. 음수 경계 비용도 그대로 표시한다. 서로 다른 인스턴스와 V8 최적화·시계 변동이 함께 들어간 추정치다.
 - 13조건이면 26라운드마다 첫 순서를 한 칸씩 회전한 순방향과 역방향이 모두 한 번씩 나온다. `gap.clock`은 같은 인자 수의 빈 Wasm 호출과 시계 비용을 별도로 측정한다. `perTripNs`는 호출 묶음 수/순환 수를 곱한 값이다. 이를 빼서 비율을 보정하지 않는다. `--limit 1`과 연속 순환, 단독·공유 메모리를 각각 비교한다. 컴파일·설치·첫 호출·입력 복원·결과 검사는 준비 본문 측정에서 제외한다.
 - `inputSha256`, `groupsSha256`, 컴파일러와 각 본문·직접 Wasm의 `sha256`으로 입력·코드 일치 여부를 확인한다. `audit`은 실제 처리한 티어·호출 수·완료량을 확인한다. 직접 계산이 없거나 비용 분해 중이면 `gap`을 만들지 않는다. `--rounds 0`이면 직접 구현의 이름과 해시만 남긴다. 직접 구현은 검증한 정상 입력에서만 게스트의 결과와 일치한다. 사전 확인한 매핑·권한·정밀도, 동시 접근 조정, 도중 중단·예외·무효화와 복구 비용의 차이를 개별 실험에 기록한다.
-- `--fixed-lengths`는 호출 루프의 고정 Tier 2를 구성할 때만 쓰는 순환 길이다. 020에서 `--lengths 117 --fixed-lengths 58,117,340,341,346,347,352,353`으로 전체 그래프를 유지한 채 거리 상한 분기만 잰다. 선택한 길이는 모두 외부 입력 없이 완료한 실제 순환이어야 하며 측정 범위를 포함해야 한다. 전체와 부분에서 고정 코드 해시가 같은지 대조한다. `--fixed-lengths`를 생략하면 측정할 순환만으로 고정 그래프를 만든다.
+- `--fixed-lengths`는 호출 루프의 고정 Tier 3를 구성할 때만 쓰는 순환 길이다. 020에서 `--lengths 117 --fixed-lengths 58,117,340,341,346,347,352,353`으로 전체 그래프를 유지한 채 거리 상한 분기만 잰다. 선택한 길이는 모두 외부 입력 없이 완료한 실제 순환이어야 하며 측정 범위를 포함해야 한다. 전체와 부분에서 고정 코드 해시가 같은지 대조한다. `--fixed-lengths`를 생략하면 측정할 순환만으로 고정 그래프를 만든다.
 
 ### A01에서 호출까지 포함한 상자 순회
 
@@ -94,7 +94,7 @@ node dev/bench-pulmu-cycle.mjs --runtime DIR --lengths 52,53,73,74,94,95,115,116
 
 ### 고정된 x87 셀과 정밀 복구
 
-- `--frame-cells`를 `--call-loop` 재생에 추가하면 같은 빌드 안에서 비교 대상의 비공개 Tier 2 영역에만 셀 고정을 요청한다. 비교 전후의 Tier 1 해시, 범용·경로 고정 Tier 2 해시와 진입 횟수를 함께 확인한다. 기본 승급 경로에서는 셀 고정을 요청하지 않는다.
+- `--frame-cells`를 `--call-loop` 재생에 추가하면 같은 빌드 안에서 비교 대상의 비공개 Tier 3 영역에만 셀 고정을 요청한다. 비교 전후의 Tier 1 해시, 범용·경로 고정 Tier 3 해시와 진입 횟수를 함께 확인한다. 기본 승급 경로에서는 셀 고정을 요청하지 않는다.
 - `--defer-tags`는 새로 push한 값만 읽는 경로에서 셀을 고정하고 FTW를 이탈까지 유지한다. `--frame-cells --defer-tags`를 함께 주면 기준 쪽도 셀 위치를 고정하므로 FTW 처리만 비교할 수 있다. `--float-arms`와 함께 쓸 경우 두 본문에 같은 호출자와 두 반환 경로를 넣는다. 게임 비교에서는 워커의 `createPulmuOptimizer`에 `{frameCells:"transient"}`를 준다.
 - [스택 소유 검사](compiler/optimize/region_x87.mbt)의 `owns_top`은 최종 상태와 부분 저장 경계마다 깊이 0~7의 연속된 새 셀을 요구한다. 입력 태그에 대한 push의 빈자리 검사는 그대로 둔다. 스택이 균형을 되찾으면 물리 태그가 처음과 일치한다. 이탈 시 남은 셀에 한해 80비트 이미지를 먼저 배치하고 정규수와 두 부호의 0을 구분해 태그를 복구한다. TOP과 예외 플래그는 명령 순서에 따라 갱신한다.
 - `temporary x87 cells`는 TOP 전체와 두 주소 폭에서 단독 FNSTSW와 FCOMP 직후의 FNSTSW AX, 이후 pop의 관측 순서를 구분한다. `--limit 1 --check-cuts --rounds 0 --warmup 0`으로 [순회](#a01에서-호출까지-포함한-상자-순회), 리프와 삼각형의 각 명령 예산을 참조 실행기와 대조한다. 실제 측정에서는 `--check-cuts`와 `--slots`를 끈다.
@@ -111,8 +111,8 @@ node dev/bench-pulmu-cycle.mjs --runtime DIR --lengths 52,53,73,74,94,95,115,116
 - [루프](compiler/optimize/loop_body.mbt)는 같은 블록으로 돌아오는 AMD64의 배열 접근과 단정도 SSE 연산을 대상으로 한다. 공통 리프터가 만든 단편을 Region SSA에 넣고 헤더의 합류값과 마지막 출력을 연결한다. 중간에 배리어, 외부 이벤트, 지원하지 않는 수치 연산이나 증명할 수 없는 메모리 관계가 있으면 이 변환을 생략한다.
 - [수치 범위](compiler/optimize/loop_floats.mbt)는 단정도 값의 절댓값 상한과 2의 거듭제곱으로 나타낸 최소 간격을 추적한다. 독립 XMM 입력의 절댓값은 2⁻³⁵ 이상 4 이하, MXCSR은 최근접 반올림과 마스킹된 누적 정밀도 예외를 검사한다. 정수 변환·덧셈·뺄셈·곱셈의 각 결과를 원래 순서로 반올림한다. 작은 수끼리 곱해 비정규수가 가능해지거나 나눗셈 등이 나타나면 일반 경로를 유지한다.
 - [Wasm 생성](compiler/backend/wasm/loop_body.mbt)에서 반복 한 번의 전체 예산, 단독 매핑 수명, 고정 구간의 권한·물리적 겹침, 인덱스 기반 읽기의 페이지와 쓰기 영역을 확인한다. 이전 저장을 덮는 쓰기는 중간 읽기에 도달하는 값을 먼저 연결한 뒤 제거한다. 마지막 검사까지 모든 결과를 로컬에 두며 실패하면 현재 반복의 첫 PC·남은 예산·메모리를 그대로 둔 채 정밀 경로에서 실행한다. 완료 뒤의 분기와 중단은 기존 디스패처 규약을 쓴다.
-- [분석 검사](compiler/optimize/loop_body_wbtest.mbt)와 [실행 검사](../lib/tests/pulmu-moonbit.mjs)의 `Region SSA loop commits`는 부분 겹침, 동일 물리 페이지, 저장 이후 읽기 실패, 읽기 전용, 페이지 끝, 도중 회수, 예외 마스크·반올림·범위 양 끝과 바로 바깥, NaN·무한대·부호 있는 0과 1~33명령을 검사한다. Tier 1과 Tier 3 바이트 동일성, 계수기가 없는 일반 빌드와 별도 계수 빌드를 확인한다.
-- 재생의 `--loop-bodies`는 같은 컴파일러에서 비교할 Tier 2에만 적용한다. `--count-loops`로 대체하고 `--rounds 0 --warmup 0`을 주면 독립 호출의 첫 실행과 재사용 때 실제 커밋한 횟수가 `timings[].trips`에 남는다. 강제 이탈과 시간 측정은 분리한다. `--loop-profile`을 빼면 일반 페이지, `--memory shared`는 공유 조건이다.
+- [분석 검사](compiler/optimize/loop_body_wbtest.mbt)와 [실행 검사](../lib/tests/pulmu-moonbit.mjs)의 `Region SSA loop commits`는 부분 겹침, 동일 물리 페이지, 저장 이후 읽기 실패, 읽기 전용, 페이지 끝, 도중 회수, 예외 마스크·반올림·범위 양 끝과 바로 바깥, NaN·무한대·부호 있는 0과 1~33명령을 검사한다. Tier 1과 Tier 4 바이트 동일성, 계수기가 없는 일반 빌드와 별도 계수 빌드를 확인한다.
+- 재생의 `--loop-bodies`는 같은 컴파일러에서 비교할 Tier 3에만 적용한다. `--count-loops`로 대체하고 `--rounds 0 --warmup 0`을 주면 독립 호출의 첫 실행과 재사용 때 실제 커밋한 횟수가 `timings[].trips`에 남는다. 강제 이탈과 시간 측정은 분리한다. `--loop-profile`을 빼면 일반 페이지, `--memory shared`는 공유 조건이다.
 
 ```sh
 node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-profile "$PROFILE" --calculation stereo --lengths 155 --limit 128 --memory exclusive --loop-bodies --check-cuts --slots --rounds 0 --warmup 0 "$RECORD"
@@ -148,7 +148,7 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 
 - [SLP 분석](compiler/optimize/loop_vectors.mbt)은 같은 반복의 인접한 4바이트 저장 네 개에서 독립적인 단정도 식을 찾는다. 중간의 스칼라 소비, 상이한 연산자, 다른 구간과 불연속 출력은 [단위 검사](compiler/optimize/loop_vectors_wbtest.mbt)로 걸러낸다.
 - [Wasm 생성](compiler/backend/wasm/loop_vectors.mbt)은 입력 폭과 주소 검사를 유지하고 레인 순서대로 변환·산술을 수행한다. [실행 검사](../lib/tests/pulmu-moonbit.mjs) `Region SSA loop commits`에서 3·4·5개 출력, 미정렬과 페이지 경계, 공유 충돌, 단독 매핑, 정밀도 가드, 최종 XMM과 예산을 대조한다.
-- [보간 재생](#단일-헤더의-region-ssa-본문과-정밀-재개)에 `--loop-pass slp --loop-baseline window` 또는 `--loop-pass slp-carry --loop-baseline carry`를 추가한다. 같은 컴파일러에서 두 모듈을 저장해 `--targets tier2,candidateTier2,stereo`로 [V8 진단](#비용-분해와-v8-진단)이 가능하다. 시간 측정과 진단은 분리한다. [결과](PROGRESS.md#loop-slp-252).
+- [보간 재생](#단일-헤더의-region-ssa-본문과-정밀-재개)에 `--loop-pass slp --loop-baseline window` 또는 `--loop-pass slp-carry --loop-baseline carry`를 추가한다. 같은 컴파일러에서 두 모듈을 저장해 `--targets tier3,candidateTier3,stereo`로 [V8 진단](#비용-분해와-v8-진단)이 가능하다. 시간 측정과 진단은 분리한다. [결과](PROGRESS.md#loop-slp-252).
 
 ### 보간의 실제 자동 승급 확인
 
@@ -161,14 +161,14 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [생성기](compiler/backend/wasm/float_leaf.mbt)는 제어 워드와 누적 PE, TOP 0과 빈 태그, 주소·권한·비겹침과 버전, 원래 값의 범위와 정확한 단정도 변환, 선택한 반환까지의 예산을 검사한다. 쓰기 권한을 확보하고 읽은 버전이 일치할 때만 최종 스택 바이트와 CPU 상태를 반영한다. 조건이 깨지면 원래 진입의 정밀 경로를 사용한다.
 - [실행 검사](../lib/tests/pulmu-moonbit.mjs) `Whole x87`은 예산, 제어·상태어, 부호 있는 0과 범위 경계, 비정상 입력, 포인터 별칭, 읽기와 쓰기의 세대 충돌 및 중단 후 재개를 대조한다. [재생 검사](../lib/tests/pulmu-replay.mjs) `whole function replay`는 두 길이의 호출에서 완료와 중단 시 프레임·메모리·예산, T1과 고정 경로 바이트를 확인한다.
 - [재생 도구](../dev/bench-pulmu-cycle.mjs)의 A01 022·032 녹화에 `--page-call 0x9b73d0,0x9b74ac,0x9b757e --lengths 36,57,78,99,124,143 --calculation vector --float-functions --limit 128`을 사용한다. `--memory exclusive`와 `--memory shared` 각각에서 시간 측정과 별도로 `--check-cuts --slots`를 검사하고 `--float-functions` 대신 `--count-functions`로 실제 완료를 센다. [실험 기록](PROGRESS.md#vector-leaf-253).
-- 같은 녹화와 Tier 1에서 수집한 `--loop-profile FILE --leaf-site 0x569a92`를 지정하고 `--lengths 57,78,99,124,143`로 제한한다. [일반 경로](tier2/trace/hot_path.mbt)가 진입 시 검사하는 호출자 예산을 포함해 38명령이 필요하다. [비교 도구](bench/leaf.mjs)는 36명령 호출처럼 양쪽이 같은 예산으로 실행할 수 없는 입력을 거부한다. [관측과 프레임 비교](PROGRESS.md#vector-entry-254).
+- 같은 녹화와 Tier 1에서 수집한 `--loop-profile FILE --leaf-site 0x569a92`를 지정하고 `--lengths 57,78,99,124,143`로 제한한다. [일반 경로](tier3/trace/hot_path.mbt)가 진입 시 검사하는 호출자 예산을 포함해 38명령이 필요하다. [비교 도구](bench/leaf.mjs)는 36명령 호출처럼 양쪽이 같은 예산으로 실행할 수 없는 입력을 거부한다. [관측과 프레임 비교](PROGRESS.md#vector-entry-254).
 - 실험용 `jit.fpFunctions`를 켜면 비동기 컴파일 중인 PE32 경로에서 전체 함수 본문을 시도한다. `"count"`는 상세 추적에서 반환까지 완료한 횟수를 `functionCommits`로 기록한다. [워커 검사](../lib/tests/pulmu-workers.mjs)에서 일반 작업·함수 작업·계측 작업의 분리와 실행 모드 검증을 확인한다. 기본값은 꺼져 있다.
 
 - [두 게임 비교](PROGRESS.md#vector-games-255)는 `paths` 자동 승급에서 함수 옵션만 바꾸고 `installedLoops`의 진입점·형태·용량·시각을 대조한다. 별도의 `"count"` 추적에서 `pulmu.json`의 `functionCommits`와 주행 중 [진입점별 CPU 표본](../dev/pulmu-body-times.mjs)을 확인한다. 설치 로그만으로 완료 횟수를 추정하지 않는다.
 
 ### 객체 순회와 x87 호출을 한 루프로 실행
 
-- [경로 복원](tier2/trace/hot_path.mbt)과 [호출부 분석](compiler/optimize/float_prefix.mbt)은 기존 Tier 1 관측에서 직접 호출과 복귀 지점이 닫힌 PE32 순환을 찾는다. 복귀 뒤 한 경로나 한 번의 분기·합류를 거쳐 같은 호출에 도달할 때만 다음 노드와 스택 인자를 피호출자의 값에 연결한다. 분석 예산 안에서 피호출자의 모든 반환을 확인해야 한다.
+- [경로 복원](tier3/trace/hot_path.mbt)과 [호출부 분석](compiler/optimize/float_prefix.mbt)은 기존 Tier 1 관측에서 직접 호출과 복귀 지점이 닫힌 PE32 순환을 찾는다. 복귀 뒤 한 경로나 한 번의 분기·합류를 거쳐 같은 호출에 도달할 때만 다음 노드와 스택 인자를 피호출자의 값에 연결한다. 분석 예산 안에서 피호출자의 모든 반환을 확인해야 한다.
 - [생성기](compiler/backend/wasm/float_leaf.mbt)는 반복마다 실제로 선택한 경로의 명령 수와 예산, 가정, 페이지 권한, 주소 별칭과 세대를 확인한다. 같은 스택 워드를 읽는 연산에는 이미 계산한 값을 전달하고 호출이 남길 최종 바이트를 보존한다. 첫 CALL에서 시작한 경우 이미 수행한 이전 판정을 다시 실행하지 않는다. 복귀 레이블은 호출을 끝낸 **같은 실행**에서만 다시 진입할 수 있다.
 - [분석 검사](compiler/optimize/float_prefix_wbtest.mbt)와 [재생 검사](../lib/tests/pulmu-replay.mjs)의 `an observed caller`는 두 반환, 두 진입점, 도중에 깨진 수치 가정, 덮어쓴 반환 주소, 입력과 실제 스택의 별칭 및 세대 변경을 검사한다. [워커 검사](../lib/tests/pulmu-workers.mjs)의 `PE32 function jobs`는 일반 경로와 분석·계수용 경로의 요청을 구분한다.
 - [순환 재생](../dev/bench-pulmu-cycle.mjs)에서 A01 022·032·023에 `--lengths 52,53,73,74,94,95,115,116,140,141,159,160 --calculation sweep --inline-functions --limit 128`을 적용한다. 복귀 지점부터 한 순환을 실행하고, 같은 구간을 `--caller-entry 0x9cec52,0x9b73d0,0x9cec60`으로 첫 CALL부터도 비교한다. 매핑별 시간, `--check-cuts --slots`, `--count-functions`는 별도 실행이다. [복구 검증과 직접 Wasm 비교](PROGRESS.md#sweep-caller-259).
@@ -176,7 +176,7 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 ### 객체 순회에서 로컬 상태 유지와 재시도
 
 - [루프 진입](compiler/backend/wasm/call_loop.mbt)은 호출부와 두 x87 반환을 [공통 상태](compiler/backend/wasm/region.mbt)에 연결한다. 유효한 블록별 예산 검사가 있는 영역에서 공개 진입과 내부 복귀 레이블의 플래그를 모두 요구한다. 성공한 연산의 비어 있는 x87 셀은 정밀 코드와 같은 형식으로 기록하고, 선택 경로에서 갱신하지 않은 셀은 이전 값을 보존한다. 세대가 바뀌면 완료한 경로의 PC와 예산으로 즉시 이탈한다.
-- `--local-functions --inline-baseline`은 한 번만 시도하면서 상태 전달만 바꾼다. `--retry-functions --local-baseline`은 실패한 반복을 정밀 코드로 처리한 뒤 실제 역방향 간선에서 다시 시도한다. 일반 T2와 비교할 때는 기준 옵션을 생략한다. [측정](PROGRESS.md#sweep-retry-260)에서는 각자 계수와 시간 측정을 분리했다.
+- `--local-functions --inline-baseline`은 한 번만 시도하면서 상태 전달만 바꾼다. `--retry-functions --local-baseline`은 실패한 반복을 정밀 코드로 처리한 뒤 실제 역방향 간선에서 다시 시도한다. 일반 T3와 비교할 때는 기준 옵션을 생략한다. [측정](PROGRESS.md#sweep-retry-260)에서는 각자 계수와 시간 측정을 분리했다.
 - `an observed caller`는 기존의 프레임 전달·로컬 전달·재시도 세 경우에서 강제 이탈, 숫자 범위를 벗어난 반복 뒤의 처리량, 숨은 복귀 레이블로 외부에서 진입할 때 0명령과 부작용 없음을 확인한다. 단일 페이지와 워커의 키 검사는 독립 함수 모듈의 불변성과 선택 조건을 대조한다.
 
 ### 중첩된 PE32 호출을 포함한 한 순환
@@ -193,19 +193,19 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 ### 삼각형 판정의 두 평면 분기
 
 - [호출 순환](compiler/optimize/float_cycle.mbt)에서 이미 디코딩한 내부 라벨과 호출별 반환 주소로 같은 역방향 간선을 닫는 대체 경로를 찾는다. 공통 접두부 뒤의 두 상태는 독립적이다. 고른 쪽의 조건과 예산이 모두 맞아야 쓰기를 커밋한다. 한쪽을 증명하지 못하면 컴파일할 때 주 경로만 남긴다.
-- [분기 검사](compiler/optimize/float_cycle_wbtest.mbt)는 두 방향의 서로 다른 명령 수, 복원한 32비트 주소와 별도 포인터, x87 스택이 남는 잘못된 경로를 검사한다. [실행 검사](../lib/tests/pulmu-replay.mjs)는 두 반환 모두에서 명령별 중단과 재개, 세대 변경, 예상과 다른 RET와 스택 별칭을 검사한다. [요청 분류](tier2/specialize/function-options.mjs)는 메인 실행기와 컴파일 워커에 공유한다.
+- [분기 검사](compiler/optimize/float_cycle_wbtest.mbt)는 두 방향의 서로 다른 명령 수, 복원한 32비트 주소와 별도 포인터, x87 스택이 남는 잘못된 경로를 검사한다. [실행 검사](../lib/tests/pulmu-replay.mjs)는 두 반환 모두에서 명령별 중단과 재개, 세대 변경, 예상과 다른 RET와 스택 별칭을 검사한다. [요청 분류](tier3/specialize/function-options.mjs)는 메인 실행기와 컴파일 워커에 공유한다.
 - 위 37블록 입력의 `--spine-functions`를 `--cycle-pass fork`로 바꾸고 첫 경로와 직접 비교하려면 `--cycle-baseline spine`을 추가한다. [녹화별 계수와 비교표](PROGRESS.md#triangle-fork-262)에서 58·79명령 47회와 117명령 이상의 나머지 25회를 구분했다.
 
 ### 삼각형 거리 상한의 수치 가드와 복귀
 
 - [x87 값 그래프](compiler/optimize/float_leaf.mbt)에서 단정도 나눗셈과 범위를 정적으로 증명하지 못한 덧셈·뺄셈·곱셈을 결과의 지수·영 여부로 검사한다. 최근접 24비트와 이미 설정된 정밀도 비트, 비어 있는 물리 스택 등 공통 가정이 필요하다. 0으로 나누기, 오버플로, 0으로 반올림된 비영 곱과 곱셈·나눗셈의 최소 정규값 경계는 기존 경로에서 실행한다. 검증된 입력의 부호 있는 0은 유지한다.
-- [합성 실행 검사](../lib/tests/pulmu-replay.mjs)의 `call loop inlining checks`는 서로 다른 세 경로와 짧은 예산을 단독·공유 매핑에서 검사한다. 부분 커밋에서는 같은 위치에서 기존 Tier 2의 PC, 이탈 사유, 오류 정보, 레지스터와 메모리까지 일치해야 한다. Tier 0 재개 후에는 참조 실행기와 비교한다.
+- [합성 실행 검사](../lib/tests/pulmu-replay.mjs)의 `call loop inlining checks`는 서로 다른 세 경로와 짧은 예산을 단독·공유 매핑에서 검사한다. 부분 커밋에서는 같은 위치에서 기존 Tier 3의 PC, 이탈 사유, 오류 정보, 레지스터와 메모리까지 일치해야 한다. Tier 0 재개 후에는 참조 실행기와 비교한다.
 - [37블록 녹화](PROGRESS.md#triangle-checked-263)에서는 `--cycle-pass checked --cycle-baseline fork`로 두 평면 분기와 비교한다. `--count-functions --rounds 0 --warmup 0`으로 전체 순환과 평면만 고른 부분집합의 완료 수를 따로 확인한다.
 
 ### 분기에 따라 달라지는 호출 순환의 메모리 검증
 
 - [값 그래프](compiler/optimize/float_leaf.mbt)는 각 종료점까지 쓰는 범위, 주소가 의존하는 상위 입력, 모든 쓰기 범위를 기록한다. [코드 생성기](compiler/backend/wasm/float_leaf.mbt)는 모든 분기에서 공통으로 쓰는 범위를 먼저 검사하고 나머지는 선택한 분기에서 연다. [스냅샷](compiler/backend/wasm/loop_snapshot.mbt)의 쓰기 커밋 때는 이번 반복에서 실제로 읽은 페이지의 세대만 재확인한다.
-- [실행 검사](../lib/tests/pulmu-replay.mjs)의 `call loop inlining checks products and division`은 같은 입력을 즉시 검사와 분기별 검사로 실행한다. 분모가 매핑되지 않았거나 페이지를 넘거나 스택과 겹쳐도 짧은 분기는 실행할 수 있다. 분모를 사용하는 긴 분기에서의 오류는 기존 Tier 2의 중단 상태와 대조한다.
+- [실행 검사](../lib/tests/pulmu-replay.mjs)의 `call loop inlining checks products and division`은 같은 입력을 즉시 검사와 분기별 검사로 실행한다. 분모가 매핑되지 않았거나 페이지를 넘거나 스택과 겹쳐도 짧은 분기는 실행할 수 있다. 분모를 사용하는 긴 분기에서의 오류는 기존 Tier 3의 중단 상태와 대조한다.
 - [37블록 녹화](PROGRESS.md#triangle-deferred-264)에서 `--cycle-pass deferred --cycle-baseline checked`를 사용한다. 평면 분기만 고른 020은 `--lengths 58`, 022와 023은 `--lengths 58,79`를 지정한다. 계수와 시간 측정을 분리한다.
 
 ### 긴 투영 경로와 같은 리프의 여러 반환 위치
@@ -249,9 +249,9 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 
 ### Tier 1에서 호출과 복귀가 한 본문 안에 있는 경우
 
-- PE32의 `paths`에서 `jit.fpFunctions="resident"`와 `jit.internalCalls=true`를 조합한다. [관측 선택](tier2/trace/demand.mjs)이 같은 Tier 1 본문에서 목적지가 안정된 반환과 그 복귀 위치, 다른 페이지의 직접 호출 목적지를 찾는다. 세 카운터가 각각 4,096 이상인 후보 중 최솟값이 큰 하나만 제안한다. 여러 반환의 방문 수를 더하지 않는다. 바이트의 E8과 변위는 예비 확인이다. [호출 루프 분석](tier2/trace/call_loop.mbt)이 실제 명령, 반환과 닫힌 루프를 검증한다.
-- [후보 보관](tier2/promotion/candidates.mjs)과 [설치](runtime/js/paged.mjs)에서 호출 목적지만 공개 진입점으로 요구한다. 비공개 복귀 위치에 링크를 만들지 않는다. 요청이 밀리거나 외부 레이블이 더 필요하면 소유자와 관측을 다시 읽고, 응답이 도착하면 코드 세대·추가 입력·공개 바인딩·잔여 실행량·결과 본문을 확인한다. 같은 본문 사이의 디스패치 절감은 0으로 두고 기존 후보를 밀어내지 않는다.
-- [관측 단위 검사](../lib/tests/pulmu-workers.mjs)는 방문 수 부족·다른 소유자·다른 반환의 높은 빈도·재시도·무효화를 포함한다. [실행 검사](../lib/tests/pulmu-moonbit.mjs)의 `an internal call`은 두 페이지를 걸친 Tier 1과 외부 하위 호출을 만든다. 옵션을 끈 경우, 실제 Tier 2로 진입한 경우, 응답 전에 실행량을 소진한 경우와 페이지를 해제한 경우에 명령 수·PC·레지스터·메모리·승급 결과를 확인한다. [앱 검증](PROGRESS.md#internal-calls-276)에서는 설치, 실제 완료, 계측을 끈 시간 측정을 분리한다.
+- PE32의 `paths`에서 `jit.fpFunctions="resident"`와 `jit.internalCalls=true`를 조합한다. [관측 선택](tier3/trace/demand.mjs)이 같은 Tier 1 본문에서 목적지가 안정된 반환과 그 복귀 위치, 다른 페이지의 직접 호출 목적지를 찾는다. 세 카운터가 각각 4,096 이상인 후보 중 최솟값이 큰 하나만 제안한다. 여러 반환의 방문 수를 더하지 않는다. 바이트의 E8과 변위는 예비 확인이다. [호출 루프 분석](tier3/trace/call_loop.mbt)이 실제 명령, 반환과 닫힌 루프를 검증한다.
+- [후보 보관](tier3/promotion/candidates.mjs)과 [설치](runtime/js/paged.mjs)에서 호출 목적지만 공개 진입점으로 요구한다. 비공개 복귀 위치에 링크를 만들지 않는다. 요청이 밀리거나 외부 레이블이 더 필요하면 소유자와 관측을 다시 읽고, 응답이 도착하면 코드 세대·추가 입력·공개 바인딩·잔여 실행량·결과 본문을 확인한다. 같은 본문 사이의 디스패치 절감은 0으로 두고 기존 후보를 밀어내지 않는다.
+- [관측 단위 검사](../lib/tests/pulmu-workers.mjs)는 방문 수 부족·다른 소유자·다른 반환의 높은 빈도·재시도·무효화를 포함한다. [실행 검사](../lib/tests/pulmu-moonbit.mjs)의 `an internal call`은 두 페이지를 걸친 Tier 1과 외부 하위 호출을 만든다. 옵션을 끈 경우, 실제 Tier 3로 진입한 경우, 응답 전에 실행량을 소진한 경우와 페이지를 해제한 경우에 명령 수·PC·레지스터·메모리·승급 결과를 확인한다. [앱 검증](PROGRESS.md#internal-calls-276)에서는 설치, 실제 완료, 계측을 끈 시간 측정을 분리한다.
 
 ### 비교와 복사만 하는 x87 입력의 범위
 
@@ -305,17 +305,17 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 
 - [공통 블록 탐색](compiler/optimize/array_walk.mbt)의 `close_trips`가 같은 페이지에서 분기 없는 연속 블록을 최대 4개 찾는다. 합친 루프의 [Region SSA 증명](compiler/optimize/loop_body.mbt)이 성립한 경우만 헤더를 교체한다. 개별 진입점과 각 PC의 가정은 보존한다. 합친 길이와 추가 명령 수의 한도는 각각 192다.
 - [단위 검사](compiler/optimize/loop_body_wbtest.mbt)에서 헤더 순서 변경, 잘못된 간선과 지원 범위 밖의 SSE 나눗셈을 확인한다. [실행 검사](../lib/tests/pulmu-moonbit.mjs)에서는 헤더와 두 중간 진입점, 예산 1~33, 두 종류의 메모리 접근, 분할 읽기·쓰기와 충돌에 대한 정밀 복구를 확인한다.
-- [재생 도구](../dev/bench-pulmu-cycle.mjs)에서 `--page-loop 0xec4c50 --lengths 155 --calculation stereo --loop-window --loop-baseline window`와 이전·현재 컴파일러를 사용한다. `--check-cuts`와 완료 횟수는 시간 측정과 나눈다. [보간 녹화 네 건](PROGRESS.md#split-entries-278)에서 경로 고정 Tier 2만 바뀌었다.
+- [재생 도구](../dev/bench-pulmu-cycle.mjs)에서 `--page-loop 0xec4c50 --lengths 155 --calculation stereo --loop-window --loop-baseline window`와 이전·현재 컴파일러를 사용한다. `--check-cuts`와 완료 횟수는 시간 측정과 나눈다. [보간 녹화 네 건](PROGRESS.md#split-entries-278)에서 경로 고정 Tier 3만 바뀌었다.
 
 ### 세 페이지의 중첩 호출과 반환
 
 - [재생 명령](../dev/bench-pulmu-cycle.mjs)에서 `--nested-entry 0x569a20,0x9b73d0,0x569a92,0x56c0dd --lengths 111,132,153,178,199 --calculation bounds --memory shared`로 A01 `a01-diag15-b/segments/022.json` 등을 비교한다. 단독은 `exclusive`, 한 순환은 `--limit 1`, 중간 이탈은 `--rounds 0 --warmup 0 --check-cuts`로 나눈다.
-- [호출 구동기](bench/cycle.mjs)가 원래 진입 PC와 두 호출에 해당하는 세 개의 T1 모듈, 중간 반환 PC를 확인한다. 범용 T2는 실제 T1 전이에서 선택한다. [직접 구현의 검사](bench/calculation.mjs)는 호출·반환 PC와 분기별 명령 수, 각 읽기·쓰기와 물리 별칭을 확인하고 단일 순환과 묶음 실행에서 참조 프레임과 모든 페이지를 대조한다.
+- [호출 구동기](bench/cycle.mjs)가 원래 진입 PC와 두 호출에 해당하는 세 개의 T1 모듈, 중간 반환 PC를 확인한다. 범용 T3는 실제 T1 전이에서 선택한다. [직접 구현의 검사](bench/calculation.mjs)는 호출·반환 PC와 분기별 명령 수, 각 읽기·쓰기와 물리 별칭을 확인하고 단일 순환과 묶음 실행에서 참조 프레임과 모든 페이지를 대조한다.
 - [합성 검사](../lib/tests/pulmu-replay.mjs)의 `a third baseline page`에서 중간 반환이 잘못된 경우와 3개 페이지를 구분할 수 없는 경우도 거부한다. [기준 측정과 제외 조건](PROGRESS.md#bounds-281)을 따른다.
 
 ### 여러 갈래의 호출 순환
 
-- PE32의 `jit.fpFunctions="regions"`는 [기존 호출 루프](compiler/optimize/float_cycle.mbt) 외에 Tier 1 관측에서 선택한 [다중 경로 영역](tier2/trace/hot_path.mbt)도 사용한다. 후보 블록 안에서 호출 지점별 반환 주소 스택과 경로별 실제 명령 수를 복원한다. 단일 복귀 대상이 알려진 외부 호출에도 실제 복귀 주소 검사를 남긴다.
+- PE32의 `jit.fpFunctions="regions"`는 [기존 호출 루프](compiler/optimize/float_cycle.mbt) 외에 Tier 1 관측에서 선택한 [다중 경로 영역](tier3/trace/hot_path.mbt)도 사용한다. 후보 블록 안에서 호출 지점별 반환 주소 스택과 경로별 실제 명령 수를 복원한다. 단일 복귀 대상이 알려진 외부 호출에도 실제 복귀 주소 검사를 남긴다.
 - 경로와 상태를 증명하지 못하면 기존 정밀 레이블을 유지한다. 별도 진입점이나 변경된 호출 규약이 필요하지 않다. [브로커](../lib/tests/pulmu-workers.mjs)에서는 일반 생성과 완료 계수를 구분하고 잘못된 모드의 활성화를 막는다.
 - [세 페이지 재생](#세-페이지의-중첩-호출과-반환)에 `--compare-runtime`과 `--cycle-pass regions`를 더한다. 별도 실행에서 `--count-functions`와 예산별 이탈, [인위적으로 바꾼 반환 주소](../lib/tests/pulmu-replay.mjs)에서 유지된 PC·명령 수·쓰기 상태를 확인한다. [첫 진입점의 적용 실패](PROGRESS.md#weighted-cycles-283)도 기록한다.
 
@@ -367,8 +367,8 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 ### DLL 녹화와 REP STOSB의 중단 경계
 
 - [A01 녹화](../dev/graphics-targets.mjs)의 기존 고정 주행에 `--record-pulmu --record-image d3d9.dll --record-page 0xa92e --record-stride 2048`을 더한다. 이미지 이름과 상대 위치로 고른다. 녹화 구간에서만 실행 예산을 나눠 슬라이스 중간의 DLL 진입도 찾는다. 한 구간에 들어가기 전의 작업을 다시 실행하지 않는다. 녹화와 추적은 시간 비교에서 끈다. 개인 녹화는 커밋하지 않는다.
-- [순환 재생](../dev/bench-pulmu-cycle.mjs)에 `--page-loop 0x6790a92e --calculation fill --lengths 1 --limit 4096 --memory shared --byte-fills`와 해당 로컬 녹화를 준다. PC는 실제 녹화에 맞춘다. `--check-cuts --rounds 0 --warmup 0`으로 모든 예산을 따로 검사하고 `exclusive`에서도 반복한다. 재생 대조군은 개별 바이트로 유지한다. 실험은 비교 쪽의 준비된 T1·일반 T2·경로 고정 T2 모두에 적용한다.
-- [실행기](runtime/js/paged.mjs)는 자동 패스가 활성화된 PE32의 T1 페이지와 병합 영역에 범위 쓰기를 요청한다. 단일 명령 안에서 수천 바이트를 써도 T2가 요구하는 다음 진입 표본은 거의 늘지 않는다. [브로커](tier1/baseline/broker.mjs)는 이 요청을 기존 페이지와 별도 키로 관리한다. T2와 64비트 요청은 기존 설정을 유지한다.
+- [순환 재생](../dev/bench-pulmu-cycle.mjs)에 `--page-loop 0x6790a92e --calculation fill --lengths 1 --limit 4096 --memory shared --byte-fills`와 해당 로컬 녹화를 준다. PC는 실제 녹화에 맞춘다. `--check-cuts --rounds 0 --warmup 0`으로 모든 예산을 따로 검사하고 `exclusive`에서도 반복한다. 재생 대조군은 개별 바이트로 유지한다. 실험은 비교 쪽의 준비된 T1·일반 T3·경로 고정 T3 모두에 적용한다.
+- [실행기](runtime/js/paged.mjs)는 자동 패스가 활성화된 PE32의 T1 페이지와 병합 영역에 범위 쓰기를 요청한다. 단일 명령 안에서 수천 바이트를 써도 T3가 요구하는 다음 진입 표본은 거의 늘지 않는다. [브로커](tier1/baseline/broker.mjs)는 이 요청을 기존 페이지와 별도 키로 관리한다. T3와 64비트 요청은 기존 설정을 유지한다.
 - [직접 구현](bench/fill.wat)은 평탄한 ES와 순방향 PE32, 충분한 ECX, 쓰기 가능한 매핑을 검사하고 페이지별로 채운다. 한 바이트가 한 역방향 간선인 부분만 비교한다. 마지막 완료, 보호 페이지 예외, 코드 변경과 동시 쓰기의 처리는 일반 실행기에 남는다.
 - [생성기](compiler/backend/wasm/string_fill.mbt)는 첫 바이트에서 기존 주소 변환·권한 검사·잠금과 커서 갱신을 거친다. 나머지는 물리 페이지 끝, 게스트 커서 경계, 남은 횟수와 명령 예산, 공유 쓰기 공개 간격의 최솟값으로 제한한다. 코드 별칭이면 첫 쓰기 직후 중단한다. [검사](../lib/tests/pulmu-replay.mjs)는 생성된 `memory.fill` 직전의 범위·잠금과 최대 크기를 확인하고 참조 CPU와 대조한다. i386·AMD64와 주소 크기 변경, ES 기준값, 방향, 0회, 상위 비트, 순환, 보호 페이지와 재개를 포함한다.
 
@@ -376,18 +376,18 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 
 ### 함수별 분석 예산과 생성 결과 확인
 
-- 브라우저의 `tier2: "auto"`와 [벤치마크](../dev/bench-cpu.mjs)의 `auto`는 비동기 Tier 1의 전이와 반복을 사용한다. `tier2: true`와 `loop`, `paths`는 독립 대조군이다. 일회성 진입은 승급하지 않는다. 반복되는 내부 루프는 그 루프의 카운터로 판단한다.
-- [요청](tier2/specialize/function-options.mjs)에 버전, 분석 예산, 선택 이유를 담는다. [브로커](tier1/baseline/broker.mjs)와 [컴파일러](runtime/js/optimize.mjs)는 명시적 실험이나 공유 페이지 요청과의 혼용을 거부한다. [IR 선별](tier2/specialize/selection.mbt)은 일반 경로를 기본으로 두고 PE32 닫힌 x87 호출 순환은 `resident` 또는 중첩·긴 경로와 가중 그래프의 `feasible` 증명을 시도한다. AMD64 단일 루프는 읽기와 쓰기가 있고 호출·복귀·x87이 없을 때 `window`를 검토한다. 각각 기존 증명과 가드, 공개 진입점과 복구 코드를 쓴다. 실패한 호출 특수화는 일반 경로로 제한하고 전용 루프의 증명 실패는 설치하지 않는다.
+- 브라우저의 `tier3: "auto"`와 [벤치마크](../dev/bench-cpu.mjs)의 `auto`는 비동기 Tier 1의 전이와 반복을 사용한다. `tier3: true`와 `loop`, `paths`는 독립 대조군이다. 일회성 진입은 승급하지 않는다. 반복되는 내부 루프는 그 루프의 카운터로 판단한다.
+- [요청](tier3/specialize/function-options.mjs)에 버전, 분석 예산, 선택 이유를 담는다. [브로커](tier1/baseline/broker.mjs)와 [컴파일러](runtime/js/optimize.mjs)는 명시적 실험이나 공유 페이지 요청과의 혼용을 거부한다. [IR 선별](tier3/specialize/selection.mbt)은 일반 경로를 기본으로 두고 PE32 닫힌 x87 호출 순환은 `resident` 또는 중첩·긴 경로와 가중 그래프의 `feasible` 증명을 시도한다. AMD64 단일 루프는 읽기와 쓰기가 있고 호출·복귀·x87이 없을 때 `window`를 검토한다. 각각 기존 증명과 가드, 공개 진입점과 복구 코드를 쓴다. 실패한 호출 특수화는 일반 경로로 제한하고 전용 루프의 증명 실패는 설치하지 않는다.
 - Wasm의 `pulmu:passes` 사용자 정의 섹션은 버전·예산·IR 속성·시도·생성한 구성의 5바이트다. [설치](runtime/js/paged.mjs) 직전에 요청과 대조한다. [워커 검사](../lib/tests/pulmu-moonbit.mjs)의 `automatic path requests`는 실제 워커 응답에 다른 예산을 돌려주는 반례를 포함한다. `a private self loop`는 짧은 예산으로 빠진 경우의 실행량과 CPU·메모리를 확인한다.
-- [독립 재생](../dev/bench-pulmu-cycle.mjs)에 `--auto-passes`를 더해 같은 컴파일러의 일반 T2와 비교한다. A01에서는 기존 닫힌 경로·가중 호출 그래프를, 헬테이커에서는 `--loop-profile`로 선택한 실제 역방향 간선을 고정한다. `--check-cuts --rounds 0 --warmup 0`으로 중단·복귀를 별도 검증한다. 이 비교에서 후보와 입력은 고정되어 있으므로 [실제 선택 빈도와 비용](PROGRESS.md#selector-300)은 앱에서 따로 확인한다.
+- [독립 재생](../dev/bench-pulmu-cycle.mjs)에 `--auto-passes`를 더해 같은 컴파일러의 일반 T3와 비교한다. A01에서는 기존 닫힌 경로·가중 호출 그래프를, 헬테이커에서는 `--loop-profile`로 선택한 실제 역방향 간선을 고정한다. `--check-cuts --rounds 0 --warmup 0`으로 중단·복귀를 별도 검증한다. 이 비교에서 후보와 입력은 고정되어 있으므로 [실제 선택 빈도와 비용](PROGRESS.md#selector-300)은 앱에서 따로 확인한다.
 
 <a id="pass-costs"></a>
 
 ### 전이 실측과 추가 패스의 수익성
 
-- [실행 시간](runtime/dispatch/timing.mbt)과 [표본](tier2/promotion/trial.mbt)은 기존 T1 시계 구간을 쓴다. 8,192명령 이상, 시작점의 실행량이 1/8 이상, 정상 종료로 같은 다음 PC가 여덟 번 이상 나온 구간만 전이 가격에 쓴다. 3개 이상 구간의 중앙값을 원래 T1과 목적지가 그대로일 때만 쓴다. 중간 호출도 포함하는 왕복 시간이라 양쪽 끝의 값을 더하지 않는다. 짧은 구간·다른 대상·표본 부족은 구조 추정치로 처리한다.
-- [승급 판단](tier2/promotion/budget.mjs)은 기존 연결을 유지하는 선택, 일반 경로, 추가 증명이 필요한 구성의 순이익을 비교한다. 관측한 분기 방향, 유효 읽기·쓰기 검사 수, 완료한 블록 길이, 반환 목적지와 반복 횟수를 사용한다. 한 T1 본문 내부의 호출은 디스패치 절감액이 0이다. 완성된 구성이 없으면 추가 절감도 0이다.
-- 요청 시 워커 점유, 예상 설치 지연, 다른 구독과의 경합을 추정하고 도착 시 실제 카운터 차이로 남은 양을 다시 계산한다. 대기열 시간은 게스트 경과에서 다시 빼지 않는다. [기존 본문과 실제 겹치는 전이](tier2/promotion/candidates.mjs)에 대해 추가 이득과 코드 증가량을 검사한다. 시간 추정은 구성과 크기별로 제한한다. `promoteAfter`로 단일 루프의 승급을 강제로 지정한 검사는 비용 선별을 분리한다.
+- [실행 시간](runtime/dispatch/timing.mbt)과 [표본](tier3/promotion/trial.mbt)은 기존 T1 시계 구간을 쓴다. 8,192명령 이상, 시작점의 실행량이 1/8 이상, 정상 종료로 같은 다음 PC가 여덟 번 이상 나온 구간만 전이 가격에 쓴다. 3개 이상 구간의 중앙값을 원래 T1과 목적지가 그대로일 때만 쓴다. 중간 호출도 포함하는 왕복 시간이라 양쪽 끝의 값을 더하지 않는다. 짧은 구간·다른 대상·표본 부족은 구조 추정치로 처리한다.
+- [승급 판단](tier3/promotion/budget.mjs)은 기존 연결을 유지하는 선택, 일반 경로, 추가 증명이 필요한 구성의 순이익을 비교한다. 관측한 분기 방향, 유효 읽기·쓰기 검사 수, 완료한 블록 길이, 반환 목적지와 반복 횟수를 사용한다. 한 T1 본문 내부의 호출은 디스패치 절감액이 0이다. 완성된 구성이 없으면 추가 절감도 0이다.
+- 요청 시 워커 점유, 예상 설치 지연, 다른 구독과의 경합을 추정하고 도착 시 실제 카운터 차이로 남은 양을 다시 계산한다. 대기열 시간은 게스트 경과에서 다시 빼지 않는다. [기존 본문과 실제 겹치는 전이](tier3/promotion/candidates.mjs)에 대해 추가 이득과 코드 증가량을 검사한다. 시간 추정은 구성과 크기별로 제한한다. `promoteAfter`로 단일 루프의 승급을 강제로 지정한 검사는 비용 선별을 분리한다.
 - [정책·브로커 검사](../lib/tests/pulmu-workers.mjs)의 `automatic promotion prices`와 [실행 검사](../lib/tests/pulmu-moonbit.mjs)의 `private path admission`, `a private worker cannot`, `a growing handoff`, `newly observed successors`에서 시계 호출 수, 늦은 응답, 순서 역전, 더 큰 후보가 유리하거나 불리한 경우, 코드 변경과 무효화를 확인한다.
 - [고정 주행 비교](../dev/compare-trackmania.mjs)는 `--selection` 뒤에 네 정책의 보고서를 실행 순서대로 받는다. A `worker`, B `promote`, C `paths`, D `auto` 순서로 정의해 ABDC·BCAD·CDBA·DACB를 한 묶음으로 실행한다. 같은 빌드와 앱 데이터, 고정 입력과 161개 HUD 표본, 추적 해제와 정상 종료를 요구한다. B와 D를 먼저 비교하고 설치 누락도 표본에 포함한다.
 
@@ -395,30 +395,30 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 
 ### 짧은 시작 블록의 비용과 바뀐 첫 분기
 
-- [승급 표본](tier2/promotion/trial.mbt)은 8,192명령 이상 구간에서 시작 블록이 1/8 미만이면 일반 등급을 부여하지 않는다. 별도로 같은 다음 PC에 8회 이상 도달하고 매 방문에서 평균 1명령 이상 직접 실행하며 한 순환이 평균 256명령 이하인 구간을 기록한다. [디스패처](runtime/dispatch/timing.mbt)는 최소 세 구간의 중앙값을 같은 T1과 전이에만 적용한다. 전체 구간의 비용을 포함하므로 블록 한 개의 절감량으로 해석하지 않는다. T2의 `trialWork`는 평가에 채택한 명령 수다.
-- [경로 설치](runtime/js/paged.mjs)에서 열린 경로의 첫 블록 직후 기존 T1의 다른 공개 진입점으로 나가면 [간선 표본](runtime/dispatch/account.mbt)을 사용한다. 같은 이탈 길이와 목적지가 8회 연속이고 기존 코드와 소유자가 그대로이며 T2에 없는 경로일 때만 원래 진입을 복원한다. 닫힌 순환과 첫 블록보다 길게 실행한 경로는 대상에서 제외한다.
-- [실행 검사](../lib/tests/pulmu-moonbit.mjs)의 `an open path`는 i386과 AMD64에서 같은 초기 상태와 분기 변경으로 기존 정책과 자동 복원을 비교한다. `first-block exit votes`는 확인 길이·목적지·바인딩·추적 유무를 바꾼다. 짧은 순환은 `short recurring head`와 [표본 단위 검사](tier2/promotion/trial_test.mbt)에서 주소·표본 길이·대상 변경을 대조한다.
+- [승급 표본](tier3/promotion/trial.mbt)은 8,192명령 이상 구간에서 시작 블록이 1/8 미만이면 일반 등급을 부여하지 않는다. 별도로 같은 다음 PC에 8회 이상 도달하고 매 방문에서 평균 1명령 이상 직접 실행하며 한 순환이 평균 256명령 이하인 구간을 기록한다. [디스패처](runtime/dispatch/timing.mbt)는 최소 세 구간의 중앙값을 같은 T1과 전이에만 적용한다. 전체 구간의 비용을 포함하므로 블록 한 개의 절감량으로 해석하지 않는다. T3의 `trialWork`는 평가에 채택한 명령 수다.
+- [경로 설치](runtime/js/paged.mjs)에서 열린 경로의 첫 블록 직후 기존 T1의 다른 공개 진입점으로 나가면 [간선 표본](runtime/dispatch/account.mbt)을 사용한다. 같은 이탈 길이와 목적지가 8회 연속이고 기존 코드와 소유자가 그대로이며 T3에 없는 경로일 때만 원래 진입을 복원한다. 닫힌 순환과 첫 블록보다 길게 실행한 경로는 대상에서 제외한다.
+- [실행 검사](../lib/tests/pulmu-moonbit.mjs)의 `an open path`는 i386과 AMD64에서 같은 초기 상태와 분기 변경으로 기존 정책과 자동 복원을 비교한다. `first-block exit votes`는 확인 길이·목적지·바인딩·추적 유무를 바꾼다. 짧은 순환은 `short recurring head`와 [표본 단위 검사](tier3/promotion/trial_test.mbt)에서 주소·표본 길이·대상 변경을 대조한다.
 
 <a id="pass-evidence"></a>
 
 ### 실행 표본과 다음 선택
 
-- [경로별 근거](tier2/promotion/feedback.mjs)는 제안 시점의 시작 오프셋·상대 목적지·입력 페이지 키·공개 후보 순서·분기 방향을 대조한다. 페이지당 최대 16건이다. 이력은 스케줄링에만 쓰며 코드 설치의 근거로 쓸 수 없다. 실제 복구가 앞의 실행 표본보다 우선한다.
-- [분석 비용](tier2/promotion/budget.mjs)에서 손해를 본 구성의 실행량이 두 배 미만이면 추가 패스를 보류하거나 현행 본문을 유지한다. 짧은 실제 예산이나 일시적 가드 한 번은 손해 판정에서 제외한다. 표본에서 준비·복구 비용을 회수하고 성공 횟수가 더 많으면 [같은 워커 우선순위](runtime/js/scheduler.mjs) 안에서 1ms까지 앞당길 수 있다. 기존 8ms 상한·실행량·예상 절감액은 유지한다.
+- [경로별 근거](tier3/promotion/feedback.mjs)는 제안 시점의 시작 오프셋·상대 목적지·입력 페이지 키·공개 후보 순서·분기 방향을 대조한다. 페이지당 최대 16건이다. 이력은 스케줄링에만 쓰며 코드 설치의 근거로 쓸 수 없다. 실제 복구가 앞의 실행 표본보다 우선한다.
+- [분석 비용](tier3/promotion/budget.mjs)에서 손해를 본 구성의 실행량이 두 배 미만이면 추가 패스를 보류하거나 현행 본문을 유지한다. 짧은 실제 예산이나 일시적 가드 한 번은 손해 판정에서 제외한다. 표본에서 준비·복구 비용을 회수하고 성공 횟수가 더 많으면 [같은 워커 우선순위](runtime/js/scheduler.mjs) 안에서 1ms까지 앞당길 수 있다. 기존 8ms 상한·실행량·예상 절감액은 유지한다.
 - [워커 검사](../lib/tests/pulmu-workers.mjs)의 `private feedback`, `a paid private version`, [실행 검사](../lib/tests/pulmu-moonbit.mjs)의 `private trials report`와 `an open path`가 양방향 재평가와 실제 프레임, 메모리, 복원을 대조한다. 추적의 `passRequested`, `passResponses`, `passLinked`와 대기·워커·연결 시간은 CPU 구독별 누적값이다. 공유 작업의 총 CPU 시간은 스케줄러의 작업별 결과와 구분한다.
 
 <a id="poll-restart"></a>
 
 ### 64명령마다 세대를 재확인하는 짧은 순환
 
-- [연결 정보](runtime/dispatch/links.mbt)의 47번 비트는 자동 정책에서 설치된 T2만 사용한다. 시간 측정을 꺼도 동일하다. [공통 디스패처](runtime/dispatch/dispatch.wat)는 세대 검사 때문에 실제 예산을 64명령으로 제한했고, 완료한 명령이 있고, 예산 부족(24)으로 **같은 공개 PC**에서 재개할 때만 연결을 계속한다. 다음 호출 직전에 기존 세대 확인을 거친다. 실제 잔여 예산이 64 이하일 때, 0명령, 다른 PC, 가드 실패나 예외는 기존 이탈을 유지한다.
+- [연결 정보](runtime/dispatch/links.mbt)의 47번 비트는 자동 정책에서 설치된 T3만 사용한다. 시간 측정을 꺼도 동일하다. [공통 디스패처](runtime/dispatch/dispatch.wat)는 세대 검사 때문에 실제 예산을 64명령으로 제한했고, 완료한 명령이 있고, 예산 부족(24)으로 **같은 공개 PC**에서 재개할 때만 연결을 계속한다. 다음 호출 직전에 기존 세대 확인을 거친다. 실제 잔여 예산이 64 이하일 때, 0명령, 다른 PC, 가드 실패나 예외는 기존 이탈을 유지한다.
 - [실행 검사](../lib/tests/pulmu-moonbit.mjs)의 `private poll restarts`는 i386·AMD64의 0~200명령 예산과 마지막 분기, 잘못된 데이터 주소에서 CPU 프레임과 메모리를 참조 실행기와 대조한다. `a private poll tail`은 변경된 세대에서 추가 반복이 없는지, 2명령밖에 남지 않은 경우 진행 없이 예산 이탈을 보존하는지 확인한다. `private trials report`에서 7명령 및 8명령 루프의 손실 판정과 복원, `a private self loop`에서 11명령 보간의 처리량을 확인한다. 추적 시 `pollRestarts`는 일반 예산 이탈을 세대 확인으로 전환한 횟수다.
 
 <a id="auto-ret"></a>
 
 ### 자동 선택에서 RET 직후로 확정 위치 옮기기
 
-- [정적 선별](tier2/specialize/selection.mbt)은 확장 예산의 가중 그래프에서 첫 블록이 직접 호출로 끝나고 피호출자와 복귀 PC가 모두 들어 있을 때만 재합류를 검토한다. 블록 수와 x87·복귀 조건을 유지한다. [호출 순환 분석](compiler/optimize/float_cycle.mbt)의 `commit_at_ret`은 기존 `feasible` 산술 규칙에서 확정 위치만 바꾼다. 수동 `continuation`의 수치 특수화와 구분한다.
+- [정적 선별](tier3/specialize/selection.mbt)은 확장 예산의 가중 그래프에서 첫 블록이 직접 호출로 끝나고 피호출자와 복귀 PC가 모두 들어 있을 때만 재합류를 검토한다. 블록 수와 x87·복귀 조건을 유지한다. [호출 순환 분석](compiler/optimize/float_cycle.mbt)의 `commit_at_ret`은 기존 `feasible` 산술 규칙에서 확정 위치만 바꾼다. 수동 `continuation`의 수치 특수화와 구분한다.
 - [생성 결과](compiler/backend/wasm/region.mbt)에서 실제 재합류를 증명해야 `applied: continuation`을 기록한다. `tried`와 달라도 `feasible`이나 일반 경로만 설치할 수 있다. 관측한 복귀 주소를 정적 증명에 사용하지 않는다.
 - [재생 도구](../dev/bench-pulmu-cycle.mjs)에 `--compare-runtime DIR --auto-passes --auto-baseline --caller-entry BLOCK,CALLEE,RETURN`을 주면 두 컴파일러에 동일한 승급과 구성 요청을 보낸다. `--check-cuts --rounds 0 --warmup 0`에서 각 명령 경계와 재개를 검증하고 시간은 별도로 잰다. [독립 검사](../lib/tests/pulmu-replay.mjs)의 `automatic pass selection`은 같은 입력의 CALL 및 복귀 위치와 AMD64 루프를 비교한다.
 
@@ -438,9 +438,9 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 
 <a id="pass-history"></a>
 
-### Tier 3에서 선택 결과를 읽는 조건
+### Tier 4에서 선택 결과를 읽는 조건
 
-- [파일별 요약](tier3/profile/selection.mjs)은 `tier2: "auto"`에서만 기존 IndexedDB의 `profiles` 저장소를 사용한다. 앱과 모듈의 식별자, 실행 파일 기준 페이지 RVA와 코드 키, CPU 컴파일러 식별자, 실행 폭·메모리 최대 크기·공유 규약을 대조한다. 프로필 형식은 `passes/1`이다. CPU 프레임과 절대 주소, 게스트 데이터, Wasm은 저장하지 않는다.
+- [파일별 요약](tier4/profile/selection.mjs)은 `tier3: "auto"`에서만 기존 IndexedDB의 `profiles` 저장소를 사용한다. 앱과 모듈의 식별자, 실행 파일 기준 페이지 RVA와 코드 키, CPU 컴파일러 식별자, 실행 폭·메모리 최대 크기·공유 규약을 대조한다. 프로필 형식은 `passes/1`이다. CPU 프레임과 절대 주소, 게스트 데이터, Wasm은 저장하지 않는다.
 - 한 파일 안의 실행 창을 8개까지 확인한다. [페이지 레지스트리](runtime/js/pages.mjs)는 구독한 프로세스의 실제 매핑과 실행 파일의 최초 입력을 바이트 단위로 대조한다. 의존 페이지 키와 후보 라벨·분기 편중도는 우선순위에만 영향을 준다. 기존 설치 시점의 전체 코드 바이트·권한·세대와 실행 가드 검사를 유지한다.
 - 성공·실패·표본 수와 워커·준비·복구 비용을 보관한다. 순이익은 다시 계산한다. 7일 이내의 기록만 사용하고 페이지마다 최근 16개 후보, 기존 저장소 전체에서 최대 2,048개 페이지를 유지한다. 기록을 읽을 수 없거나 형식이 틀리면 현재 실행 관측만 사용한다. 같은 PC라도 분기 분포나 후보 구성이 달라지면 다시 학습하며 현재 실행의 판정을 우선한다.
 - [검사](../lib/tests/pulmu-moonbit.mjs) `private choices replay`와 `a new automatic CPU`는 재배치·다른 매핑·실행 창 잘림·코드 변경·컴파일러 변경·지연 응답·오류 및 i386과 AMD64에서 이익 우선 → 손실 억제 → 새 빌드 재평가를 실행한다. 상세 추적의 `passReused`는 저장한 조건과 일치한 후보 평가 횟수, `passReusedLosses`는 그중 복원·가드 실패가 있었던 평가 횟수다. `passPreferred`는 이번 실행 관측까지 포함해 이익을 인정한 실제 요청 수다.
@@ -463,7 +463,7 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 
 ### 하나의 폐쇄 경로를 설치한 뒤 남은 Tier 1 왕복
 
-- [후보 관리](tier2/promotion/candidates.mjs)의 `checkCoverage`는 자동 선택으로 진입점 하나를 공개한 직후, 해당 그래프에 포함된 두 라벨이 여전히 서로 다른 Tier 1에서 왕복하는지 확인한다. 공개한 진입점과 나머지 라벨을 구분한다. 이미 교체·복원한 소유자나 필요한 호출 대상이 없는 후보는 제외한다.
+- [후보 관리](tier3/promotion/candidates.mjs)의 `checkCoverage`는 자동 선택으로 진입점 하나를 공개한 직후, 해당 그래프에 포함된 두 라벨이 여전히 서로 다른 Tier 1에서 왕복하는지 확인한다. 공개한 진입점과 나머지 라벨을 구분한다. 이미 교체·복원한 소유자나 필요한 호출 대상이 없는 후보는 제외한다.
 - [디스패처](runtime/dispatch/account.mbt)의 `publicCycle`은 두 연결 모두 상대를 안정적인 목적지로 확인한 경우에만 한쪽의 전이 표본을 다시 받는다. 기존 4,093회 주기를 쓴다. [실행기](runtime/js/paged.mjs)는 이후 같은 방향의 새 전이 통지가 왔을 때 두 소유자와 현재 공개 버전이 모두 유효하면 이전에 시도한 크기를 한 번 더 허용한다. 대기 작업과 중복하지 않으며 기존 8회 제한, 호출 대상·비용·설치 검사를 유지한다. `passWatched`와 `passReviewed`는 각각 새 관측 시작과 재평가 허용 횟수다. 설치 건수는 별도로 센다.
 - [실행 검사](../lib/tests/pulmu-moonbit.mjs) `covered public pair`는 i386·AMD64의 실제 두 페이지를 왕복한다. 표본 7개, 충분한 표본, 한쪽을 교체한 경우와 자동 선택 해제를 대조한다. `growing handoff`는 두 요청의 워커·호출 스레드 시간을 각각 고정한다. 싼 앞부분과 분석에 100ms가 든 앞부분, 반대 순서와 일괄 응답, 페이지 무효화를 검사한다. [후보 검사](../lib/tests/pulmu-workers.mjs) `private graph can reconsider`는 소유자 변경·무효화·대기·방향 변경을 확인한다.
 
@@ -471,14 +471,14 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 
 ### 이전 실행과 조건이 달라진 후보 구분
 
-[선택 이력 조회](tier2/promotion/feedback.mjs)는 현재 실행 판정이 없고 파일 이력이 있는 페이지에서 일치하는 행을 찾지 못하면 상세 추적에만 첫 차이를 센다. 공개 후보 쌍(`passOtherEdge`), 의존 페이지 위치·키 집합(`passOtherPages`), 후보 라벨 순서의 서명(`passOtherLabels`), 분기 편중도(`passOtherBias`) 순이다. 단위는 요청 전 평가 한 번이다. 파일을 읽지 못했거나 빈 페이지는 세지 않는다. [`profile misses` 검사](../lib/tests/pulmu-workers.mjs)로 페이지 순서만 다른 일치, 여러 조건의 동시 변경과 현재 실행의 판정 우선순위를 확인한다.
+[선택 이력 조회](tier3/promotion/feedback.mjs)는 현재 실행 판정이 없고 파일 이력이 있는 페이지에서 일치하는 행을 찾지 못하면 상세 추적에만 첫 차이를 센다. 공개 후보 쌍(`passOtherEdge`), 의존 페이지 위치·키 집합(`passOtherPages`), 후보 라벨 순서의 서명(`passOtherLabels`), 분기 편중도(`passOtherBias`) 순이다. 단위는 요청 전 평가 한 번이다. 파일을 읽지 못했거나 빈 페이지는 세지 않는다. [`profile misses` 검사](../lib/tests/pulmu-workers.mjs)로 페이지 순서만 다른 일치, 여러 조건의 동시 변경과 현재 실행의 판정 우선순위를 확인한다.
 
 <a id="continuation-share"></a>
 
 ### 여러 호출자로 분산된 반환 표본
 
-- [수익성 판단](tier2/promotion/budget.mjs)의 `direct-continuation`은 i386의 여러 페이지를 잇는 경로에서 선택된 RET 목적지가 없을 때만 추가 분석을 검토한다. 이미 선택한 앞 두 블록의 전이와 CALL 뒤 블록의 방문을 함께 사용한다. 직접 호출의 코드 창, 명령 수에 맞는 거리와 Tier 1의 저장 관측을 확인한다. 추가 절감량은 세 블록의 최소 빈도로 할인한다. 관측하지 못한 RET의 경계 절감은 더하지 않는다.
-- 힌트로 RET 목적지를 만들거나 후보 라벨을 바꾸지 않는다. 실제 명령, 호출과 복귀 위치, 루프의 닫힘, x87 조건은 [워커](tier2/specialize/selection.mbt)가 다시 확인한다. 일반 경로만 생성하면 추가 점수는 0이다.
+- [수익성 판단](tier3/promotion/budget.mjs)의 `direct-continuation`은 i386의 여러 페이지를 잇는 경로에서 선택된 RET 목적지가 없을 때만 추가 분석을 검토한다. 이미 선택한 앞 두 블록의 전이와 CALL 뒤 블록의 방문을 함께 사용한다. 직접 호출의 코드 창, 명령 수에 맞는 거리와 Tier 1의 저장 관측을 확인한다. 추가 절감량은 세 블록의 최소 빈도로 할인한다. 관측하지 못한 RET의 경계 절감은 더하지 않는다.
+- 힌트로 RET 목적지를 만들거나 후보 라벨을 바꾸지 않는다. 실제 명령, 호출과 복귀 위치, 루프의 닫힘, x87 조건은 [워커](tier3/specialize/selection.mbt)가 다시 확인한다. 일반 경로만 생성하면 추가 점수는 0이다.
 - [수익성 검사](../lib/tests/pulmu-workers.mjs)의 `hot direct continuation`에서 PE32 주소 순환, 틀린 호출 대상, 방문이 적은 복귀 지점, AMD64, 이전 손실과 강한 RET 관측 우선순위를 대조한다. [두 페이지 실행](../lib/tests/pulmu-moonbit.mjs)의 `sampled CALL and continuation`은 RET 표본을 끄고 실제 배치와 CPU 결과를 검사한다.
 - [고정 주행 기록](../dev/trackmania-clock.mjs)은 기존 설치 통지에 한해 요청 이유 `reason`, 시도한 구성 `tried`, 결과 `applied`를 구분한다. `direct-continuation` 요청이 실제로 `continuation`을 설치했는지 확인한다. 통지가 없는 경우를 미설치나 실행 시간 0으로 해석하지 않는다.
 
@@ -503,14 +503,14 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 
 ### 빌드 검증에서 x87 수치 조건이 깨진 경우
 
-`node --test lib/tests/pulmu-images.mjs`의 [AOT 검사](../lib/tests/pulmu-images.mjs)는 PE32와 AMD64 양쪽에서 한 명령과 23명령 예산을 쓴다. NOP 뒤 SP를 바꾸고 빈 x87 스택에서 매핑이 없거나 쓰기 가능한 곳으로 FSTP한다. [검증기](tier3/pack/verify.mjs)는 [실행기](runtime/js/paged.mjs)와 같은 재개 판정으로 남은 명령만 실행한다. 완료 수, 오류와 PC를 포함한 전체 프레임, 변경된 데이터까지 Tier 0과 비교한다. 한 명령 검사 뒤에 끝낸 ADD의 상수만 바꾼 본문은 23명령 검사에서 SP가 달라 실패해야 한다. [DLL 재현](PROGRESS.md#pack-guard-325)도 확인했다.
+`node --test lib/tests/pulmu-images.mjs`의 [AOT 검사](../lib/tests/pulmu-images.mjs)는 PE32와 AMD64 양쪽에서 한 명령과 23명령 예산을 쓴다. NOP 뒤 SP를 바꾸고 빈 x87 스택에서 매핑이 없거나 쓰기 가능한 곳으로 FSTP한다. [검증기](tier4/pack/verify.mjs)는 [실행기](runtime/js/paged.mjs)와 같은 재개 판정으로 남은 명령만 실행한다. 완료 수, 오류와 PC를 포함한 전체 프레임, 변경된 데이터까지 Tier 0과 비교한다. 한 명령 검사 뒤에 끝낸 ADD의 상수만 바꾼 본문은 23명령 검사에서 SP가 달라 실패해야 한다. [DLL 재현](PROGRESS.md#pack-guard-325)도 확인했다.
 
 <a id="packed-325"></a>
 
 ### 배포 빌드의 경로별 자동 선택과 명시적 페이지 승급
 
 - 빈 디렉터리 DIR에 `node lib/build.js --with-tests DIR`로 [DLL 팩까지 검증한 빌드](#pack-guard-325)를 만든다. `node lib/tests/pulmu-process.mjs DIR`과 `node lib/tests/pulmu-process-browser.mjs DIR`를 실행한다.
-- [실제 워커 전송 검사](../lib/tests/pulmu-process-browser.mjs)는 번들에서 x86·x64 Windows 컨트롤의 반환값과 옵션을 생략한 브로커 요청을 모두 확인한다. 별도 실행기에서 페이지 승급, 영속 캐시와 DLL 코드의 실제 실행을 확인한 뒤 같은 프로필에 `tier2: false`를 전달한다. 이때 브로커 요청은 `false`, Tier 2 완료 명령은 0이어야 한다.
+- [실제 워커 전송 검사](../lib/tests/pulmu-process-browser.mjs)는 번들에서 x86·x64 Windows 컨트롤의 반환값과 옵션을 생략한 브로커 요청을 모두 확인한다. 별도 실행기에서 페이지 승급, 영속 캐시와 DLL 코드의 실제 실행을 확인한 뒤 같은 프로필에 `tier3: false`를 전달한다. 이때 브로커 요청은 `false`, Tier 3 완료 명령은 0이어야 한다.
 - [헬테이커](../dev/bench-helltaker.mjs)에 `--engine page=full=DIR --engine desktop=desktop=DIR --rounds 4 --measure 20 --out OUT`을 준다. [A01](../dev/graphics-targets.mjs)은 `--tm-roundtrip --tm-fixed-step --tm-no-notices`와 `--tm-engine full` 또는 `--tm-engine desktop`을 쓴다. 각 게임에서 BD, DB, BD, DB 순서로 새 프로필을 사용한다. 설치 통지, 상세 추적과 카메라 추출은 끈다.
 - [실행 조건](../dev/bench-cpu.mjs)은 B가 명시적 `true`, D가 옵션 생략이다. 두 설정 모두 배포 파일을 그대로 사용한다. 빌드 해시, 실행 파일, 설정, 새 프로필과 매 프레임의 조향을 대조한다. [주행 검사](../dev/compare-trackmania.mjs)에 여덟 개의 `tm.json`을 순서대로 주고, `--check-reference`로 고정 속도·거리와도 비교한다. [이전 네 구성](#selection-square-318)과 [반복 출발](#series-320)은 코드 팩을 끈 측정이다.
 
@@ -526,18 +526,18 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 
 ### 독립 함수와 호출자의 V8 기계어 비교
 
-[실행기](../dev/profile-pulmu-cycle.mjs)에 출력 폴더와 대상, `--` 뒤에 [재생기](../dev/bench-pulmu-cycle.mjs) 옵션을 준다. 예를 들어 `node dev/profile-pulmu-cycle.mjs OUT --targets tier1,tier2,candidateTier2,vector --ms 13200 -- --runtime DIR --limit 128 --memory shared --page-call 0x9b73d0,0x9b74ac,0x9b757e --lengths 36,57,78,99,124,143 --calculation vector --auto-passes SEGMENTS/032.json`은 [독립 진입](PROGRESS.md#entry-v8-333) 비교다.
+[실행기](../dev/profile-pulmu-cycle.mjs)에 출력 폴더와 대상, `--` 뒤에 [재생기](../dev/bench-pulmu-cycle.mjs) 옵션을 준다. 예를 들어 `node dev/profile-pulmu-cycle.mjs OUT --targets tier1,tier3,candidateTier3,vector --ms 13200 -- --runtime DIR --limit 128 --memory shared --page-call 0x9b73d0,0x9b74ac,0x9b757e --lengths 36,57,78,99,124,143 --calculation vector --auto-passes SEGMENTS/032.json`은 [독립 진입](PROGRESS.md#entry-v8-333) 비교다.
 
 - 벡터의 첫 거절 분기는 `--lengths 36`으로 한정한다. 기존 생성기를 강제하려면 `--auto-passes`를 `--float-functions`로 바꾼다. 열린 전이에 강제한 함수와 자동 요청을 대조할 때는 자동 옵션에 `--leaf-site 0x569a92 --loop-profile PROFILE --function-baseline`을 더한다. PROFILE은 이 호출자가 있는 PE32 실행의 `pulmu.json`이다.
-- 객체 순회는 같은 032에서 `--caller-entry 0x9cec52,0x9b73d0,0x9cec60 --lengths 52,53,73,74,94,95,115,116,140,141,159,160 --calculation sweep --auto-passes`를 준다. 삼각형은 020에서 `--call-loop 10273072,10284075 --loop-profile LOOP --lengths 58,117,340,341,346,347,352,353 --calculation triangle --auto-passes`를 준다. LOOP은 37블록 순환을 제공한 전이 기록이다. 대상은 각각 `tier1,candidateTier2,sweep`, `tier1,candidateTier2,triangle`이다.
+- 객체 순회는 같은 032에서 `--caller-entry 0x9cec52,0x9b73d0,0x9cec60 --lengths 52,53,73,74,94,95,115,116,140,141,159,160 --calculation sweep --auto-passes`를 준다. 삼각형은 020에서 `--call-loop 10273072,10284075 --loop-profile LOOP --lengths 58,117,340,341,346,347,352,353 --calculation triangle --auto-passes`를 준다. LOOP은 37블록 순환을 제공한 전이 기록이다. 대상은 각각 `tier1,candidateTier3,sweep`, `tier1,candidateTier3,triangle`이다.
 - [연산 계수](../dev/pulmu-cycle-ops.mjs)는 별도 본문을 만들어 진입 함수와 로컬 헬퍼의 선언과 초기·예열 실행을 나눠 `proof.json`에 보관한다. [표본 수집](../dev/sample-pulmu-v8.mjs)은 실제 두 T1 모듈을 같은 실행에 넣는다. [보고서](../dev/report-pulmu-v8.mjs)는 V8의 단계별 코드 크기, 표본이 있는 블록의 스택 접근과 호출, 소스 위치, 같은 모듈의 나머지 함수 표본을 분리한다. `report.json`의 표본 블록별 기계어 합계를 실행 횟수로 쓰지 않는다. 기본 블록 내 소스 위치가 없는 산술은 명령 순서와 실제 피연산자를 함께 확인한다.
 
 <a id="entry-333"></a>
 
 ### PE32 독립 x87 진입의 분석·설치·복구
 
-- [자동 요청](tier2/promotion/budget.mjs)은 관측한 PE32 T1 블록에서 분기, 메모리 검사, 쓰기, 두 반환 지점의 실제 실행과 남은 계산을 본다. 고정한 반환 주소나 호출 깊이는 요구하지 않는다. 같은 페이지의 다른 함수가 후보 선정에 영향을 줄 수 있으므로 [워커](tier2/specialize/function-options.mjs)는 관측을 증명에 쓰지 않는다. 단일 코드 창과 공개 PC 하나, 세대 검사와 버전이 있는 공유 모드를 확인한다.
-- [실제 컴파일](compiler/compiler.mbt)에서 [함수 CFG](tier2/trace/)를 복원한 뒤 [공통 계산 그래프](compiler/optimize/float_leaf.mbt)와 [Wasm 생성기](compiler/backend/wasm/float_leaf.mbt)를 사용한다. 열린 경로에서도 요청이 가능하다. 확인한 코드 창과 분기를 벗어나면 함수 증명은 실패한다. 독립 요청은 증명한 함수만, 열린 요청은 실패 시 원래 경로를 허용한다. 함수가 끝날 때는 현재 스택에 있는 반환 주소를 사용한다.
+- [자동 요청](tier3/promotion/budget.mjs)은 관측한 PE32 T1 블록에서 분기, 메모리 검사, 쓰기, 두 반환 지점의 실제 실행과 남은 계산을 본다. 고정한 반환 주소나 호출 깊이는 요구하지 않는다. 같은 페이지의 다른 함수가 후보 선정에 영향을 줄 수 있으므로 [워커](tier3/specialize/function-options.mjs)는 관측을 증명에 쓰지 않는다. 단일 코드 창과 공개 PC 하나, 세대 검사와 버전이 있는 공유 모드를 확인한다.
+- [실제 컴파일](compiler/compiler.mbt)에서 [함수 CFG](tier3/trace/)를 복원한 뒤 [공통 계산 그래프](compiler/optimize/float_leaf.mbt)와 [Wasm 생성기](compiler/backend/wasm/float_leaf.mbt)를 사용한다. 열린 경로에서도 요청이 가능하다. 확인한 코드 창과 분기를 벗어나면 함수 증명은 실패한다. 독립 요청은 증명한 함수만, 열린 요청은 실패 시 원래 경로를 허용한다. 함수가 끝날 때는 현재 스택에 있는 반환 주소를 사용한다.
 - [워커와 실행 검사](../lib/tests/pulmu-moonbit.mjs)의 `a PE32 entry`, `an open x87 entry`에서 두 응답 순서, 낡은 세대, 작업량 소진, 다른 반환 주소, 중간 레이블 유지와 한 번만 설치하는 조건을 확인한다. [재생 검사](../lib/tests/pulmu-replay.mjs)의 `whole function replay`에서 참조 실행기와 두 팔의 중간 상태와 재개 결과를 대조한다.
 - [V8 입력](#entry-v8-333)을 [순환 재생기](../dev/bench-pulmu-cycle.mjs)에 주고 `--check-cuts`, 패스 완료 수집, 시간 비교를 분리한다. `022`와 `032` 모두 36·57·78·99·124·143명령 반환을 포함한다. 열린 경로의 이전 자동 선택기는 36명령 거절을 완료할 수 없어 그 비교에만 57명령부터 쓴다. 짧은 반환을 포함한 두 경로는 새 빌드에서 강제 요청과 자동 요청도 비교한다. [수치와 판정](PROGRESS.md#entry-333)은 생성·설치와 준비된 본문을 분리한다.
 
@@ -545,7 +545,7 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 
 ### 직접 호출과 내부 인자 전달
 
-- [공유 함수 생성](compiler/backend/wasm/direct_calls.mbt)은 외부의 5개 인자와 Memory64 프레임을 유지한다. [빌드 요청](tier2/trace/call_members.mbt)의 첫 진입점은 피호출자다. 최대 네 호출자 각각의 CALL과 복귀 블록을 원본 바이트에서 다시 디코딩한다. 한 모듈 안에서 피호출자 하나를 공유하고 중첩 CALL·재귀는 거절한다. 기존 공개 진입은 유지하고 아직 유효한 호출자 링크만 교체한다.
+- [공유 함수 생성](compiler/backend/wasm/direct_calls.mbt)은 외부의 5개 인자와 Memory64 프레임을 유지한다. [빌드 요청](tier3/trace/call_members.mbt)의 첫 진입점은 피호출자다. 최대 네 호출자 각각의 CALL과 복귀 블록을 원본 바이트에서 다시 디코딩한다. 한 모듈 안에서 피호출자 하나를 공유하고 중첩 CALL·재귀는 거절한다. 기존 공개 진입은 유지하고 아직 유효한 호출자 링크만 교체한다.
 - 비교 모드는 `auto`, `auto-call`, `auto-return`, `auto-values`다. 마지막 모드의 [내부 ABI](compiler/backend/wasm/call_values.mbt)는 SP와 기회가 있는 GPR 한 개를 인자로, 완료량·SP·누산기를 다중 결과로 연결한다. 실제 스택에 반환 주소를 쓰고 RET에서 다시 읽는다. 정상 종료, 남은 예산, 재개 PC와 세대를 두 간선에서 검사한다. 중간 이탈·복귀 주소 불일치·예외에는 다음 계산으로 넘어가지 않고 해당 시점의 값을 확정한다.
 - `node --test --test-name-pattern 'direct calls keep|live call groups|recorded CALLs' lib/tests/pulmu-moonbit.mjs lib/tests/pulmu-replay.mjs`로 i386·AMD64 독립 진입, 다중 호출자, 실행 중 수정한 복귀 주소, 잘못된 스택, 짧은 예산, 세대 변경, 워커 응답 검사를 실행한다. 실험용 수집기는 호출자 바인딩별로 직접 호출과 검증된 복귀를 분리한다. `node --test dev/report-pulmu.test.mjs dev/report-pulmu-v8.test.mjs dev/compare-trackmania.test.mjs dev/helltaker-frames.test.mjs`로 수집·역전·교체·공통 빌드 판정을 확인한다.
 - [호출 재생](../dev/bench-pulmu-calls.mjs)의 `--site`에는 CALL을 끝에 둔 블록 PC, 피호출자 PC, RET 후 PC를 차례로 넣는다. `--tail`은 복귀부터 포함할 명령 수다. 참조 실행기의 동일 입력과 완료량, 종료 프레임·접근 페이지를 각 구현에서 확인한다. `--check-cuts`는 명령 경계마다 멈춘 뒤 남은 작업까지 검증한다. `--rounds` 시간 측정과 분리한다.
@@ -560,7 +560,7 @@ node dev/profile-pulmu-cycle.mjs NEW_DIR --targets groupCall_caller,groupReturn_
 
 ### 실제 공개 진입에서 시작하는 함수 비교
 
-- [호출 재생](../dev/bench-pulmu-calls.mjs)에서 `--via`를 쓸 때 첫 PC는 T1이 실제로 시작한 블록이고 인자는 내부의 CALL 블록이다. 두 PC는 같은 페이지에 있어야 한다. 연속된 입력에서 원래 피호출자와 복귀 위치, 후속 명령 수를 확인하고 겹친 창은 거부한다. 워커는 [관측 자료](tier2/specialize/function-options.mjs)를 확인하고 각 명령을 다시 디코딩한다. 직접 호출은 해당 CALL의 커밋으로만 활성화한다.
+- [호출 재생](../dev/bench-pulmu-calls.mjs)에서 `--via`를 쓸 때 첫 PC는 T1이 실제로 시작한 블록이고 인자는 내부의 CALL 블록이다. 두 PC는 같은 페이지에 있어야 한다. 연속된 입력에서 원래 피호출자와 복귀 위치, 후속 명령 수를 확인하고 겹친 창은 거부한다. 워커는 [관측 자료](tier3/specialize/function-options.mjs)를 확인하고 각 명령을 다시 디코딩한다. 직접 호출은 해당 CALL의 커밋으로만 활성화한다.
 - [재생용 계산](bench/calculation.mjs)의 `overlap`은 두 상자의 겹침, `sweep`은 두 이동 경로에서 시작하는 벡터 시험, `field`는 짧은 비트 필드 읽기와 결과 분기를 검증한다. `field`의 바깥 진입은 그 앞의 두 채널 덧셈과 스택 저장도 포함한다. 각 녹화의 접근 페이지와 권한, 수치 범위와 제어 흐름을 먼저 확인한다. 측정 본문에는 증명된 물리 주소 변환과 계산만 남긴다. 임의 입력, 동시 변경, 중간 이탈 검증에는 사용하지 않는다.
 - `node --test --test-name-pattern 'direct calls keep|code write during|field control|box overlap control|vector call control|recorded CALLs' lib/tests/pulmu-moonbit.mjs lib/tests/pulmu-replay.mjs`에서 다른 분기의 JMP, 두 ISA에서 피호출자 실행 중 코드 별칭 쓰기, 현행 프레임 복구와 재개, 죽은 EAX가 다른 선행 경로, 4 GiB보다 높은 입력을 검사한다. 실주행의 네 모드는 같은 `auto` 기준 해시와 순서 균형을 [비교기](../dev/compare-trackmania.mjs)로 대조한다.
 
@@ -684,7 +684,7 @@ node dev/bench-pulmu-calls.mjs --runtime DIR --abi live --prepared --leaf-only -
 
 ### 중첩된 두 호출과 각 복귀 증명
 
-- `callChain: true`는 `[C, B, A, ...]` 순서의 호출 진입점을 받는다. [블록 판정](tier2/trace/call_members.mbt)에서 B가 C를 직접 호출하고 그 후속 블록이 RET으로 끝나며, 나머지 발신자는 B를 직접 호출하는지 확인한다. 중간·바깥 호출 모두 게스트 스택을 사용한다. C는 더 깊은 호출을 포함하지 않는다. 재귀, 확인하지 못한 호출·복귀와 여러 블록에 걸친 중간 복귀는 이 후보에서 제외한다.
+- `callChain: true`는 `[C, B, A, ...]` 순서의 호출 진입점을 받는다. [블록 판정](tier3/trace/call_members.mbt)에서 B가 C를 직접 호출하고 그 후속 블록이 RET으로 끝나며, 나머지 발신자는 B를 직접 호출하는지 확인한다. 중간·바깥 호출 모두 게스트 스택을 사용한다. C는 더 깊은 호출을 포함하지 않는다. 재귀, 확인하지 못한 호출·복귀와 여러 블록에 걸친 중간 복귀는 이 후보에서 제외한다.
 - [생성기](compiler/backend/wasm/call_chain.mbt)는 중간 함수와 안쪽 함수에 별도의 GPR 입출력 요약을 적용한다. `dispatch`는 공개 진입만 사용한다. `return`과 `live`는 같은 두 단계 호출과 반환 검사를 거치며 각각 빈 데이터 서명과 생존 레지스터 서명을 사용한다. 안쪽에서 곧바로 바깥 복귀 PC로 돌아오는 경우를 거르기 위해 중간 복귀 블록의 실제 완료량을 별도 결과로 돌려준다. 이탈 시 완료된 명령의 결과와 실제 PC·SP를 유지한다. 플래그·SIMD·x87은 이 중첩 모드에서 프레임을 쓴다.
 - 외부 진입은 공통 Memory64 ABI다. `pulmu:calls` v4는 공개 진입점 순서와 쌍 수를 검사한다. `pulmu:abi` v7의 GPR 서명 순서는 C, B의 복귀 블록, 바깥 호출별 복귀 블록, B의 발신 블록이다. 워커 캐시 키는 `calls-v4`다. 실험은 명시적 작업에만 적용한다.
 - `private call chains`는 i386·AMD64의 두 바깥 호출자, 전체 공개 진입, 양쪽 전달 규약, 임대 활성·비활성, 짧은 예산, 중간·안쪽의 페이지 오류, 안쪽 RET 읽기 오류와 변조된 두 복귀 주소를 검사한다. 워커가 생성한 서명과 로컬 서명을 대조하고 이탈 시 CPU 프레임·게스트 메모리 및 Tier 0 재개 결과를 참조 실행기와 비교한다.
@@ -732,7 +732,7 @@ node dev/bench-pulmu-calls.mjs --runtime DIR --abi live --prepared --leaf-only -
 
 ### 2단계 ⑤ 실제 호출 지점의 인라이닝과 영역 SSA
 
-- `pulmu/tier2/trace/inline_leaf.mbt`에서 비용을 평가하고 `auto-inline-share`와 재생의 `--abi reals,inline`으로 워커부터 실제 본문 생성까지 비교한다. 발신자에 피호출자와 후속 구간이 포함되면 모듈의 `pulmu:inline` 섹션에서 블록 수, 명령 수, 경계와 복귀율 추정치를 읽을 수 있다.
+- `pulmu/tier3/trace/inline_leaf.mbt`에서 비용을 평가하고 `auto-inline-share`와 재생의 `--abi reals,inline`으로 워커부터 실제 본문 생성까지 비교한다. 발신자에 피호출자와 후속 구간이 포함되면 모듈의 `pulmu:inline` 섹션에서 블록 수, 명령 수, 경계와 복귀율 추정치를 읽을 수 있다.
 - `private inline leaves`, `a changed private RET`, `live call groups`와 `a code write during` 검사가 i386·AMD64의 짧은 예산, 독립 진입, 드문 분기, 누락되거나 잘못된 프로필, 큰 함수, RET 변조, 페이지 예외와 세대 변경을 비교한다. 일반 루프와 복수 발신자, 실제 CALL 이전의 RET와 겹치는 공개 진입의 교대도 검사한다.
 - `vinline396`의 열 녹화에서 공유와 단독 메모리, 230개 전체 호출과 독립 진입의 모든 절단 위치를 검사했다. 헬테이커의 같은 CALL에 도달하는 두 공개 진입에서만 본문을 펼쳤다. 비교용 정책으로 제공한다.
 
@@ -764,7 +764,7 @@ node dev/bench-pulmu-calls.mjs --runtime DIR --abi live --prepared --leaf-only -
 
 ### P6.4 · 드문 분기와 공통 반환점
 
-- [인라인 대상 선택](tier2/trace/inline_leaf.mbt)은 복제 비용·블록 수·명령 수 한도를 넘을 때 입구를 유지하고 지금까지 도달한 블록 중 방문 횟수가 가장 적은 묶음을 한 번만 제외해 본다. 같은 횟수로 정규화된 블록은 같이 처리한다. 선택한 경계에서 빠지는 목적지는 한 번씩 합산하고 합류 후의 RET 표본에서 얻을 수 있는 신뢰도에 상한을 둔다. 간선별 복구 코드는 각각 가격에 넣는다. 이 숫자는 선정을 위한 추정치다.
+- [인라인 대상 선택](tier3/trace/inline_leaf.mbt)은 복제 비용·블록 수·명령 수 한도를 넘을 때 입구를 유지하고 지금까지 도달한 블록 중 방문 횟수가 가장 적은 묶음을 한 번만 제외해 본다. 같은 횟수로 정규화된 블록은 같이 처리한다. 선택한 경계에서 빠지는 목적지는 한 번씩 합산하고 합류 후의 RET 표본에서 얻을 수 있는 신뢰도에 상한을 둔다. 간선별 복구 코드는 각각 가격에 넣는다. 이 숫자는 선정을 위한 추정치다.
 - `private inline retries`는 i386·AMD64에서 단독·공유 매핑, 선택한 호출자와 원본 독립 진입, 양쪽 복귀, 이탈 PC와 T0 재개를 검사한다. 전체가 들어가는 경우와 크기·비용을 각각 초과하는 경우, RET 공유, 동률 두 목적지 합계 24%·26%를 구분한다. 실제 녹화와 합성 입력 모두 완료량, CPU 프레임과 메모리를 참조 실행기와 대조한다.
 - 컴파일러 `c7f7c5096f11`, `vretry406`. 집중 130개, Wasm 184개, GC·네이티브 182/182개, 전체 Node 878개, 도구 64개가 통과했다. 공유·단독 메모리 각각 일반 217건, DLL 34건, 관측 97건, 고정 회귀 771회와 예산 88,618개를 대조했다. 열 녹화의 230개 호출 창에서 전체 예산 240,472개와 독립 진입 예산 180,087개, 두 단계 연결은 매핑별 예산 24,834개를 검사했다. 직전 빌드와 겹치는 모듈 해시는 432개, 중첩 호출 해시 24개가 일치했다.
 
@@ -780,7 +780,7 @@ node dev/bench-pulmu-calls.mjs --runtime DIR --abi live --prepared --leaf-only -
 
 ### P6.6 · 간접 호출의 단일 목적지 예측
 
-- [후보 선정](tier2/trace/demand.mjs)은 서로 다른 페이지를 오가는 Tier 1 관측과 피호출자의 복귀 PC에서 후보를 고른다. [워커](tier2/specialize/function-options.mjs)와 [공통 컴파일러](tier2/trace/call_members.mbt)는 실제 간접 CALL의 끝과 피호출자·호출자·복귀점의 변위를 독립 확인한다. `pulmu:calls` v5의 28바이트와 설치 시의 페이지 세대를 대조한다. 직접 호출용 인라인과 중첩은 허용하지 않는다. `auto-indirect-share`에서만 간접 호출을 추가한다.
+- [후보 선정](tier3/trace/demand.mjs)은 서로 다른 페이지를 오가는 Tier 1 관측과 피호출자의 복귀 PC에서 후보를 고른다. [워커](tier3/specialize/function-options.mjs)와 [공통 컴파일러](tier3/trace/call_members.mbt)는 실제 간접 CALL의 끝과 피호출자·호출자·복귀점의 변위를 독립 확인한다. `pulmu:calls` v5의 28바이트와 설치 시의 페이지 세대를 대조한다. 직접 호출용 인라인과 중첩은 허용하지 않는다. `auto-indirect-share`에서만 간접 호출을 추가한다.
 - [실행](compiler/backend/wasm/direct_calls.mbt)에서는 원래 시점에 목적지를 읽고 복귀 주소를 쓴 뒤 **실제 PC**를 확인한다. 가드 실패 시 CALL을 완료한 상태로 디스패처에 돌아간다. `guarded indirect calls`는 i386과 AMD64의 레지스터·메모리·스택 별칭, 원본 읽기와 PUSH 오류 순서, 자기 자신·자기 복귀점·다른 목적지, 복귀 주소 변경, 세대 변경, 짧은 예산, 워커 응답 바꿔치기와 반복 실패 후 철회를 대조한다.
 - [호출 재생](../dev/bench-pulmu-calls.mjs)의 `--indirect --site 호출자,목적지,복귀점 --abi live,adaptive`에 `--check-cuts`와 `--prepared`를 적용한다. [객체 비교](bench/object-call.wat)와 [TLS 조회](bench/tls-call.wat)는 직접 구현이다. 평탄한 PE32 또는 GS를 쓰는 AMD64의 녹화된 매핑과 주소 범위를 전제로 하며, 다른 페이지·호출 대상·예외·선점에 대비하는 일반 실행기 비용은 포함하지 않는다. 계수기·스택·오류 값·분기 결과와 프레임은 참조 실행기에 맞춘다.
 - 컴파일러 `f3ee1cd7ab9a`, `vguard408`에서 집중 136개, Wasm 184개, GC·네이티브 182/182개, 전체 Node 884개와 도구 64개 통과. 공유·단독 각각 일반 217건, DLL 34건, 관측 97건, 고정 771회와 중간 예산 88,618개가 일치했다. 기존 호출 230개 창의 전체/독립 예산 240,472/180,087개와 중첩 예산 24,834개를 대조했고 해당 모듈 해시 432+24개가 유지됐다. `gv408`은 두 매핑에서 각각 간접 호출 272회, 일곱 구성 각각 7,389개 예산을 추가 검사했다.
@@ -790,14 +790,14 @@ node dev/bench-pulmu-calls.mjs --runtime DIR --abi live --prepared --leaf-only -
 ### P6.6 · 두 목적지 비교
 
 - [벤치마크](../dev/bench-pulmu-calls.mjs)에 `--indirect --site 0x438b49,0x4379c0,0x438b6b --other-target 0x437380 --abi adaptive --calculation object-call`과 녹화 하나를 준다. `--check-cuts`로 모든 예산을 검사한다. 다른 피호출자는 독립 Tier 1 바인딩을 유지하고, 같은 호출에 단일 가드와 두 목적지 가드를 적용한다. 미스 시 실제 디스패치가 필요해 `--prepared`는 허용하지 않는다.
-- 워커 요청 `indirectCall:"pair"`는 기존 Return 규약을 따르며 독립적인 공개 진입을 합치지 않는다. [두 본문의 검증](tier2/trace/hot_path.mbt)은 같은 페이지에서 중복된 바이트, 그래프 사이로 넘어가는 간선, 합계 32블록·192명령 초과를 거절한다. v6은 대안 PC까지 네 변위를 36바이트에 넣는다. 워커 결과 바꿔치기, 실제 셋째 목적지, 두 번째 대상 안의 PC로 바뀐 RET, 스택 별칭과 짧은 예산을 두 ISA에서 대조한다.
+- 워커 요청 `indirectCall:"pair"`는 기존 Return 규약을 따르며 독립적인 공개 진입을 합치지 않는다. [두 본문의 검증](tier3/trace/hot_path.mbt)은 같은 페이지에서 중복된 바이트, 그래프 사이로 넘어가는 간선, 합계 32블록·192명령 초과를 거절한다. v6은 대안 PC까지 네 변위를 36바이트에 넣는다. 워커 결과 바꿔치기, 실제 셋째 목적지, 두 번째 대상 안의 PC로 바뀐 RET, 스택 별칭과 짧은 예산을 두 ISA에서 대조한다.
 - `b1638a90` 컴파일러 `ef72f733be70`의 집중 144개, Wasm 184개, GC·네이티브 182/182개, Node 886개, 도구 65개가 통과했다. `vpair409`는 [앞 단계](#indirect-guard) 전체 재생과 432+24개 호출 모듈 해시, `gv379`는 단일 목적지 70개 해시와 양쪽 매핑 합계 103,446개 예산이 일치했다. `pc379`는 추가로 공유·단독 각각 295회 호출, 일곱 구성마다 8,148개 예산을 검사했다.
 
 <a id="indirect-votes"></a>
 
 ### P6.6 · 여러 호출자가 공유하는 간접 목적지와 반복 실패
 
-- [후보 선택](tier2/trace/demand.mjs)은 같은 호출자와 목적지의 반복 전이를 전제로 복귀 관측을 우선한다. 후보와 맞는 RET가 없을 때만 같은 페이지에서 충분히 실행한 직후 블록과 끝이 맞는 FF /2의 ModR/M·SIB·변위를 확인한다. 상충하는 RET나 여러 해석이 나오면 보류한다. 이 검사는 워커에 요청할 근거이며, [명령 경계와 실제 CALL 증명](tier2/trace/hot_path.mbt)과 실행 중 대상 비교를 그대로 거친다.
+- [후보 선택](tier3/trace/demand.mjs)은 같은 호출자와 목적지의 반복 전이를 전제로 복귀 관측을 우선한다. 후보와 맞는 RET가 없을 때만 같은 페이지에서 충분히 실행한 직후 블록과 끝이 맞는 FF /2의 ModR/M·SIB·변위를 확인한다. 상충하는 RET나 여러 해석이 나오면 보류한다. 이 검사는 워커에 요청할 근거이며, [명령 경계와 실제 CALL 증명](tier3/trace/hot_path.mbt)과 실행 중 대상 비교를 그대로 거친다.
 - [디스패처](runtime/dispatch/account.mbt)의 `watchGuard`는 바인딩별로 CALL까지의 정확한 완료량과 예상 목적지를 보관한다. 서로 다른 대상으로 빗나간 여덟 연속 표본도 복원을 요청할 수 있다. 적중 직후 예산 소진, 더 긴 경로, 큐 처리 전 적중과 재설치를 구분한다. 해당 호출자의 기존 Tier 1만 복구하고 피호출자나 다른 호출자의 바인딩은 유지한다.
 - `601241fb`의 `pkg-votes418`에서 [워커](../lib/tests/pulmu-workers.mjs)와 [디스패처](../lib/tests/pulmu-moonbit.mjs)를 포함해 집중 148개, Wasm 184개, GC·네이티브 182/182개, Node 889개와 도구 65개가 통과했다. 컴파일러 `0198d47e1e69`로 `vvotes418`의 일반·DLL·관측·고정 재생, 공유·단독 각각 88,618개 예산과 호출·중첩의 432+24개 모듈을 대조했다. `gv380`·`pc380`의 간접 호출 112개 모듈과 217,518개 예산도 [앞 단계](#indirect-pair)와 같다.
 - 두 게임의 `auto-adaptive-share`와 `auto-indirect-share`를 같은 빌드에서 비교한다. 새 프로필과 순서 교대를 적용하고 상세 기록은 별도로 수집한다. [실험 판정](PROGRESS.md#indirect-votes).
@@ -822,7 +822,7 @@ node dev/bench-pulmu-calls.mjs --runtime DIR --abi live --prepared --leaf-only -
 - [경계 검사](compiler/optimize/single_bounds_wbtest.mbt)는 두 ISA에서 디코딩한 명령을 사용한다. 곱을 그대로 반환할 때, 뺄셈에 쓸 때, 같은 입력에 서로 다른 제약이 걸릴 때, 역나눗셈 후 제곱의 결과 검사가 남는 경우와 제곱근의 부호 검사를 확인한다. [방출기](compiler/backend/wasm/x87.mbt)는 순서, 반올림, sticky PE와 최종 C1, 원래 저장과 이탈 경계를 유지한다.
 - [CPU 대조](../lib/tests/pulmu-x87.mjs) `x87 arithmetic input bounds and native snapshots`는 `PULMU_X87_ORACLE`에 기존 실기 도구를 지정하면 직전 연산에서 얻은 80비트 물리 슬롯과 상태를 다음 연산에 넣는다. 47입력 × 4개 선행식 × 4개 산술 × 2개 ISA에서 참조와 실기 1,504쌍을 비교한다. 각 티어에서 참조와 명령 경계 7,144개를 대조하고 남은 예산으로 재개한다. 0·최소 정상·최대 유한·NaN·무한대, 곱의 단계별 한계 양쪽, 제어 워드, PE, C1과 TOP 회전을 포함한다. 실기 도구를 지정하지 않은 환경에서도 티어별 대조는 실행한다.
 - [V8 실행 진단](../dev/pulmu-cycle-ops.mjs)은 `fed77198`부터 기존 정상수 검사, 곱·몫의 영점 검사, 한정 입력과 함수 본문의 입력 검사를 구분한다. [매핑 계수](bench/mapping-probes.mjs)는 `945bfd61`부터 프로필에 따라 별도 Tier 1으로 끝나는 경우 실제 후속 본문까지 연결해 참조와 비교한다. 첫 진입의 태그 미스 후 정밀 실행과 Tier 1에서 완료한 명령을 나눠 센다.
-- `19478b7d`의 `pkg-single412`(`406c11ab2380`)에서 집중 156개, 최종 MoonBit Wasm 185개·GC와 네이티브 각 183개(`sg431`), Node 898개, 도구 66개 통과. `vsingle412`는 공유·단독 각각 일반 217건, DLL 34건, 관측 97건, 고정 771회와 명령 예산 88,618개를 검사했다. 각 조건에서 범용 Tier 2는 29개 중 PE32 25개가 바뀌었고 Tier 1 해시 전부와 AMD64 보간은 유지했다. 호출 432개 중 320개, 중첩 24개 중 20개의 최적화 본문이 바뀌었다. `gv383`·`pc383` 112개 간접 호출은 같은 코드로 예산 217,518개를 대조했다. [수치와 판정](PROGRESS.md#single-bounds).
+- `19478b7d`의 `pkg-single412`(`406c11ab2380`)에서 집중 156개, 최종 MoonBit Wasm 185개·GC와 네이티브 각 183개(`sg431`), Node 898개, 도구 66개 통과. `vsingle412`는 공유·단독 각각 일반 217건, DLL 34건, 관측 97건, 고정 771회와 명령 예산 88,618개를 검사했다. 각 조건에서 범용 Tier 3는 29개 중 PE32 25개가 바뀌었고 Tier 1 해시 전부와 AMD64 보간은 유지했다. 호출 432개 중 320개, 중첩 24개 중 20개의 최적화 본문이 바뀌었다. `gv383`·`pc383` 112개 간접 호출은 같은 코드로 예산 217,518개를 대조했다. [수치와 판정](PROGRESS.md#single-bounds).
 
 <a id="single-product"></a>
 
@@ -853,22 +853,22 @@ node dev/bench-pulmu-calls.mjs --runtime DIR --abi live --prepared --leaf-only -
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
-- `--boundaries`는 고정 Tier 2를 전체 구간에 한 번 호출한 경우, 매 바퀴 프레임을 내보내는 경우와 실제 디스패처로 복귀하는 경우를 구분한다. `dispatchSplit`은 매 바퀴 첫 명령 직후 예산을 끊는다. 중간 종료 상태를 참조 실행기와 대조하고 실제 호출 및 하위 티어 재실행량을 보고한다. `--memory shared`는 독자 두 명을 등록한다. 동시에 쓰는 스레드는 없다.
-- `--widths`는 4 GiB 미만의 재생 전용 물리 메모리에서 실행 모듈·메모리 어댑터·본문을 같은 `wasm-opt`로 처리한다. `M32`에만 `--memory64-lowering`을 적용한다. 게스트 주소와 공통 프레임, 호출 인자의 폭은 양쪽 모두 그대로 둔다. `body`가 고정 Tier 2이고 `current`는 별도로 생성된 현재 Tier 2다. PE32의 `projected`는 하위 32비트만 쓰는 덧셈·뺄셈·곱셈과 마스크를 좁힌다. 주소 외의 정수식도 포함하며 `costs.arithmetic`과 `costs.masks`가 각각 변환한 식의 수다. 직접 작성한 계산도 두 폭으로 대조한다. 재생 중인 모듈과 데이터를 실제 프로세스에 연결하지 않는다.
-- `--page-loop 0xeebc40 --lengths 13,16`은 한 페이지 안에 있는 순환의 두 경로를 함께 비교한다. 고정 Tier 2는 선택한 순환에 실제로 들어 있던 블록 경계만 받는다. 양쪽 분기의 합류와 종료 PC, 완료한 명령 수를 각 입력에서 검사한다. 한 길이만 고르면 다른 경로에만 있는 블록은 제외한다.
+- `--boundaries`는 고정 Tier 3를 전체 구간에 한 번 호출한 경우, 매 바퀴 프레임을 내보내는 경우와 실제 디스패처로 복귀하는 경우를 구분한다. `dispatchSplit`은 매 바퀴 첫 명령 직후 예산을 끊는다. 중간 종료 상태를 참조 실행기와 대조하고 실제 호출 및 하위 티어 재실행량을 보고한다. `--memory shared`는 독자 두 명을 등록한다. 동시에 쓰는 스레드는 없다.
+- `--widths`는 4 GiB 미만의 재생 전용 물리 메모리에서 실행 모듈·메모리 어댑터·본문을 같은 `wasm-opt`로 처리한다. `M32`에만 `--memory64-lowering`을 적용한다. 게스트 주소와 공통 프레임, 호출 인자의 폭은 양쪽 모두 그대로 둔다. `body`가 고정 Tier 3이고 `current`는 별도로 생성된 현재 Tier 3다. PE32의 `projected`는 하위 32비트만 쓰는 덧셈·뺄셈·곱셈과 마스크를 좁힌다. 주소 외의 정수식도 포함하며 `costs.arithmetic`과 `costs.masks`가 각각 변환한 식의 수다. 직접 작성한 계산도 두 폭으로 대조한다. 재생 중인 모듈과 데이터를 실제 프로세스에 연결하지 않는다.
+- `--page-loop 0xeebc40 --lengths 13,16`은 한 페이지 안에 있는 순환의 두 경로를 함께 비교한다. 고정 Tier 3는 선택한 순환에 실제로 들어 있던 블록 경계만 받는다. 양쪽 분기의 합류와 종료 PC, 완료한 명령 수를 각 입력에서 검사한다. 한 길이만 고르면 다른 경로에만 있는 블록은 제외한다.
 - `--page-call 0x9b73d0,0x9b74ac --lengths 36,57,78,99,124,143`은 A01의 다른 단일 페이지 함수에서 실제 호출로 진입해 지정한 `RET`으로 끝난 구간을 선택한다. 호출자 쪽 `CALL`은 시간에 포함하지 않는다. 중첩 호출·서비스·외부 입력이 있는 구간은 제외한다. 각 호출에서 원래 스택과 입력을 복원하고, 복귀 PC를 포함한 프레임·페이지와 완료량을 대조한다. 단위는 호출당 ns이고 `--widths` 또는 `--costs`와 함께 사용할 수 있다.
 - `--page-call 0x9b73d0,0x9b74ac,0x9b757e --lengths 36,57,78,99,124,143 --calculation vector`는 두 복귀 지점을 포함해 [선분과 축 정렬 상자의 분리축 검사](bench/vector.wat)를 매번 직접 수행한다. 세 축과 외적 세 성분의 여섯 거절 지점과 겹침 판정을 대조한다. 마지막 거절과 겹침은 모두 143명령이지만 반환값과 비교 상태가 다르다. 배정도 상수의 정확한 단정도 표현, 입력과 스택 쓰기의 비겹침, 빈 x87 스택과 반올림 조건을 미리 확인한다. 사전 확인한 주소·권한, 동시 접근, 도중 예산·예외·무효화 처리와 복구를 측정 중 생략한다. 종료 상태에서 관찰되지 않는 중간 저장은 생략하지만 마지막 스택 바이트와 비활성 80비트 셀은 그대로 비교한다.
 - [호출과 복귀 사이의 중도 이탈](bench/leaf.mjs)은 같은 명령열·모듈의 공개 진입점과 원래 순서, 호출자 PC, 스레드, 이웃 코드와 메모리 한도를 검사한다. `--page-call 0x9b73d0,0x9b74ac,0x9b757e --lengths 57,78,99,124,143 --calculation vector --leaf-site 0x569a92 --loop-profile FILE --float-arms`는 같은 Tier 1 간선 빈도로 기본 경로와 추가 x87 분기를 포함한 후보를 만든다. 짧은 36명령 경로는 기본 경로의 38명령 진입 검사 때문에 이 비교에서 제외한다. 원래 Tier 1 본문으로 이어지면 준비된 두 본문을 Wasm으로 호출하고 별도로 디스패처를 통과시켜 진입 수와 완료량을 확인한다. `--check-cuts`는 매 명령 예산의 이탈 직후와 재개 뒤의 최종 상태를 대조한다.
-- [자주 실행하는 x87 분기](tier2/trace/hot_path.mbt)는 명시적 실험에서만 확장한다. `profiled x87 leaves`와 `sampled leaf`는 i386과 AMD64에서 합류와 독립 반환, 변경된 반환 주소, 예외·짧은 예산, 반올림 정밀도·상태·태그 변화와 드문 분기의 제외를 검사한다. [주행 설치 기록](../dev/trackmania-clock.mjs)은 설치에 성공한 영역의 순환 여부와 기본 경로·전체 블록 수를 남긴다.
+- [자주 실행하는 x87 분기](tier3/trace/hot_path.mbt)는 명시적 실험에서만 확장한다. `profiled x87 leaves`와 `sampled leaf`는 i386과 AMD64에서 합류와 독립 반환, 변경된 반환 주소, 예외·짧은 예산, 반올림 정밀도·상태·태그 변화와 드문 분기의 제외를 검사한다. [주행 설치 기록](../dev/trackmania-clock.mjs)은 설치에 성공한 영역의 순환 여부와 기본 경로·전체 블록 수를 남긴다.
 - `--costs`는 단독 매핑에서만 사용할 수 있다. `--calculation plane|triangle|vector|stereo`와 함께 쓰거나 직접 계산이 없는 PE32 호출 루프나 단일 페이지 함수에 쓴다. 여러 주소가 매핑 검사를 공유하면 같은 실패 지점으로 향하는 임대·표 유무 검사는 한 번만 세고 각 범위와 변환은 따로 확인한다. 실제로 거친 페이지 조회는 `costs.indexed`, 범위 검사와 분기는 `costs.choices`에 남는다. 생성한 Wasm을 다시 조립한 `reassembled`가 비용 분해의 기준이다. 한 번도 실행하지 않은 분기와 두 방향이 모두 관측된 분기는 고정하지 않는다. 직접 주소는 모든 방문에서 실제 매핑을 검증하고, 스칼라 대조군은 원래 헬퍼의 결과와 MXCSR을 별도로 검사한다. `combined`는 여러 의미를 함께 제한한 대조군이다. 저장된 입력 밖에서의 오류·변경·외부 신호는 보존하지 않으므로 제품에 설치할 수 없다.
-- x64 Node와 WABT에서 `node dev/profile-pulmu-cycle.mjs NEW_DIR --targets tier2,fixed,stereo --ms 12000 -- --runtime DIR --page-loop 0xec4c50 --lengths 155 --calculation stereo STEREO.json`으로 코드와 PC 표본을 얻는다. 첫 인수는 새 디렉터리이고 `--` 뒤의 옵션은 순환 비교와 같다. `--rounds`, `--warmup`, `--save-wasm`, `--out`은 진단 도구가 지정한다.
+- x64 Node와 WABT에서 `node dev/profile-pulmu-cycle.mjs NEW_DIR --targets tier3,fixed,stereo --ms 12000 -- --runtime DIR --page-loop 0xec4c50 --lengths 155 --calculation stereo STEREO.json`으로 코드와 PC 표본을 얻는다. 첫 인수는 새 디렉터리이고 `--` 뒤의 옵션은 순환 비교와 같다. `--rounds`, `--warmup`, `--save-wasm`, `--out`은 진단 도구가 지정한다.
 - `wasm/`에 검증한 모듈을 보존하고 실행 복사본에 함수 이름만 추가한다. `proof.json`의 해시로 원본을 대조한다. 시계와 입력 복원 비용이 표본을 가리지 않도록 128회씩 묶어 이전에 달라진 바이트와 전체 레지스터를 매번 복원한다. 매 호출 완료량, 최초 및 묶음 종료 시 프레임·전체 페이지를 검사한다. `v8.txt`와 `profile.log`에서 같은 주소·이름의 컴파일을 찾는다. `report.json`의 `covered`는 최적화 본문 안에서 직접 PC 표본을 얻은 기본 블록의 합이다. 표본이 부족한 블록이나 헬퍼 내부의 시간을 포함하지 않는다. `stackReads`와 `stackWrites`는 프레임 포인터 아래의 실제 접근을 센다. 일부가 컴파일러의 임시 저장소일 수 있다. `explicitBounds`는 V8 x64의 16GiB 경계 상수 비교만 세며 보호된 메모리 접근은 따로 센다. 진단 세션의 소요 시간은 성능 수치로 사용하지 않는다. 로그는 로컬에만 보관한다.
 
 ### 배열과 변환
 
 - `node dev/bench-pulmu-cycle.mjs --runtime DIR --array-walks --page-loop 0xeeb710 --lengths 10 --rounds 0 --warmup 0 RECORDING`으로 헬테이커 초기화의 정수 배열 루프를 검사한다. 변환 루프는 `--page-loop 0xeeb740 --lengths 12`다. 실제 PC와 길이는 기록에서 확인한다. 같은 빌드의 후보에만 다중 배열 범위 검사를 적용하고 단독·공유 각각 프레임과 페이지를 확인한다. `candidate`의 `arrayLoops`는 생성한 위치 수다. 기본 게임 실행은 이 옵션을 사용하지 않는다.
 - `node dev/bench-pulmu-cycle.mjs --runtime DIR --array-walks --page-loop 0xec4c50 --lengths 155 --calculation stereo --memory exclusive --rounds 52 --warmup 768 --repeats 192 RECORDING`으로 위치 누산과 인덱스 읽기가 섞인 루프를 비교한다. `--memory shared`로 동기화가 필요한 조건도 검사한다. [부분 범위 분석](compiler/optimize/array_walk.mbt)은 쓰기에 필요한 모든 주소와 읽기 중 일부를 증명한다. 나머지 읽기와 별칭은 게스트 순서를 따른다. `partial array walks`에서 i386과 AMD64의 동적 주소, 같은 물리 페이지를 가리키는 두 주소, 부분 겹침, 읽기 전용·미매핑·권한 회수, 짧은 예산과 마지막 페이지를 검사한다.
-- 같은 명령에 `--loop-profile PROFILE.json`을 추가하면 `entries`의 Tier 1 단일 헤더 중 해당 PC의 방문 수가 가장 큰 기록을 사용한다. 원래 모드·메모리 상한과 코드 창 키를 검사하고, 현재 컴파일러로 만든 Tier 1의 명령 수와 관측 형식을 대조한 후 표본을 공급한다. 이 비교에서 `--array-walks`는 두 종류의 Tier 2에만 적용한다. [연결한 진입점 검사](compiler/optimize/array_walk_test.mbt)는 같은 페이지에서 원래 세그먼트 가드와 모든 중간 PC를 보존하고 페이지를 넘거나 제어가 끊기는 복제를 거부하는지 확인한다.
+- 같은 명령에 `--loop-profile PROFILE.json`을 추가하면 `entries`의 Tier 1 단일 헤더 중 해당 PC의 방문 수가 가장 큰 기록을 사용한다. 원래 모드·메모리 상한과 코드 창 키를 검사하고, 현재 컴파일러로 만든 Tier 1의 명령 수와 관측 형식을 대조한 후 표본을 공급한다. 이 비교에서 `--array-walks`는 두 종류의 Tier 3에만 적용한다. [연결한 진입점 검사](compiler/optimize/array_walk_test.mbt)는 같은 페이지에서 원래 세그먼트 가드와 모든 중간 PC를 보존하고 페이지를 넘거나 제어가 끊기는 복제를 거부하는지 확인한다.
 - `partial array walks`는 두 순서의 중간 진입점과 그 이후 첫 역방향 분기, PE32의 비영 DS 베이스, AMD64 묶음 저장의 페이지 분할을 검사한다. 분할로 이탈하면 두 저장 직전의 프레임과 페이지를 확인하고 Tier 0으로 재개한 뒤 첫 저장과 두 번째 저장의 오류를 참조 실행기와 대조한다.
 - [공유 범위 검사](compiler/backend/wasm/array_walk.mbt)는 매핑과 데이터의 수명을 구별한다. 주소를 재사용할 때도 읽기는 잠금 소유 여부 또는 쓰기 전후의 세대를 검사하고, 쓰기는 해당 물리 페이지의 잠금 아래에서 수행한다. `partial array walks`는 세대 포화, 잠금 마스크 0·192, 가상 주소 별칭, 도중 서비스 진입의 모든 잠금 해제, 단일 읽기의 페이지 분할, 차가운 태그를 채운 다음 순환과 마지막 예산에서의 불필요한 조회를 대조한다.
 - `private array walks`는 두 ISA에서 전진·후진, 여러 가상 주소로 겹친 저장, 페이지 끝, 읽기·쓰기 권한, 주소 순환, 예산, 실행 코드 별칭과 임대 회수를 검증한다. `leased array walks require`는 재생의 두 조건에서 같은 명령 수와 티어를 확인한다. `single and packed narrowing`과 `direct SSE narrowing`은 변환의 누적 플래그, 마스킹하지 않은 예외, 후속 레인 실패와 상위 레인을 검사한다.
@@ -882,10 +882,10 @@ node dev/bench-pulmu-exit.mjs --runtime DIR --extend-exit --edge 0x9cec52,0x9b73
 node dev/bench-pulmu-exit.mjs --runtime DIR --extend-exit --edge 0x9cec52,0x9b73d0,0x9cec13,0x9cc130 --pair-only --memory shared --rounds 60 --warmup 256 --repeats 64 A01.json
 ```
 
-- [경로 선정](bench/hot-path.mjs)은 해당 기록을 Tier 1으로 실행해 얻은 방문 수, 처음 두 블록의 연속 실행과 분기 방향을 사용한다. `--pair-only`는 두 페이지의 진입점만 후보에 제공한다. 생략하면 다른 호출 관계도 탐색한다. 실행 모듈, 훈련용과 일반 Tier 1 본문, Tier 2 진입점과 마지막 블록을 제외한 경로가 같아야 한다. 실제 승급은 게임에서 따로 확인한다. `--extend-exit`는 같은 빌드에서 마지막 블록 확장만 켠다. 기본 승급은 확장을 요청하지 않는다. 이전 실험의 별도 빌드를 비교할 때는 `--compare-runtime NEW`를 사용한다.
+- [경로 선정](bench/hot-path.mjs)은 해당 기록을 Tier 1으로 실행해 얻은 방문 수, 처음 두 블록의 연속 실행과 분기 방향을 사용한다. `--pair-only`는 두 페이지의 진입점만 후보에 제공한다. 생략하면 다른 호출 관계도 탐색한다. 실행 모듈, 훈련용과 일반 Tier 1 본문, Tier 3 진입점과 마지막 블록을 제외한 경로가 같아야 한다. 실제 승급은 게임에서 따로 확인한다. `--extend-exit`는 같은 빌드에서 마지막 블록 확장만 켠다. 기본 승급은 확장을 요청하지 않는다. 이전 실험의 별도 빌드를 비교할 때는 `--compare-runtime NEW`를 사용한다.
 - [구간 선택](bench/exit.mjs)은 외부 쓰기·다음 순환·다른 마지막 블록을 건너지 않는다. `--checkpoints`는 원래 입력에서 명령 단위로 예산을 끊고, 끝까지 재개한 뒤 참조와 완료량·CPU 상태·전체 페이지를 비교한다. 중단 때에는 짧은 예산 처리도 허용한다. 전체 예산으로 실행한 `audit`은 처리 티어와 완료량을 확인하고 복구·실패·짧은 예산이 생기면 거부한다.
 - `audit.inputs/outputs`는 본문 호출 수와 정적 배치의 곱이다. [`--slots`](bench/slots.mjs)는 시간 측정 후 별도 실행에서 생성된 JIT 본문과 그 안의 헬퍼가 실제로 접근한 프레임의 8바이트 슬롯을 센다. PC·정지·오류를 포함하며 잠금 메타데이터 두 슬롯과 공통 실행 모듈의 접근은 제외한다. 카운터는 재생 메타데이터의 빈 영역에 둔다. 계수 전후의 호출·티어·완료량과 결과가 같아야 한다.
-- `--save-wasm NEW_DIR`은 진입·상대·마지막 블록에 대응하는 Tier 1 페이지와 두 Tier 2 본문을 별도로 보관한다. 동일한 Tier 1 페이지가 두 역할을 맡을 수 있다. 재생 검사 `exit ranges`, `replay checks a loop departure`와 컴파일러 검사 `a busy loop exits`에서 중간 편집, 잘못된 분기, 예산, 게스트 스택 경계와 드문 이탈을 확인한다.
+- `--save-wasm NEW_DIR`은 진입·상대·마지막 블록에 대응하는 Tier 1 페이지와 두 Tier 3 본문을 별도로 보관한다. 동일한 Tier 1 페이지가 두 역할을 맡을 수 있다. 재생 검사 `exit ranges`, `replay checks a loop departure`와 컴파일러 검사 `a busy loop exits`에서 중간 편집, 잘못된 분기, 예산, 게스트 스택 경계와 드문 이탈을 확인한다.
 - [세 조건 동시 비교](../dev/compare-trackmania.mjs)의 `--promotion-builds`는 첫 라운드에 후보 빌드의 `worker`, 이전 빌드의 `paths`, 후보 빌드의 `paths`를 순서대로 두고 A·B·C로 부른다. ABC, BCA, CAB, CBA, ACB, BAC 순으로 얻은 `tm.json` 18개씩을 실행 순서대로 전달한다. 두 비교축의 빌드와 정책, 같은 게임·설정·입력, 독립 실행과 고정 HUD를 요구한다. 설치된 루프가 0개인 경우도 포함한다.
 
 ## 시작 구간의 프로필과 코드 재사용
@@ -894,13 +894,13 @@ node dev/bench-pulmu-exit.mjs --runtime DIR --extend-exit --edge 0x9cec52,0x9b73
 
 ```sh
 node dev/bench-helltaker.mjs --engine seed=learn=DIR --trace-pulmu --out build/ht-train
-node dev/bench-helltaker.mjs --engine base=worker=DIR --engine cold=promote=DIR --engine history=reuse-profile=DIR --engine one=reuse-tier1=DIR --engine two=reuse-tier2=DIR --reuse-from build/ht-train/round-1/engine-seed/reuse --measure 3 --rounds 5 --out build/ht-start
+node dev/bench-helltaker.mjs --engine base=worker=DIR --engine cold=promote=DIR --engine history=reuse-profile=DIR --engine one=reuse-tier1=DIR --engine two=reuse-tier3=DIR --reuse-from build/ht-train/round-1/engine-seed/reuse --measure 3 --rounds 5 --out build/ht-start
 ```
 
 - `DIR`은 동일한 테스트 런타임이다. 트랙매니아는 기존 A01 고정 주행 명령에 `--tm-engine learn --trace-pulmu --out build/tm-train`을 적용한다. 다음 실행은 `--tm-engine worker`, `promote`와 세 재사용 모드 각각에 독립 출력 디렉터리를 사용한다. 재사용할 때만 `--reuse-from build/tm-train/reuse`를 추가한다. 모든 실행은 별도 Chrome 프로필에서 시작한다. 측정 라운드마다 순서를 바꾸고 고정 조향과 속도·거리를 다시 검증한다.
-- `worker`는 비동기 Tier 1, `promote`는 새 프로필의 자동 승급이다. 나머지 세 조건은 동일한 승급 정책에 같은 선행 기록을 제공한다. `reuse-profile`은 프로필만 읽는다. `reuse-tier1`과 `reuse-tier2`는 차례로 Tier 1과 Tier 2의 실제 요청에 응답할 수 있는 팩을 추가한다. 기본 제공 Tier 3 팩은 모든 조건에서 끈다. 컴파일러 큐, 설치·이탈과 최초 실행은 남아 있다. 기존 실행과 코드 키·페이지·진입점이 맞아야 재사용한다. 로컬 용량이나 영속화 정책을 결정하는 제품 경로에는 연결하지 않았다.
+- `worker`는 비동기 Tier 1, `promote`는 새 프로필의 자동 승급이다. 나머지 세 조건은 동일한 승급 정책에 같은 선행 기록을 제공한다. `reuse-profile`은 프로필만 읽는다. `reuse-tier1`과 `reuse-tier3`는 차례로 Tier 1과 Tier 3의 실제 요청에 응답할 수 있는 팩을 추가한다. 기본 제공 Tier 4 팩은 모든 조건에서 끈다. 컴파일러 큐, 설치·이탈과 최초 실행은 남아 있다. 기존 실행과 코드 키·페이지·진입점이 맞아야 재사용한다. 로컬 용량이나 영속화 정책을 결정하는 제품 경로에는 연결하지 않았다.
 - 상세 추적은 별도 실행한다. `node dev/report-pulmu-reuse.mjs DIR...`에 해당 실행의 `reuse.json`을 담은 디렉터리들을 넘긴다. 헬테이커 첫 퍼즐과 A01 첫 이동에서 선행 기록과 조회를 마감한다. 실제 읽기·SHA-256·압축 해제·인덱스 구성은 팩당 한 번, 준비된 모듈 재요청은 호출별로 센다. 진단에서만 복제되는 모듈에 번호를 붙여 설치와 첫 유효 명령을 연결한다. 스레드별 상세 행은 마지막 관측까지이므로 미사용량은 상한이다. 프로필 조회와 팩 대기는 겹친다. 컴파일 합계와 스레드 시간을 시작 경과 시간에서 빼지 않는다.
-- A01 시간 비교에는 `node dev/compare-trackmania.mjs --startup REPORT...`로 `tm.json`들을 실제 실행 순서대로 넘긴다. 한 라운드에 다섯 조건을 각각 한 번 실행한다. 위 명령의 순서로 `worker, promote, reuse-profile, reuse-tier1, reuse-tier2`에 0부터 번호를 붙인다. 첫 라운드는 0·1·4·2·3이고 이후 번호를 5로 나눈 나머지로 한 칸씩 옮긴다. 다섯 라운드로 실행 위치를 균형 있게 맞춘다. 열 라운드라면 여섯 번째부터 각 라운드의 순서를 뒤집어 직전 실행 영향도 균형을 맞춘다. 게임·설정·빌드·모드별 계측 코드·훈련 팩 식별자, 조향·고정 시점별 속도와 거리, 종료를 검사하고 같은 라운드의 결과끼리 비교한다.
+- A01 시간 비교에는 `node dev/compare-trackmania.mjs --startup REPORT...`로 `tm.json`들을 실제 실행 순서대로 넘긴다. 한 라운드에 다섯 조건을 각각 한 번 실행한다. 위 명령의 순서로 `worker, promote, reuse-profile, reuse-tier1, reuse-tier3`에 0부터 번호를 붙인다. 첫 라운드는 0·1·4·2·3이고 이후 번호를 5로 나눈 나머지로 한 칸씩 옮긴다. 다섯 라운드로 실행 위치를 균형 있게 맞춘다. 열 라운드라면 여섯 번째부터 각 라운드의 순서를 뒤집어 직전 실행 영향도 균형을 맞춘다. 게임·설정·빌드·모드별 계측 코드·훈련 팩 식별자, 조향·고정 시점별 속도와 거리, 종료를 검사하고 같은 라운드의 결과끼리 비교한다.
 
 
 ## 원본에 포함된 동작
@@ -945,7 +945,7 @@ node dev/bench-helltaker.mjs --engine base=worker=DIR --engine cold=promote=DIR 
 | 0040 | [다중 페이지 검사](compiler/backend/wasm/dispatch.mbt), [관측된 분기](compiler/cfg/blocks.mbt) | AMD64의 상위 주소, 재배치, 간접 분기와 실행 중 매핑 회수 |
 | 0041 | [세트별 첫 슬롯 예측](runtime/dispatch/cache.mbt), [반복 분기](runtime/dispatch/block.mbt) | `shared tapes bind`, `colliding direct branches`. 힌트가 틀리면 다른 슬롯을 검사한다. |
 | 0042 | [SIMD 비교](tier0/cache/cache.wat) | `shared tape compares`와 정렬되지 않은 창 양 끝을 포함한 재검증 |
-| 0043 | [진입점 우선 조회](runtime/js/paged.mjs), [코드 팩](tier3/pack/build.mjs) | `dense AOT links`, `irregular Win64 routines`과 브라우저의 DLL별 실제 완료 명령 수 |
+| 0043 | [진입점 우선 조회](runtime/js/paged.mjs), [코드 팩](tier4/pack/build.mjs) | `dense AOT links`, `irregular Win64 routines`과 브라우저의 DLL별 실제 완료 명령 수 |
 | 0044 | [Win64 서비스](../lib/process/pulmu-cpu.h) | `checkBuiltinLeaves`에서 MOVABS/JMP, INT3, RET와 정렬된 스택, 코드 교체, 권한 회수 후 PC 및 명령 수를 검사한다. |
 
 ## PE32 호출과 x87
@@ -977,14 +977,14 @@ node dev/bench-helltaker.mjs --engine base=worker=DIR --engine cold=promote=DIR 
 | `decode`, `graph` | [이미지](compiler/ir/image.mbt), [블록 탐색](compiler/cfg/blocks.mbt) | [CFG 검사](compiler/cfg/blocks_test.mbt), 실행 중인 페이지의 마지막 명령과 겹친 진입점 |
 | `compiler`, `layout` | [컴파일러](compiler/compiler.mbt), [배치와 분기](compiler/backend/wasm/dispatch.mbt) | `direct self edges`, `promotion interrupts`, 짧은 예산에서 반복을 마치기 전의 PC |
 | `lift`, `ir`, `uses` | [리프터](compiler/ir/lift.mbt), [입력](compiler/ir/inputs.mbt), [SSA](compiler/optimize/ssa.mbt) | [피연산자 순서](compiler/optimize/inputs_wbtest.mbt)와 별도 명령 차등 검사 |
-| `flow`, `sccp` | [제어 흐름](tier2/specialize/flow.mbt), [알려진 비트](compiler/optimize/bits.mbt) | [합류와 루프](tier2/specialize/flow_test.mbt), [연산별 범위](compiler/optimize/bits_wbtest.mbt) |
+| `flow`, `sccp` | [제어 흐름](tier3/specialize/flow.mbt), [알려진 비트](compiler/optimize/bits.mbt) | [합류와 루프](tier3/specialize/flow_test.mbt), [연산별 범위](compiler/optimize/bits_wbtest.mbt) |
 | `values`, `rewrite`, `placement` | [값 재사용](compiler/optimize/values.mbt), [종료 플래그](compiler/optimize/exit_flags.mbt), [코드 생성](compiler/backend/wasm/values.mbt) | [SSA 검사](compiler/optimize/ssa_test.mbt), `sparse register writes`. 부수 효과와 종료 때만 필요한 상태를 구별한다. |
 | `motion` | [불변식 이동](compiler/optimize/motion.mbt) | [앞선 레지스터 쓰기와 의존식](compiler/optimize/motion_test.mbt). 주소 계산을 옮겨도 읽기와 권한 검사를 생략하지 않는다. |
 | `memory` | [메모리 분석](compiler/optimize/memory.mbt), [공유 동기화](compiler/backend/wasm/sync.mbt) | [부분·겹침·별칭](compiler/optimize/memory_test.mbt), `paired compare-exchange`, `aliased locked`. [같은 주소 읽기·쓰기](compiler/ir/update_test.mbt)와 `checked scalar update`에서 페이지를 걸치는 잠금 횟수와 오류 시점을 확인한다. |
 | `integer`, `xmm` | [산술](compiler/ir/arithmetic.mbt), [스택](compiler/backend/wasm/stack.mbt), [SIMD](compiler/backend/wasm/simd.mbt) | `narrow carry chains`, `outlined POP and RET`, `VEX shuffles` |
 | `scan` | [문자열 순회](compiler/optimize/scan.mbt), [비교](compiler/optimize/compare.mbt), [벡터 읽기](compiler/backend/wasm/scan.mbt) | [확장 조건](compiler/optimize/scan_test.mbt), `SIMD scans preserve`, `bounded SIMD searches`로 첫·마지막 일치, 바이트·워드, 가변 탐색값과 길이 제한을 대조한다. |
 | `affine` | [귀납 변수](compiler/optimize/induction.mbt), [반복 전개](compiler/optimize/unroll.mbt), [누적식](compiler/optimize/reduction.mbt), [점화식](compiler/optimize/affine.mbt) | `prepared induction prefixes`, `sustained count-down loops`, `affine prefixes with moving bounds`로 양쪽 경계의 진행과 순환을 확인한다. [불변 헤더 주소](compiler/optimize/affine_read_test.mbt)와 `affine prefixes reuse`로 검사만 합치고 매회 읽는지, 읽기 실패 시 원래 PC를 보존하는지 확인한다. |
-| `trace` | [프로필](compiler/cfg/profile.mbt), [경로 선택](tier2/trace/path.mbt), [메모리 경로](tier2/trace/record_path.mbt) | `a guarded Tier 2 path`, `old return address`, `different page or mode` |
+| `trace` | [프로필](compiler/cfg/profile.mbt), [경로 선택](tier3/trace/path.mbt), [메모리 경로](tier3/trace/record_path.mbt) | `a guarded Tier 3 path`, `old return address`, `different page or mode` |
 | `relocation` | [호출 대상](compiler/cfg/returns.mbt), [재배치](compiler/backend/wasm/encoding.mbt), [CPU 바인딩](runtime/js/paged.mjs) | `relocatable code preserves RIP`, `two relocated CPUs`, `private link proves` |
 | `emit`, `wasm` | [Wasm 생성](compiler/backend/wasm/region.mbt), [인코딩](compiler/backend/wasm/encoding.mbt) | [인코딩 검사](compiler/backend/wasm/encoding_wbtest.mbt), `both compiler targets`, `frame across frame changes` |
 | `emit.pollAfter` | [공통 디스패처](runtime/dispatch/dispatch.wat), [직접 진입](runtime/dispatch/dispatch.mbt), [다중 페이지 분기](compiler/backend/wasm/dispatch.mbt) | `the polling budget preserves`, `a region can poll internally`로 최대 64명령 뒤에 검사하고, 변경되지 않는 실행 창과 자체 검사 경로는 긴 예산을 유지하는지 확인한다. |
@@ -1017,7 +1017,7 @@ node dev/bench-helltaker.mjs --engine base=worker=DIR --engine cold=promote=DIR 
 - `moon -C pulmu test --target wasm --deny-warn`에서 `dominance frontiers`와 `only differing reaching definitions`는 중첩 루프·여러 래치·독립 진입·바뀌지 않은 CF와 메모리 버전을 검사한다. `wasm-gc`, `native`도 같은 방식으로 실행한다.
 - [순환 비교](#같은-계산의-순환당-시간)의 `--compare-runtime OLD --slots`를 이용해 진입점과 길이를 고정한다. 의도한 변환이 없는 경로는 두 출력 모듈의 바이트도 비교한다. 하나의 기록에 여러 순환 길이가 있으면 `--lengths`에 쉼표로 구분해 모두 적는다.
 
-### Tier 2 레지스터 가드 실패의 복귀
+### Tier 3 레지스터 가드 실패의 복귀
 
 - [진입 검사](compiler/backend/wasm/dispatch.mbt)는 외부에서 들어오거나 간접 분기로 다시 진입한 블록의 레지스터 가정을 검사한다. 실패하면 `GUARD`에 한해 외부에 노출되지 않는 FAULT 슬롯에 `0x10000 + 예산 상한`을 기록한다. 끝 분기까지의 명령 수를 모르면 보수적으로 4,096을 사용한다. 실제 오류·페이지 분할·수치 가드에서는 해당 사유의 기존 슬롯 의미를 유지한다.
 - [디스패처](runtime/dispatch/dispatch.wat)의 `exitEntry`는 마지막으로 호출한 공개 PC다. 체인의 시작과 다를 수 있다. [JS 실행 루프](runtime/js/paged.mjs)는 그 PC에 가정 실패를 귀속하고, 프레임의 완료 PC에 해당하는 공용 본문에서만 재개한다. 기존 CPU의 실행 모드, 프레임, 페이지 스냅샷과 설치된 Tier 1 바인딩의 원점·인자를 따른다. 단독 매핑 임대가 끝난 뒤 현재 세대와 의존 페이지를 확인한다. 변경 가능한 코드에서 64명령을 넘기지 않는다.

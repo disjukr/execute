@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { pulmuPageKey } from "../../runtime/memory/page-key.mjs";
-import { samePassSite } from "../../tier2/promotion/feedback.mjs";
+import { samePassSite } from "../../tier3/promotion/feedback.mjs";
 import { pulmuExecutableWindow } from "../../runtime/memory/page-cache.mjs";
 
 // Persist only advisory decisions. The ordinary compiler still checks

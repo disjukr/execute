@@ -97,7 +97,7 @@ fn Page::validate(self : Page, epoch : UInt64, mapping : UInt64) -> Bool {
 ///|
 fn Entry::descriptor(self : Entry) -> UInt64 {
   let window = self.trial is Some(t) && t.windows && t.left > 0
-  let trial = (self.remaining != 0UL || self.tier == 2) &&
+  let trial = (self.remaining != 0UL || self.tier == 3) &&
     self.trial is Some(t) &&
     !t.windows &&
     t.left > 0
@@ -111,14 +111,14 @@ fn Entry::descriptor(self : Entry) -> UInt64 {
   ((self.remaining != 0UL && !plan.trace && !trial).to_uint64() << 43) |
   (self.polls.to_uint64() << 44) |
   (window.to_uint64() << 46) |
-  ((self.tier == 2 && timing.restart_paths).to_uint64() << 47)
+  ((self.tier == 3 && timing.restart_paths).to_uint64() << 47)
 }
 
 ///|
 #export_name("refill")
 pub fn refill(pc : UInt64, epoch : UInt64, mapping : UInt64) -> Int32 {
   if plan.trace {
-    counters[4] += 1UL
+    counters[58] += 1UL
   }
   guard pages.get(pc & 0xfffffffffffff000UL) is Some(page) &&
     page.validate(epoch, mapping) else {

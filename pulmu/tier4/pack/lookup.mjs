@@ -25,7 +25,7 @@ export function createPulmuAot(manifest, packs) {
         if (pc>=4096 || (starts.length && starts.at(-1)>=pc)) return;
         starts.push(pc);
       }
-      return {module,starts,tier:3,deopt:true,cache:"aot",wasmBytes:item.wasmBytes};
+      return {module,starts,tier:4,deopt:true,cache:"aot",wasmBytes:item.wasmBytes};
     }
   }
   return {routes,find};

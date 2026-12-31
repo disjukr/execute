@@ -9,7 +9,7 @@ import { buildCompilerImage } from "../pulmu/runtime/js/build.mjs";
 
 const root = resolve(import.meta.dirname, "../pulmu");
 const files = new Map([["/", ["text/html", "<!doctype html><title>Pulmu</title>"]]]);
-for (const file of ["runtime/js/compiler.mjs", "runtime/js/flat.mjs", "tier2/specialize/function-options.mjs"])
+for (const file of ["runtime/js/compiler.mjs", "runtime/js/flat.mjs", "tier3/specialize/function-options.mjs"])
   files.set("/" + file, ["text/javascript", readFileSync(join(root, file))]);
 const targets = ["wasm", "wasm-gc"];
 for (const target of targets) {
@@ -46,7 +46,7 @@ async function measure(targets, inputs) {
       const { name } = input;
       const code = await read(name + ".code"), data = await read(name + ".data");
       const base = BigInt(input.start), entry = BigInt(input.entry);
-      for (const tier of [1, 2]) {
+      for (const tier of [1, 3]) {
         const memory = new WebAssembly.Memory({ initial: 1n, maximum: 1n, shared: true, address: "i64" });
         const options = { maximum: 1n, base: BigInt(input.dataBase), size: BigInt(data.length), offset: 4096n, tier };
         const vm = new FlatCpu(mod, { memory, ...options });
@@ -72,7 +72,7 @@ async function measure(targets, inputs) {
     // LOCK INC followed by a packed add on the resulting shared value.
     const memory = new WebAssembly.Memory({ initial: 1n, maximum: 1n, shared: true, address: "i64" });
     const cpu = new FlatCpu(mod, { memory, maximum: 1n, base: 0x400000000n, size: 4096n,
-      offset: 4096n, lock: 1024n, tier: 2 });
+      offset: 4096n, lock: 1024n, tier: 3 });
     cpu.load(Uint8Array.of(0xf0, 0x48, 0xff, 3, 0x66, 15, 0xfc, 3), 0x1000n);
     cpu.put(16, 0x1000n);
     cpu.put(3, 0x400000000n);

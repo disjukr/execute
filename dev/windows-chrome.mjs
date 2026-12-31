@@ -39,7 +39,7 @@ if (values.help) {
     "  --port NUMBER                                           Reuse a loopback origin across --serve launches\n" +
     "  --folder DIR                                            Copy a folder into the guest Desktop (repeatable with --serve)\n" +
     "  --offline                                               Use the local test page without external networking\n" +
-    "  --no-tier2                                              Disable automatic Tier 2 promotion\n" +
+    "  --no-tier3                                              Disable automatic Tier 3 promotion\n" +
     "  --trace-pulmu                                           Collect worker timings and DLL profile votes\n" +
     "  --gpu                                                   Use Windows ANGLE with Execute D3D11 and WebGPU (default)\n" +
     "  --disable-gpu                                           Run with software compositing and WebGL disabled\n" +
@@ -289,7 +289,7 @@ const youtubeMedia = !!values["youtube-media"];
 if (youtubeMedia && !site) throw Error("--youtube-media requires --site https://www.youtube.com/...");
 const transport = (publicWeb || site) && siteTransport(sites,undefined,{youtubeMedia,publicWeb});
 const manifest = Buffer.from(JSON.stringify({version,files,fonts,url:internal ? home : url,lang,interactive,desktop:serve,publicWeb,
-  icons:serve ? await windowsShellIcons() : undefined, directories:imports.directories, tier2:values.tier2,
+  icons:serve ? await windowsShellIcons() : undefined, directories:imports.directories, tier3:values.tier3,
   graphics,streamTracks:streamHttp ? trackSizes.length : undefined,
   sites:sites.map(s => s.hostname),webgl:!!(values.webgl || values.shader),offlineApp,youtubeMedia,shadertoy}));
 const prefix = "/" + randomUUID() + "/";

@@ -115,7 +115,7 @@ pub fn register_page(
       slot,
       origin: base,
       arg: 0UL,
-      tier: 3,
+      tier: 4,
       polls: false,
       remaining: 0UL,
       trial: None,
@@ -147,6 +147,7 @@ pub fn register_entry(
   joined : Bool,
   polls : Bool,
 ) -> Int32 {
+  guard tier >= 1 && tier <= 4 else { abort("invalid JIT tier") }
   guard pc - base < 4096UL && pages.get(base) is Some(page) else {
     abort("entry outside registered page")
   }

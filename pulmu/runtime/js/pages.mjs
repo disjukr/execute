@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 import { createPulmuPageCache, pulmuExecutableSections, pulmuExecutableWindow } from "../memory/page-cache.mjs";
 import { createPulmuHistory } from "../profile/history.mjs";
-import { createPulmuSelections } from "../../tier3/profile/selection.mjs";
+import { createPulmuSelections } from "../../tier4/profile/selection.mjs";
 import { pulmuPageKey, samePulmuPage } from "../memory/page-key.mjs";
-import { validPulmuHints, promotionProfile, promotionWeights } from "../../tier2/promotion/profile.mjs";
+import { validPulmuHints, promotionProfile, promotionWeights } from "../../tier3/promotion/profile.mjs";
 
 // One registry per process group. The bit set is only a hint to avoid
 // asking for uncompiled pages. Collisions cost a lookup and cannot select
@@ -123,13 +123,13 @@ export function createPulmuPageRegistry({notify, onEvent, compile, aot, version,
     }
     if (added) {
       advertise(page.hash);
-      onEvent?.(artifact.tier===3 ? "precompiled" : artifact.tier===2 ? "optimized" : "published",added);
+      onEvent?.(artifact.tier===4 ? "precompiled" : artifact.tier===3 ? "optimized" : "published",added);
     }
     return added;
   }
 
   function allowed(page,artifact) {
-    if (artifact.tier!==2 || !page.history) return artifact;
+    if (artifact.tier!==3 || !page.history) return artifact;
     return {...artifact,starts:artifact.starts.filter(pc=>!history.blocked(page,pc))};
   }
 
@@ -143,7 +143,7 @@ export function createPulmuPageRegistry({notify, onEvent, compile, aot, version,
   // exact job, including after the last user left and a new one arrived.
   function promote(page,startup=false) {
     if (!compile || page.job) return;
-    const entries=[...page.hot.keys()].filter(rva=>!(page.entries.get(rva)?.tier>=2) &&
+    const entries=[...page.hot.keys()].filter(rva=>!(page.entries.get(rva)?.tier>=3) &&
       !history.blocked(page,rva));
     const observed=new Set();
     const headers=new Set(),measured=new Map();
@@ -191,14 +191,14 @@ export function createPulmuPageRegistry({notify, onEvent, compile, aot, version,
     const weights=promotionWeights(history.weights(page,hints),measured,advice);
     if (!forecast && costMs>0) forecast={costMs,savedMs:0};
     const key="page/"+page.key+"/"+profile;
-    const disk=page.disk && [page.disk.image,page.disk.rva,page.key,profile];
+    const disk=page.disk && [page.disk.image,page.disk.rva,page.key,"tier3",profile];
     job.request=compile({kind:"pulmuPageCompile",key,bytes,entries,maximum,longMode,shared,disk,hints,weights,forecast,advice,inputHash:page.hash,
-      rva:entries[0],tier:"tier2",reason:startup ? "startup" : "promote"},result=>{
+      rva:entries[0],tier:"tier3",reason:startup ? "startup" : "promote"},result=>{
       if (page.job!==job) return;
       page.job=undefined;
       if (result.unsupported && profile.length<=4096) page.refused=profile;
       if (result.module && result.starts?.length) {
-        deliver(page,allowed(page,{module:result.module,starts:result.starts,tier:2,deopt:result.deopt,
+        deliver(page,allowed(page,{module:result.module,starts:result.starts,tier:3,deopt:result.deopt,
           cache:result.cache,wasmBytes:result.wasmBytes}));
       } else onEvent?.("failed",1);
       if (page.hot.size) promote(page,!!page.preparing);
@@ -244,7 +244,7 @@ export function createPulmuPageRegistry({notify, onEvent, compile, aot, version,
     }
     // A private baseline spanning two pages can report a hot entry
     // without ever publishing its module under a single-page key.
-    if (compile && Number.isInteger(hot) && hot>=0 && hot<4096 && !(page.entries.get(hot)?.tier>=2)) {
+    if (compile && Number.isInteger(hot) && hot>=0 && hot<4096 && !(page.entries.get(hot)?.tier>=3)) {
       page.hot.set(hot,{hints:hints instanceof Uint32Array && validPulmuHints(hints) ? hints : undefined,forecast,header,
         observed:observed instanceof BigUint64Array && observed.length<=128 ? observed : undefined});
       promote(page);
@@ -339,8 +339,8 @@ export function createPulmuPageRegistry({notify, onEvent, compile, aot, version,
       }
     }
     for (const id of keys) {
-      if (!Array.isArray(id) || id.length!==4 || id[0]!==image) continue;
-      const [,rva,key,profile]=id;
+      if (!Array.isArray(id) || id.length!==5 || id[3]!=="tier3" || id[0]!==image) continue;
+      const [,rva,key,,profile]=id;
       if (typeof key!=="string" || typeof profile!=="string" || profile.length>131072) continue;
       const [list,encoded,extra]=profile.split("/");
       if (extra!==undefined || !/^\d{1,4}(,\d{1,4})*$/.test(list)) continue;

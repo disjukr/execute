@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
-import { adaptivePulmuCall, inlinePulmuCall, pulmuInlineHeat, pulmuCallChoice, pulmuCallPolicies, pulmuFunctionBits, pulmuPassRequest, pulmuPassResult, validPulmuCallResult } from "../../tier2/specialize/function-options.mjs";
+import { adaptivePulmuCall, inlinePulmuCall, pulmuInlineHeat, pulmuCallChoice, pulmuCallPolicies, pulmuFunctionBits, pulmuPassRequest, pulmuPassResult, validPulmuCallResult } from "../../tier3/specialize/function-options.mjs";
 import { Compiler, VERSIONED_LOCKS } from "./compiler.mjs";
 import { baselineProfile, bindEngine, keepPage } from "./engine.mjs";
 import { BaselineDemand } from "../../tier1/baseline/demand.mjs";
-import { PassDemand } from "../../tier2/promotion/budget.mjs";
-import { passSite, priorPass, passReceipt, recordPass } from "../../tier2/promotion/feedback.mjs";
-import { observedCaller, observedIndirectCaller, sharedCallPrefix, sharedCallIndex, expandTransfers, extendBoundaries, internalCall, orderTransfers, TransferDemand } from "../../tier2/trace/demand.mjs";
-import { PathCandidates, pathShape, pathSource, pricePath, replacePath } from "../../tier2/promotion/candidates.mjs";
+import { PassDemand } from "../../tier3/promotion/budget.mjs";
+import { passSite, priorPass, passReceipt, recordPass } from "../../tier3/promotion/feedback.mjs";
+import { observedCaller, observedIndirectCaller, sharedCallPrefix, sharedCallIndex, expandTransfers, extendBoundaries, internalCall, orderTransfers, TransferDemand } from "../../tier3/trace/demand.mjs";
+import { PathCandidates, pathShape, pathSource, pricePath, replacePath } from "../../tier3/promotion/candidates.mjs";
 import { FRAME_BYTES, PC, CODE_SELECTORS, DATA_BASES, STOP, FAULT, LOCK, LOCK_MASK } from "./flat.mjs";
 
 export const READ = 1, WRITE = 2, EXECUTE = 4, EXECUTE_FAULT = 10;
@@ -318,7 +318,7 @@ export class PageSpace {
 }
 
 function denseArtifact(artifact) {
-  return artifact.tier === 3 && artifact.starts.length >= 16;
+  return artifact.tier === 4 && artifact.starts.length >= 16;
 }
 
 // Dense DLL pages usually have a single module for hundreds of
@@ -492,7 +492,7 @@ export class PagedCpu {
       typeof options.warmup === "function" ? options.warmup(0) : options.warmup ?? 0;
     this.#linked = !!space.codeVersion && options.linked !== false;
     this.#warmGroups = this.#linked && (options.tier === 0 ||
-      (this.#warmup > 0 && (options.tier ?? 1) <= 2 && options.follow === "observed"));
+      (this.#warmup > 0 && (options.tier ?? 1) <= 3 && options.follow === "observed"));
     if (options.trace) {
       this.#samples = [];
       const retry = () => ({exits:0, retired:0, retryMs:0});
@@ -582,7 +582,7 @@ export class PagedCpu {
         if (cache === "joined") promotionEvent(previous, "merged");
         this.#promotionRows.set(pc, sample);
       } else {
-        if (tier === 2) promotionEvent(previous, "promoted");
+        if (tier === 3) promotionEvent(previous, "promoted");
         this.#promotionRows.delete(pc);
       }
     }
@@ -692,8 +692,8 @@ export class PagedCpu {
 
   counters() {
     const read = i => unsigned(this.#engine.jitCounter(i));
-    const calls = read(0), baseline = read(1), tier2Retired = read(2), precompiledRetired = read(3);
-    return { calls, retired: baseline + tier2Retired + precompiledRetired, tier2Retired, precompiledRetired,
+    const calls = read(0), baseline = read(1), tier2Retired = read(2), tier3Retired = read(3), tier4Retired = read(4);
+    return { calls, retired: baseline + tier2Retired + tier3Retired + tier4Retired, tier2Retired, tier3Retired, tier4Retired,
       misses: this.#misses, shortBudget: this.#shortBudget, repairs: this.#repairs };
   }
 
@@ -702,8 +702,8 @@ export class PagedCpu {
   timings() {
     if (!this.#measured) return;
     const read = i => Number(unsigned(this.#engine.sampleMetric(i)));
-    const windows = Array.from({length:21}, (_, i) => ({samples:read(i*2),ns:read(i*2+1)}));
-    for (let i = 0; i < 4; ++i) Object.assign(windows[i], {retired:read(42+i),calls:read(46+i)});
+    const windows = Array.from({length:31}, (_, i) => ({samples:read(i*2),ns:read(i*2+1)}));
+    for (let i = 0; i < 5; ++i) Object.assign(windows[i], {retired:read(62+i),calls:read(67+i)});
     return windows;
   }
 
@@ -715,23 +715,23 @@ export class PagedCpu {
     const n = this.#engine.x87Count();
     if (!n) return;
     const read = (i, field) => unsigned(this.#engine.x87Data(i, field));
-    const form = key => ({tier:Number(key >> 11n & 3n), opcode:Number(key & 2047n) | 0xd800});
+    const form = key => ({tier:Number(key >> 11n & 7n), opcode:Number(key & 2047n) | 0xd800});
     const operations = [], pairs = [], guards = [];
     const reasons = [null, "control", "precision", "stack", "register", "binary32", "binary64", "integer", "range", "memory"];
     for (let i = 0; i < n; ++i) {
       const key = read(i, 0), count = Number(read(i, 1));
       if (key >> 63n) {
-        pairs.push({from:form(key >> 13n), to:form(key), adjacent:!!(key >> 26n & 1n), count,
-          fromSingle:!!(key >> 27n & 1n), toSingle:!!(key >> 28n & 1n)});
+        pairs.push({from:form(key >> 14n), to:form(key), adjacent:!!(key >> 28n & 1n), count,
+          fromSingle:!!(key >> 29n & 1n), toSingle:!!(key >> 30n & 1n)});
         continue;
       }
       if (key >> 62n) {
-        guards.push({...form(key), cw:Number(key >> 13n & 0xf3fn), reason:reasons[Number(key >> 25n & 15n)], count});
+        guards.push({...form(key), cw:Number(key >> 14n & 0xf3fn), reason:reasons[Number(key >> 26n & 15n)], count});
         continue;
       }
-      const path = Number(key >> 35n);
-      const row = {...form(key), cw:Number(key >> 13n & 0xf3fn),
-        status:path === 13 ? null : Number(key >> 25n & 0x27fn), count, path};
+      const path = Number(key >> 36n);
+      const row = {...form(key), cw:Number(key >> 14n & 0xf3fn),
+        status:path === 13 ? null : Number(key >> 26n & 0x27fn), count, path};
       if (path && path !== 13) {
         row.descriptor = Number(read(i, 2));
         row.operands = [3, 4, 5, 6].map(field => read(i, field).toString(16));
@@ -746,7 +746,7 @@ export class PagedCpu {
   transfers() {
     if (!this.#samples) return;
     const read = i => Number(unsigned(this.#engine.jitCounter(i)));
-    const result = {refills:read(4), revisits:read(5), revisited:read(6), samples:read(7),
+    const result = {refills:read(58), revisits:read(5), revisited:read(6), samples:read(7),
       restores:read(8), saves:read(9), loaded:read(10), stored:read(11),
       skippedRetries:read(56), skippedRetired:read(57),
       prepared:read(12), pendingPrepared:read(13), batched:read(14), fullState:read(15),
@@ -1050,7 +1050,7 @@ export class PagedCpu {
     if (!this.#longMode || this.#options.tier === 0 || !this.#space.lookupBlock) return;
     const run = this.#space.lookupBlock(pc, region.code, Number(pc - base));
     if (!run) return;
-    return this.#linkBuiltin(pc, base, region, run, 3);
+    return this.#linkBuiltin(pc, base, region, run, 4);
   }
 
   #linkBuiltin(pc, base, region, run, tier) {
@@ -1066,13 +1066,13 @@ export class PagedCpu {
   #canClaim(previous, entry) {
     // A page-level upgrade from a sibling cannot cover this CPU's
     // private cross-page links. Keep them until the whole region is ready.
-    return !(previous?.edges && entry.tier === 2) && (previous?.rank ?? 0) < (entry.rank ?? entry.tier);
+    return !(previous?.edges && entry.tier === 3) && (previous?.rank ?? 0) < (entry.rank ?? entry.tier);
   }
 
   #claim(start, base, region, entry, dense) {
     const previous = region.entries.get(start);
     if (!this.#canClaim(previous, entry) || this.#hostBlock(start, base, region)) return false;
-    if (entry.tier === 2 && previous?.tier === 1) {
+    if (entry.tier === 3 && previous?.tier === 1) {
       // Page validation still covers the baseline's dependencies.
       // Templates need the original private arguments. A joined body
       // can be anchored on a different page even at the same offset.
@@ -1102,7 +1102,7 @@ export class PagedCpu {
     try {
       const exports = new WebAssembly.Instance(module, { env: this.#env }).exports;
       const { f, j, p, v } = exports;
-      if (this.#measured && exports.q && (entry.path || (this.#autoPasses && entry.tier===2) ||
+      if (this.#measured && exports.q && (entry.path || (this.#autoPasses && entry.tier===3) ||
           (profile && entry.tier===1 && typeof p==="function")))
         entry.completions = completionCounters(module,exports);
       // Both entries accept zero as an unhinted lookup. Only linked
@@ -1168,7 +1168,7 @@ export class PagedCpu {
       entry.indirect = new Map([[base, artifact.indirect]]);
     // Published modules carry page-relative starts. Local ones can also
     // include private code borrowed from other pages.
-    if (this.#warmGroups && artifact.tier <= 2 && !artifact.rank && artifact.deopt) {
+    if (this.#warmGroups && artifact.tier <= 3 && !artifact.rank && artifact.deopt) {
       entry.blocks = artifact.pcs ?? Array.from(artifact.starts, offset => base + BigInt(offset));
       if ((threshold || entry.observer) && artifact.pcs) {
         if (artifact.edges) entry.edges = artifact.edges;
@@ -1800,7 +1800,7 @@ export class PagedCpu {
     }
     const roots=plan ? [target,...plan.roots,...plan.rest] :
       [target,...sites.map(v=>v.pc),...(sites[0].prefix??[])];
-    const request=this.#regionJob(origin,chunks,roots,[],"tier2");
+    const request=this.#regionJob(origin,chunks,roots,[],"tier3");
     request.directCalls=this.#options.directCalls;
     if (sites[0].indirect) request.indirectCall=true;
     if(inlinePulmuCall(request.directCalls))request.inlineHeat=inlineHeatFor(target,body);
@@ -1889,7 +1889,7 @@ export class PagedCpu {
     if (!bid) return;
     (source.functions ??= new Set()).add(pc);
     promotionEvent(this.#promotionRows?.get(pc), "functionJob");
-    const message=this.#regionJob(base,chunks,roots,[],"tier2");
+    const message=this.#regionJob(base,chunks,roots,[],"tier3");
     message.passPlan=bid.passPlan;
     message.forecast=bid.forecast;
     this.#compileRegion(base,chunks,message,result=>{
@@ -2040,7 +2040,7 @@ export class PagedCpu {
       if (!bid) return promotionEvent(trace, "passPrice");
     }
     const returns = path ? returnLinks(path.selected) : [];
-    const message = this.#regionJob(origin, chunks, roots, returns, "tier2");
+    const message = this.#regionJob(origin, chunks, roots, returns, "tier3");
     if (callLoop) message.callLoop = true;
     if (bid) {
       message.passPlan=bid.passPlan;
@@ -2284,7 +2284,7 @@ export class PagedCpu {
         return promotionEvent(trace, "suppressed");
       return this.#singleEntry(a, b, one, two);
     }
-    // Keep measured graphs available for Tier 2 path selection.
+    // Keep measured graphs available for Tier 3 path selection.
     let roots, path;
     const small = one.blocks.length <= 8 || two.blocks.length <= 8;
     // The dispatcher saw the same destination repeatedly. Retain
@@ -2328,7 +2328,7 @@ export class PagedCpu {
       roots = path.roots;
     }
     if (busy || (merge && !this.#ownsPath(roots, one, two))) return;
-    const tier = path ? 2 : one.tier;
+    const tier = path ? 3 : one.tier;
     const epoch = this.#space.epoch(), chunks = new Map();
     for (const pc of roots) {
       const base = pc & MASK;
@@ -2346,7 +2346,7 @@ export class PagedCpu {
       const origin = a & MASK;
       const plan = {blocks:roots};
       this.#regionEdges(plan);
-      const message = this.#regionJob(origin, chunks, roots, plan.edges, tier === 1 ? "tier1" : "tier2");
+      const message = this.#regionJob(origin, chunks, roots, plan.edges, tier === 1 ? "tier1" : "tier3");
       if (path) {
         const {advice, weights, forecast, starts} = path;
         Object.assign(message, {advice, weights, forecast});
@@ -2360,7 +2360,7 @@ export class PagedCpu {
           this.#paths.pathEstimatedMs += forecast.costMs;
           this.#paths.pathSavingsMs += forecast.savedMs;
         }
-      } else if (tier === 2 && this.#joinedReaders) {
+      } else if (tier === 3 && this.#joinedReaders) {
         const info = joinedTransfers(roots, chunks, this.#joinedReaders);
         if (info) Object.assign(message, info);
       }
@@ -2412,7 +2412,7 @@ export class PagedCpu {
   }
 
   #installJoin(a, b, one, two, chunks, blocks, mod, size, origin, edges, path = false, layout, proposal, callers, plan, sibling) {
-    const tier = path ? 2 : one.tier;
+    const tier = path ? 3 : one.tier;
     const installed = this.#options.onInstall && performance.now();
     const entry = path ? {tier, rank:tier, path:true, baselines:new Map()} : {tier, rank:tier, blocks, origin};
     if (proposal) entry.proposal = proposal;
@@ -2587,7 +2587,7 @@ export class PagedCpu {
       if (!other || owner.dependencies?.get(base) !== other.code || chunks.size >= 8) return;
       chunks.set(base, other);
     }
-    const message = this.#regionJob(origin, chunks, roots, entry.edges ?? [], "tier2");
+    const message = this.#regionJob(origin, chunks, roots, entry.edges ?? [], "tier3");
     const requestedMs = loop && this.#measured ? this.#options.sampleClock() : undefined;
     let bid, site;
     if (loop) {
@@ -2632,7 +2632,7 @@ export class PagedCpu {
         }
         if (!(delivery.left*delivery.extra*1e-6>delivery.setupMs+result.wasmBytes*1e-6)) return;
       }
-      const optimized = {tier:2, rank:2, baselines:new Map()};
+      const optimized = {tier:3, rank:3, baselines:new Map()};
       const run = this.#instantiate(result.module, true, optimized);
       if (!run) return;
       optimized.run = run;
@@ -2648,7 +2648,7 @@ export class PagedCpu {
         region.entries.set(start, optimized, false);
         this.#engine.markRegion(base, start, run, origin,
           entryLabel(layout, start, origin, this.#longMode), !!optimized.polls);
-        const sample = this.#note(start, 2, loop?"loop":"region", run, result.wasmBytes, layout);
+        const sample = this.#note(start, 3, loop?"loop":"region", run, result.wasmBytes, layout);
         if (sample && loop && this.#measured) {
           if (sample.body && optimized.completions) sample.body.completions=optimized.completions;
           sample.pathTiming = {requestedMs,installedMs:this.#options.sampleClock(),closed:true,
@@ -2666,7 +2666,7 @@ export class PagedCpu {
       if (this.#options.onInstall) {
         let ms = performance.now() - begin;
         for (const [base, starts] of installed) {
-          this.#options.onInstall({base, starts, tier:2, ms});
+          this.#options.onInstall({base, starts, tier:3, ms});
           ms = 0;
         }
       }
@@ -2810,7 +2810,7 @@ export class PagedCpu {
     if (this.#options.pages?.hotPaths) request.advice = "returns";
     else if (promote) request.advice = true;
     // REP STOSB can spend most of its time inside a single entry, without
-    // producing the sampled edges required to request a Tier 2 path.
+    // producing the sampled edges required to request a Tier 3 path.
     if (this.#autoPasses && !this.#longMode) request.byteFills = true;
   }
 
@@ -2869,9 +2869,9 @@ export class PagedCpu {
   // shared module from replacing it on the next delivery.
   #recover(base, region, pc, elapsed, split, retry, expression, skipped) {
     const entry = region.entries.get(pc);
-    // A deoptimizing Tier 3 update loop can take the same recurrent
-    // split as Tier 2. The repair keeps the original installation rank.
-    if (!entry || (!split && entry.tier < 2 && !entry.bound)) return;
+    // A deoptimizing Tier 4 update loop can take the same recurrent
+    // split as Tier 3. The repair keeps the original installation rank.
+    if (!entry || (!split && entry.tier < 3 && !entry.bound)) return;
     // A two-page body already checks both mappings. A later operand
     // fault in an x87 expression only needs precise instruction replay.
     if (entry.splitRepair && split && expression === undefined) return;
@@ -2890,7 +2890,7 @@ export class PagedCpu {
     // an assumption failure. A split requires full memory handlers.
     const numeric = expression !== undefined && (expression & MASK) === base;
     if (entry.receipt) this.#passResult(entry,split?"split":"guard",{recoveryMs:record.ms});
-    if (entry.tier === 2 && !numeric) region.channel?.feedback?.({pc:Number(pc-base), reason:split?"split":"guard"});
+    if (entry.tier === 3 && !numeric) region.channel?.feedback?.({pc:Number(pc-base), reason:split?"split":"guard"});
     if (!split && this.#restoreBaseline(base, region, pc, entry)) {
       if (retry) ++retry.restored;
       return;
@@ -3116,7 +3116,7 @@ export class PagedCpu {
         let once;
         if (fact) {
           const owner = this.#regions.get(source & MASK);
-          if (!replaced && owner?.epoch === epoch && owner.entries.get(source)?.tier === 2) {
+          if (!replaced && owner?.epoch === epoch && owner.entries.get(source)?.tier === 3) {
             if (retry) {
               ++retry.facts;
               if (source !== fallback) ++retry.redirected;
@@ -3179,7 +3179,7 @@ export class PagedCpu {
         if (once !== undefined) {
           // A second refusal, even after a store or a jump to another
           // PC, goes directly to Tier 0. Never sample or repair the
-          // active Tier 2 as though it executed the baseline's work.
+          // active Tier 3 as though it executed the baseline's work.
           attempted = true;
           continue;
         }
@@ -3207,14 +3207,14 @@ export class PagedCpu {
       const work = this.#autoPasses ? Number(this.#engine.trialWork()) : 0;
       const pc = unsigned(this.#engine.takeTrial()), base = pc & MASK;
       const region = this.#regions.get(base), entry = region?.entries.get(pc);
-      if (entry?.tier !== 2 || !entry.baselines?.has(pc)) continue;
+      if (entry?.tier !== 3 || !entry.baselines?.has(pc)) continue;
       ++this.#trials;
       const reverted = after > before * 1.25 && this.#restoreBaseline(base, region, pc, entry);
       if (reverted) {
         ++this.#reverted;
         if (entry.path) this.#pathDemand?.recover();
       }
-      const sample = this.#samples?.findLast(e => e.pc === pc && e.tier === 2);
+      const sample = this.#samples?.findLast(e => e.pc === pc && e.tier === 3);
       if (sample) {
         sample.trial = {before, after, reverted, ...(work && {work})};
         if (entry.choice && work) sample.trial.savedMs=(before-after)*work*1e-6;

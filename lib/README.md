@@ -58,12 +58,12 @@ background workers compile frequently visited blocks. A process can also
 use precompiled DLL pages when their complete instruction bytes match.
 All four tiers share the same guest registers and Memory64 mappings.
 
-By default, Tier 2 selects a specialization for each hot path
-(`tier2="auto"`). It keeps the baseline when the predicted benefit
-does not cover the cost. Pass `tier2={true}` to use page promotion,
-`tier2="paths"` to use observed paths without automatic pass selection,
-or `tier2="loop"` for sampled PE32 call loops only. Pass
-`tier2={false}` to disable promotion. All settings keep baseline
+By default, Tier 3 selects a specialization for each hot path
+(`tier3="auto"`). It keeps the baseline when the predicted benefit
+does not cover the cost. Pass `tier3={true}` to use page promotion,
+`tier3="paths"` to use observed paths without automatic pass selection,
+or `tier3="loop"` for sampled PE32 call loops only. Pass
+`tier3={false}` to disable promotion. All settings keep baseline
 compilation and bundled DLL packs active. Pass `onPulmu` separately
 to collect compiler jobs, pack reads and per-thread instruction counters.
 
@@ -675,12 +675,12 @@ hold alternative providers selected by the runtime.
 | `process.wasm` | Load the guest and dispatch Windows services. Contains Pulmu's compiler and common execution module. | `process`, `../pulmu`, `wine` |
 | `process-server.wasm` | Manage processes, handles and waits across workers. | `wine/server` |
 | `pulmu-compiler-worker.js` | Compile baseline and optimized modules for both x86 modes. | `../pulmu/runtime/js` |
-| `pulmu-runtime.bin`, `pulmu-kernelbase.bin`, `pulmu-com.bin`, `pulmu-services.bin` | Load verified runtime and service DLL pages on demand. | `../pulmu/tier3/pack`, `wine` |
-| `pulmu-desktop.bin`, `pulmu-graphics.bin`, `pulmu-fonts.bin` | Load verified UI and graphics DLL pages. | `../pulmu/tier3/pack`, `wine` |
-| `pulmu-icu.bin` | Load the ICU page index and priority pages. | `../pulmu/tier3/pack`, `wine` |
-| `pulmu-runtime-extra.bin`, `pulmu-kernelbase-extra.bin`, `pulmu-com-extra.bin`, `pulmu-services-extra.bin` | Additional runtime and service pages. | `../pulmu/tier3/pack`, `wine` |
-| `pulmu-desktop-extra.bin`, `pulmu-graphics-extra.bin`, `pulmu-fonts-extra.bin` | Additional UI and graphics pages. | `../pulmu/tier3/pack`, `wine` |
-| `pulmu-icu-extra.bin` | Additional ICU pages fetched in compressed ranges. | `../pulmu/tier3/pack`, `wine` |
+| `pulmu-runtime.bin`, `pulmu-kernelbase.bin`, `pulmu-com.bin`, `pulmu-services.bin` | Load verified runtime and service DLL pages on demand. | `../pulmu/tier4/pack`, `wine` |
+| `pulmu-desktop.bin`, `pulmu-graphics.bin`, `pulmu-fonts.bin` | Load verified UI and graphics DLL pages. | `../pulmu/tier4/pack`, `wine` |
+| `pulmu-icu.bin` | Load the ICU page index and priority pages. | `../pulmu/tier4/pack`, `wine` |
+| `pulmu-runtime-extra.bin`, `pulmu-kernelbase-extra.bin`, `pulmu-com-extra.bin`, `pulmu-services-extra.bin` | Additional runtime and service pages. | `../pulmu/tier4/pack`, `wine` |
+| `pulmu-desktop-extra.bin`, `pulmu-graphics-extra.bin`, `pulmu-fonts-extra.bin` | Additional UI and graphics pages. | `../pulmu/tier4/pack`, `wine` |
+| `pulmu-icu-extra.bin` | Additional ICU pages fetched in compressed ranges. | `../pulmu/tier4/pack`, `wine` |
 | `d3d9-dxt.wasm` | Decode compressed texture blocks. | `wine/d3d9` |
 | `vulkan.js` | Translate SPIR-V to WGSL, reflect pipeline bindings and render with WebGPU. | `browser/graphics/spirv`, `browser/graphics/vulkan-runtime.js` |
 | `run.js`, `process-worker.js`, `server-worker.js`, `threads.js`, `process-services.js` | Load PE files, start workers and route requests between guest code and the browser. | `browser`, `build.js` |

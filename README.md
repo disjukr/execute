@@ -21,7 +21,7 @@ in Godot, or [`pnpm dev:blender --vulkan`](dev/README.md#isolated-blender-deskto
 to edit the default scene in Blender 5.2. Both use local Windows binaries.
 
 Pulmu is Execute's x86 CPU, written in MoonBit. To compare baseline
-compilation with automatic Tier 2 promotion, run `pnpm bench:pulmu --hot`
+compilation with automatic Tier 3 promotion, run `pnpm bench:pulmu --hot`
 or `pnpm bench:pulmu --godot`. Both modes can use precompiled DLL pages.
 See the [developer guide](dev/README.md) for the build tools and tests.
 
@@ -35,7 +35,7 @@ JavaScript maps the Windows executable and DLLs into guest memory. For a 32-bit 
 
 The build embeds two Pulmu modules in `process.wasm`. The execution module contains the x86 decoder, [Tier 0 interpreter](pulmu/tier0/README.md), dispatcher and memory adapter. The compiler translates guest code to Wasm. All tiers use the same calling convention and CPU frame in shared Memory64, so a thread can change tiers at a block boundary.
 
-[Baseline JIT workers](pulmu/tier1/README.md) compile frequently visited blocks while the interpreter runs. [Tier 2](pulmu/tier2/README.md) uses observed transfers and baseline analysis to optimize hot paths. The build also produces [Tier 3 packs](pulmu/tier3/README.md) for bundled DLLs. Before reusing a translation, the runtime checks the whole instruction window against the bytes mapped in the process.
+[Baseline JIT workers](pulmu/tier1/README.md) compile frequently visited blocks while the interpreter runs. [Tier 3](pulmu/tier3/README.md) uses observed transfers and baseline analysis to optimize hot paths. The build also produces [Tier 4 packs](pulmu/tier4/README.md) for bundled DLLs. Before reusing a translation, the runtime checks the whole instruction window against the bytes mapped in the process.
 
 Wine's NTDLL heap and virtual memory routines run inside `process.wasm`. A separate worker runs `process-server.wasm` to manage processes, handles and waits. JavaScript connects these workers to the browser's storage, networking, input and graphics APIs.
 

@@ -118,7 +118,7 @@ pub fn watch_guard(
 fn arm_prefix(base : UInt64, pc : UInt64, watch : PrefixWatch) -> Unit {
   guard pages.get(base) is Some(page) &&
     page.entries.get(pc) is Some(e) &&
-    e.tier == 2 else {
+    e.tier == 3 else {
     return
   }
   e.prefix = Some(watch)
@@ -133,7 +133,7 @@ fn arm_prefix(base : UInt64, pc : UInt64, watch : PrefixWatch) -> Unit {
 pub fn prefix_exit(base : UInt64, pc : UInt64, peer : UInt64) -> Bool {
   pages.get(base) is Some(page) &&
   page.entries.get(pc) is Some(e) &&
-  e.tier == 2 &&
+  e.tier == 3 &&
   e.prefix is Some(_) &&
   e.samples_left == 0 &&
   e.stable == Some(peer)

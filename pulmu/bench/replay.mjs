@@ -34,13 +34,13 @@ function ahead(module, part, roots, wide, maximum) {
       const batch = Array.from(pending).slice(0,64);
       compiler.load(source,base,wide);
       const bytes = compiler.compile(batch,maximum,
-        {tier:3,shared:VERSIONED_LOCKS,paged:true,relocate:true,deopt:true});
+        {tier:4,shared:VERSIONED_LOCKS,paged:true,relocate:true,deopt:true});
       check(bytes?.length,"No AOT code for "+hex(batch[0]));
       const starts = compiler.blocks().map(pc => Number(pc-base));
       const before = pending.size;
       for (const pc of compiler.blocks()) pending.delete(pc);
       check(pending.size < before,"Missing AOT root "+hex(batch[0]));
-      artifacts.push({module:new WebAssembly.Module(bytes),tier:3,starts,deopt:true,cache:"aot"});
+      artifacts.push({module:new WebAssembly.Module(bytes),tier:4,starts,deopt:true,cache:"aot"});
     }
     prepared.set(base,{source,artifacts});
   }
@@ -62,8 +62,8 @@ function workerSetup(module, promote, after, trace) {
   const optimize = createPulmuOptimizer(module);
   function submit(request, receive) {
     const result = optimize(trace ? {...request,measure:true} : request);
-    if (request.tier === "tier2") ++counters.requests;
-    if (result.tier === 2) {
+    if (request.tier === "tier3") ++counters.requests;
+    if (result.tier === 3) {
       counters.bytes += result.wasmBytes;
       if (trace) {
         counters.paths += result.metrics.integerPaths ?? 0;
@@ -97,17 +97,17 @@ export function bind(module, part, wide, id, desc, trace, mode="checked", observ
   let installMs = 0, installed = 0, compiled = 0, emittedBytes = 0, pathInstallMs = 0;
   const cpu = tier === -1 ? new ReferenceCpu(config) : new PagedCpu(module,{
     ...config, tier, trace, deopt:true,
-    ...(observed && (tier === 1 || tier === 2) && {follow:"observed",warmup:2}),
-    pages:tier === 3 ? ahead(module,part,desc.roots,wide,config.maximum) : prepared,
+    ...(observed && (tier === 1 || tier === 3) && {follow:"observed",warmup:2}),
+    pages:tier === 4 ? ahead(module,part,desc.roots,wide,config.maximum) : prepared,
     ...worker?.options,
     onInstall:({tier:actual,ms}) => {
       installMs+=ms;
-      if (prepared && actual===2) pathInstallMs+=ms;
+      if (prepared && actual===3) pathInstallMs+=ms;
       if (actual === tier) ++installed;
-      if (worker && actual === 2) ++worker.counters.installed;
+      if (worker && actual === 3) ++worker.counters.installed;
     },
     onCompile:({pc,size}) => {
-      if (tier === 3) throw Error("Dynamic compilation in AOT replay at "+hex(pc));
+      if (tier === 4) throw Error("Dynamic compilation in AOT replay at "+hex(pc));
       ++compiled;
       emittedBytes += size;
     },
@@ -211,17 +211,17 @@ export function bind(module, part, wide, id, desc, trace, mode="checked", observ
   }
   const initial = prepared && trace ? {...cpu.counters(),...transfers()} : {};
   function metrics() {
-    const {calls,retired,tier2Retired,precompiledRetired,repairs,shortBudget,misses} = cpu.counters();
+    const {calls,retired,tier3Retired,tier4Retired,repairs,shortBudget,misses} = cpu.counters();
     if (prepared) {
       const {inputs,outputs} = transfers();
       return {mode:id.name,calls:Number(calls-initial.calls),jit:Number(retired-initial.retired),
-        tier2:Number(tier2Retired-initial.tier2Retired),repairs:Number(repairs-initial.repairs),
+        tier3:Number(tier3Retired-initial.tier3Retired),repairs:Number(repairs-initial.repairs),
         shortBudget:Number(shortBudget-initial.shortBudget),misses:Number(misses-initial.misses),
         inputs:inputs-initial.inputs,outputs:outputs-initial.outputs,pathInstallMs};
     }
     return {...(worker && {mode:id.name,worker:{...worker.counters}}),
-      installed, compiled, emittedBytes, calls:Number(calls), jit:Number(retired), tier2:Number(tier2Retired),
-      aot:Number(precompiledRetired), repairs:Number(repairs)};
+      installed, compiled, emittedBytes, calls:Number(calls), jit:Number(retired), tier3:Number(tier3Retired),
+      aot:Number(tier4Retired), repairs:Number(repairs)};
   }
   function traffic() {
     lookups.read=lookups.write=lookups.fetch=lookups.walks=0;
@@ -445,12 +445,12 @@ function compareEntry(module,other,results,options) {
     // Warm both worker caches with identical Tier 1 requests. Only
     // the original baselines are installed or used to collect votes.
     return request=>{
-      const job=request.tier==="tier2"?{...request,measure:true}:request;
+      const job=request.tier==="tier3"?{...request,measure:true}:request;
       const a=original(job), b=candidate(job);
-      if (job.tier!=="tier2" || !a.module) return a;
+      if (job.tier!=="tier3" || !a.module) return a;
       check(b.module && b.starts.length===1 && a.starts.length===1 &&
         a.starts[0]===b.starts[0] && shape(a).equals(shape(b)),
-        "Tier 2 comparison changed the selected path");
+        "Tier 3 comparison changed the selected path");
       results.set(part,{changed:!Buffer.from(a.wasm).equals(b.wasm),
         original:describe(a),candidate:describe(b)});
       return {...a,candidate:b};
@@ -459,18 +459,18 @@ function compareEntry(module,other,results,options) {
 }
 
 export function replay(module, sample, {
-  rounds=9, edges=true, transfers=false, memory="checked", observed=false, checkpoints=false, promoteAfter, callLoop, earlier, hotPath=false, loopRepeats=0, compareTier2, foldRegion=false, pruneStores=false,
+  rounds=9, edges=true, transfers=false, memory="checked", observed=false, checkpoints=false, promoteAfter, callLoop, earlier, hotPath=false, loopRepeats=0, compareTier3, foldRegion=false, pruneStores=false,
 }={}) {
   check(Number.isSafeInteger(rounds) && rounds >= 0 && rounds <= 10000,"Invalid timing rounds");
   check(["checked","shared","exclusive"].includes(memory),"Invalid replay memory policy");
   check(Number.isSafeInteger(loopRepeats) && loopRepeats>=0 && loopRepeats<=10000 &&
     (!loopRepeats || ((callLoop || hotPath) && rounds)),"Loop repeats need a prepared call loop or path and timing rounds");
   check(!hotPath || (!callLoop && promoteAfter===undefined),"Choose one private path or worker policy");
-  check(!(foldRegion || pruneStores) || compareTier2,"Region comparison requires a candidate");
-  check(!compareTier2 || hotPath || callLoop,"Compiler comparison requires a private path");
+  check(!(foldRegion || pruneStores) || compareTier3,"Region comparison requires a candidate");
+  check(!compareTier3 || hotPath || callLoop,"Compiler comparison requires a private path");
   const results=new Map();
-  const compare=compareTier2 && compareEntry(module,compareTier2,results,{foldRegion,pruneStores});
-  const ids = [0,1,2,3];
+  const compare=compareTier3 && compareEntry(module,compareTier3,results,{foldRegion,pruneStores});
+  const ids = [0,1,3,4];
   if (promoteAfter !== undefined) {
     check(Number.isSafeInteger(promoteAfter) && promoteAfter > 0 && promoteAfter <= 0x7fffffff,
       "Invalid promotion threshold");

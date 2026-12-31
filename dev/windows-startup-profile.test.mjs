@@ -59,8 +59,8 @@ test("private profiling separates Pulmu installations, service returns and waits
   const dest=join(folder,"profile");
   await instrumentWorkers(folder,dest);
   const worker=await readFile(join(dest,"execute-runtime","process-worker.js"),"utf8");
-  const start=worker.indexOf("const profile=(");
-  const end=worker.indexOf("const timing={ profile,",start);
+  const end=worker.indexOf("const timing={ profile,");
+  const start=worker.lastIndexOf("const profile=(",end);
   assert.ok(start>=0 && end>start);
   const events=[];
   const collector=new Function("data","totalActive","console",
@@ -76,7 +76,7 @@ test("private profiling separates Pulmu installations, service returns and waits
     run() {
       this.options.onInstall({tier:1,starts:[0,16],ms:1.25});
       this.options.onInstall({tier:1,starts:[8],ms:0});
-      this.options.onInstall({tier:3,starts:[4],ms:2});
+      this.options.onInstall({tier:4,starts:[4],ms:2});
       return 1n;
     }
   }
@@ -96,7 +96,7 @@ test("private profiling separates Pulmu installations, service returns and waits
   assert.deepEqual(events.at(-2).services,{HEAP_ALLOC:1});
   assert.deepEqual(events.at(-1).services,{});
   assert.deepEqual(events.at(-2).installs,{
-    1:{pages:2,entries:3,ms:1.25},3:{pages:1,entries:1,ms:2},
+    1:{pages:2,entries:3,ms:1.25},4:{pages:1,entries:1,ms:2},
   });
   assert.equal(events.at(-2).installed,3);
   assert.equal(events.at(-2).installMs,3.25);

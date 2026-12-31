@@ -144,7 +144,7 @@ export function appServer(runtime,{inputs,manifest},overrides,study) {
   }
   if (overrides) for (const [name,bytes] of overrides) setAsset(name,bytes);
   for (const [name,bytes] of study??[]) {
-    if (!/^pulmu-study-(profile|tier[12])(-\d+)?\.bin$/.test(name) || !Buffer.isBuffer(bytes))
+    if (!/^pulmu-study-(profile|tier[13])(-\d+)?\.bin$/.test(name) || !Buffer.isBuffer(bytes))
       throw Error("Invalid study asset");
     routes.set("assets/"+name,bytes);
   }
@@ -188,12 +188,12 @@ if (import.meta.main) {
     open:{type:"string"},
   });
   if (values.help) {
-    console.log("pnpm dev:apps [--open file|sumatra|bandizip|bandiview|blender|render|convert] [--runtime PATH] [--no-tier2] [--trace-pulmu] [--port NUMBER] [--rebuild]\n"+
+    console.log("pnpm dev:apps [--open file|sumatra|bandizip|bandiview|blender|render|convert] [--runtime PATH] [--no-tier3] [--trace-pulmu] [--port NUMBER] [--rebuild]\n"+
       "Override a detected program using --sumatra EXE, --bandizip EXE, --bandiview EXE, --blender EXE.");
   } else {
     const port=windowsTestPort(values.port);
     const data=await appInputs(values);
-    data.manifest.tier2=values.tier2;
+    data.manifest.tier3=values.tier3;
     data.manifest.icons=await windowsShellIcons();
     const runtime=windowsTestRuntime(values);
     if (!existsSync(join(runtime,page))) throw Error("Missing app test page. Build the runtime with --with-tests.");

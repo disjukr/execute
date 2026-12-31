@@ -84,7 +84,7 @@ test("repeated starts retain one observation per browser and recheck every HUD a
 
 test("startup squares use one game and build, verified inputs and round-local differences",()=>{
   const reference=JSON.parse(readFileSync(new URL("./fixtures/trackmania-a01.json",import.meta.url)));
-  const modes=["worker","promote","reuse-profile","reuse-tier1","reuse-tier2"];
+  const modes=["worker","promote","reuse-profile","reuse-tier1","reuse-tier3"];
   const rows=Array.from({length:25},(_,i)=>{
     const round=Math.floor(i/5),k=(round+[0,1,4,2,3][i%5])%5;
     const mode=modes[k],report=fixture(mode,200+round*7-k);
@@ -314,10 +314,10 @@ test("startup comparisons reject training, changing seeds and switched instrumen
     r.engine.studySha256="7".repeat(64);
     return r;
   }
-  const a=run("reuse-profile",125), b=run("reuse-tier2",120);
+  const a=run("reuse-profile",125), b=run("reuse-tier3",120);
   assert.equal(compareTrackMania([a,b]).engines[0].seed,a.engine.seed);
   assert.throws(()=>compareTrackMania([a,run("learn",100)]),/training/);
-  const next=run("reuse-tier2",118);
+  const next=run("reuse-tier3",118);
   next.engine.studySha256="9".repeat(64);
   assert.throws(()=>compareTrackMania([a,b,next,run("reuse-profile",129)]),/stable builds/);
   b.engine.seed="6".repeat(64);

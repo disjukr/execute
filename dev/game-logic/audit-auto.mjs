@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import {sameState} from "../../pulmu/bench/replay.mjs";
 import {benchCycles,directMemory} from "../../pulmu/bench/cycle.mjs";
 import {calculation} from "../../pulmu/bench/calculation.mjs";
-import {pulmuCyclePasses} from "../../pulmu/tier2/specialize/function-options.mjs";
+import {pulmuCyclePasses} from "../../pulmu/tier3/specialize/function-options.mjs";
 import {recordedLoop} from "../../pulmu/bench/call-loop.mjs";
 import {probeSlots} from "../../pulmu/bench/slots.mjs";
 import {a01Loops} from "./a01-cases.mjs";
@@ -23,7 +23,7 @@ const checkpoints=process.argv.includes("--checkpoints");
 const slots=process.argv.includes("--slots");
 const prefix="build/a01-auto-"+mode;
 function inspect({part,windows,other}){
-  const [body]=other.variants.find(v=>v.name==="tier2").bindings;
+  const [body]=other.variants.find(v=>v.name==="tier3").bindings;
   const mem=directMemory(module,part,false,mode);
   const e=new WebAssembly.Instance(body.module,{env:mem.env}).exports;
   const reasons=["control","split","mapping","overlap","conversion","magnitude","path","budget","generation","epoch"];
@@ -52,33 +52,33 @@ for(const {name,id,lengths,owner,control=name} of a01Loops){
   const counts=benchCycles(module,JSON.parse(input),{...common,inspect,countPasses:true,rounds:0,warmup:0,repeats:1});
   const passes={};
   console.log(name,counts.inspection);
-  assert.equal(counts.inspection[1].q,counts.timings.find(t=>t.mode==="candidateTier2").trips.warm);
+  assert.equal(counts.inspection[1].q,counts.timings.find(t=>t.mode==="candidateTier3").trips.warm);
   if(matrix)for(const pass of pulmuCyclePasses){
     const r=benchCycles(module,JSON.parse(input),{groups,lengths,mode,limit:128,compare:module,
       fpFunctions:"count-"+pass,rounds:0,warmup:0,repeats:1});
-    const {bytes,sha256,floatLeaves,leafExits,leafChecks}=r.candidate.tier2;
-    passes[pass]={bytes,sha256,floatLeaves,leafExits,leafChecks,trips:r.timings.find(t=>t.mode==="candidateTier2").trips};
+    const {bytes,sha256,floatLeaves,leafExits,leafChecks}=r.candidate.tier3;
+    passes[pass]={bytes,sha256,floatLeaves,leafExits,leafChecks,trips:r.timings.find(t=>t.mode==="candidateTier3").trips};
     console.log(name,pass,bytes,leafExits,passes[pass].trips);
   }
-  const timed=benchCycles(module,JSON.parse(input),{...common,probe:slots?probeSlots:undefined,save:({candidateTier2})=>{
-    if(candidateTier2)writeFileSync(prefix+"-"+name+".wasm",candidateTier2);
+  const timed=benchCycles(module,JSON.parse(input),{...common,probe:slots?probeSlots:undefined,save:({candidateTier3})=>{
+    if(candidateTier3)writeFileSync(prefix+"-"+name+".wasm",candidateTier3);
   },...timing});
   assert.equal(timed.fixed.sha256,timed.candidate.fixed.sha256);
-  assert.equal(timed.candidate.tier2.sha256,sha(readFileSync(prefix+"-"+name+".wasm")));
+  assert.equal(timed.candidate.tier3.sha256,sha(readFileSync(prefix+"-"+name+".wasm")));
   assert.deepEqual(timed.tier1.map(x=>x.sha256),timed.candidate.tier1.map(x=>x.sha256));
   if(slots) {
     const actual=mode=>timed.slots.find(s=>s.mode===mode);
     assert.deepEqual(actual("candidateTier1"),{...actual("tier1"),mode:"candidateTier1"});
     assert.deepEqual(actual("candidateFixed"),{...actual("fixed"),mode:"candidateFixed"});
-    assert(actual("candidateTier2")?.loads && actual("candidateTier2").stores);
+    assert(actual("candidateTier3")?.loads && actual("candidateTier3").stores);
   }
   if(checkpoints){
     assert.equal(counts.cuts,timed.instructions);
     assert.equal(timed.cuts,timed.instructions);
     console.log(name,"verified instruction boundaries in both images",timed.cuts);
   }
-  const {ratio:{median,mad},dispatchedRatio}=timed.gap.candidate.tier2;
-  console.log(name,"paired T2 auto / direct",median.toFixed(3),"MAD",mad.toFixed(3),
+  const {ratio:{median,mad},dispatchedRatio}=timed.gap.candidate.tier3;
+  console.log(name,"paired T3 auto / direct",median.toFixed(3),"MAD",mad.toFixed(3),
     "dispatch",dispatchedRatio.median.toFixed(3),"MAD",dispatchedRatio.mad.toFixed(3));
   output.rows.push({name,control,input:sha(input),counts,timed,passes});
   console.log(timed.timings.map(t=>t.mode+" "+t.median.toFixed(1)).join(" "));

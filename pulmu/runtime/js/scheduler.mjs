@@ -25,7 +25,7 @@ export function pulmuGuestLoad(processes) {
 function pulmuPriority({reason, tier}) {
   if (reason === "hot") return 0;
   if (reason === "startup") return 1;
-  return tier === "tier2" ? 3 : 2;
+  return tier === "tier3" ? 3 : 2;
 }
 
 // A profitable translation can move at most half a priority class.

@@ -18,14 +18,14 @@ export function prepare({image,source,tier}) {
   equal(sections.length,1,"Expected one embedded Pulmu compiler");
   const cpuCompiler=new WebAssembly.Module(sections[0]);
   // Force the same initial threshold on both sides. The normal adapter
-  // increases it with each baseline request, which a direct Tier 2 run
+  // increases it with each baseline request, which a direct Tier 3 run
   // never makes. Only change this benchmark's in-memory copy.
   if (tier===0) {
     const mode="longMode: !compat, tier: 1,";
     equal(source.split(mode).length,2,"Unknown Pulmu adapter");
     source=source.replace(mode,"longMode: !compat, tier: 0,");
   } else if (tier!==undefined) {
-    check(tier===1 || tier===2);
+    check(tier===1 || tier===3);
     const mode="longMode: !compat, tier: 1,", warm="warmup, follow:";
     for (const marker of [mode,warm]) equal(source.split(marker).length,2,"Unknown Pulmu adapter");
     source=source.replace(mode,"longMode: !compat, tier: "+tier+",").replace(warm,"warmup: 48, follow:");
@@ -80,7 +80,7 @@ export async function launch({module,cpuCompiler,run,create,tier=1},file,librari
   check(charged>0 && slices.length);
   if (detail) {
     check(stats);
-    // A fixed Tier 2 policy still repairs persistent split operands and
+    // A fixed Tier 3 policy still repairs persistent split operands and
     // failed guards with a local baseline. Charge those entries separately
     // and reject any unrelated baseline, including one with zero retirements.
     const repairs=stats.entries.filter(e=>e.cache==="repair");
@@ -90,23 +90,23 @@ export async function launch({module,cpuCompiler,run,create,tier=1},file,librari
       check(repairs.every(e=>e.tier==="tier1"),"Unexpected repair tier");
     }
     // The engine handles INT3 with a Tier 1 builtin and verified service
-    // thunks with a Tier 3 builtin. Neither is generated benchmark code.
+    // thunks with a Tier 4 builtin. Neither is generated benchmark code.
     const thunks=stats.entries.filter(e=>e.cache==="host");
-    check(thunks.every(e=>e.tier==="tier1" || e.tier==="aot"),"Unexpected host tier");
+    check(thunks.every(e=>e.tier==="tier1" || e.tier==="tier4"),"Unexpected host tier");
     const hostRetired=thunks.reduce((n,e)=>n+e.retired,0n);
     const hostEntries=thunks.reduce((n,e)=>n+e.calls,0n);
-    const serviceRetired=thunks.reduce((n,e)=>e.tier==="aot" ? n+e.retired : n,0n);
-    equal(stats.precompiledRetired,serviceRetired,"Unexpected DLL pack");
+    const serviceRetired=thunks.reduce((n,e)=>e.tier==="tier4" ? n+e.retired : n,0n);
+    equal(stats.tier4Retired,serviceRetired,"Unexpected DLL pack");
     const jitRetired=stats.retired-hostRetired;
     if (!broker?.pages?.promotions) {
-      equal(stats.tier2Retired,tier===2 ? jitRetired-repairRetired : 0n,
-        "Tier 2 retirement differs from JIT retirement excluding repairs");
+      equal(stats.tier3Retired,tier===3 ? jitRetired-repairRetired : 0n,
+        "Tier 3 retirement differs from JIT retirement excluding repairs");
       check(stats.entries.every(e=>e.tier==="tier"+tier || e.cache==="host" ||
-        (tier===2 && e.cache==="repair")),"Unexpected translation tier");
+        (tier===3 && e.cache==="repair")),"Unexpected translation tier");
     }
     const retired=Number(jitRetired);
     return {charged,modules:stats.installed,calls:Number(stats.calls-hostEntries),retired,baseline:stats.baseline,
-      repairRetired:Number(repairRetired),tier2Retired:Number(stats.tier2Retired),misses:Number(stats.misses),repairs:Number(stats.repairs),
+      repairRetired:Number(repairRetired),tier3Retired:Number(stats.tier3Retired),misses:Number(stats.misses),repairs:Number(stats.repairs),
       transfers:stats.transfers,trials:stats.entries.filter(e=>e.trial).map(e=>({rva:e.rva,...e.trial})),
       hostCalls:Number(stats.builtinCalls),hostRetired:Number(hostRetired),outsideJit:charged-retired};
   }

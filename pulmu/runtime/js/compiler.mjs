@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { pulmuCallPolicies, pulmuFunctionBits } from "../../tier2/specialize/function-options.mjs";
+import { pulmuCallPolicies, pulmuFunctionBits } from "../../tier3/specialize/function-options.mjs";
 
 // The sharing mode is part of the page cache key. 0 and 1 are private
 // and word-locked pages. Versioned pages use an aligned i64 per stripe.
@@ -40,6 +40,7 @@ export class Compiler {
 
   constructor(module, {readProfile, epochAddress = 0n, tagOffset = 0} = {}) {
     this.#vm = new WebAssembly.Instance(module).exports;
+    if (this.#vm.tierSchema?.() !== 2) throw Error("Incompatible Pulmu compiler tier schema");
     this.#vm.traceX87?.();
     this.#profiles = !!readProfile;
     if (readProfile) {
@@ -165,7 +166,7 @@ export class Compiler {
 
   // Load the origin last. Its base is the relocation anchor for all
   // emitted code, including calls made through a different page.
-  compileRegion(bytes, windows, edges, entries, maximum, { shared, longMode, atomicEpoch, tier = 2, installed, advice, weights, callLoop, hotPath, pairCount, foldRegion, pruneStores, arrayWalks, extendExit, frameCells, floatArms, loopBodies, fpFunctions, byteFills, passBudget, countPasses, directCalls, callPrefix, callRoots, callChain, indirectCall, inlineHeat }) {
+  compileRegion(bytes, windows, edges, entries, maximum, { shared, longMode, atomicEpoch, tier = 3, installed, advice, weights, callLoop, hotPath, pairCount, foldRegion, pruneStores, arrayWalks, extendExit, frameCells, floatArms, loopBodies, fpFunctions, byteFills, passBudget, countPasses, directCalls, callPrefix, callRoots, callChain, indirectCall, inlineHeat }) {
     const vm = this.#vm;
     let end = bytes.length;
     try {
@@ -176,7 +177,7 @@ export class Compiler {
         end -= length;
       }
       for (let i = 0; i < edges.length; i += 2) vm.regionJump(edges[i], edges[i+1]);
-      const regionProfile = tier === 2 && advice instanceof Uint32Array && weights instanceof BigUint64Array &&
+      const regionProfile = tier === 3 && advice instanceof Uint32Array && weights instanceof BigUint64Array &&
         advice.length === weights.length && advice.length <= 128 ? {advice,weights} : undefined;
       return this.compile(entries, maximum, { tier, shared, paged: true, relocate: true, deopt: true,
         installed, weights:inlineHeat, advice:tier === 1 ? advice : false, regionProfile, callLoop, hotPath, pairCount, foldRegion, pruneStores, arrayWalks, extendExit, frameCells, floatArms, loopBodies, fpFunctions, byteFills, passBudget, countPasses, directCalls, callPrefix, callRoots, callChain, indirectCall });
@@ -190,11 +191,12 @@ export class Compiler {
     bindTemplates = false, planRegion = false, splitRepair = false, callLoop = false, hotPath = false, pairCount = 0,
     foldRegion = false, pruneStores = false, arrayWalks = false, extendExit = false, frameCells = false, floatArms = false, loopBodies = false, fpFunctions = false, byteFills = false, passBudget = 0, countPasses = false, directCalls = false, callPrefix = false, callRoots = 1, callChain = false, indirectCall = false } = {}) {
     const vm = this.#vm;
+    if (tier !== 1 && tier !== 3 && tier !== 4) throw RangeError("Unknown Pulmu compilation tier");
     if (hints) for (const hint of hints) vm.applyBaselineHint(hint);
     if (weights && vm.applyWeight) for (const weight of weights) vm.applyWeight(weight);
     if (vm.applyAdvice) {
       if (tier === 1 && (advice === true || advice === "returns")) vm.applyAdvice(0);
-      else if (tier === 2 && advice instanceof Uint32Array && advice.length <= 128)
+      else if (tier === 3 && advice instanceof Uint32Array && advice.length <= 128)
         for (const word of advice) vm.applyAdvice(word);
     }
     if (installed) for (const pc of installed) vm.installed(pc);
@@ -204,26 +206,26 @@ export class Compiler {
         vm.applyRegionProfile(regionProfile.advice[i], regionProfile.weights[i]);
     }
     if (follow === "observed" && this.#profiles)
-      vm.observeBranches(Number(across && paged && tier <= 2), Number(regroup));
+      vm.observeBranches(Number(across && paged && tier <= 3), Number(regroup));
     // Bits 3..9 count initial owner labels ahead of a borrowed suffix.
     // Only explicit comparisons request the passes in bits 10..31.
     const passes = (foldRegion === true ? 1024 : 0) |
       (pruneStores === true ? 2048 : 0) | (arrayWalks === true ? 4096 : 0) |
       (extendExit === true ? 8192 : 0) | (frameCells === true ? 16384 : 0) |
       (floatArms === true ? 32768 : 0) | (frameCells === "transient" ? 65536 : 0) |
-      (tier === 2 ? loopBodyFlags(loopBodies) << 17 : 0) |
-      (tier === 2 ? pulmuFunctionBits(fpFunctions,hotPath,callLoop,!hotPath && !callLoop) << 24 : 0);
+      (tier === 3 ? loopBodyFlags(loopBodies) << 17 : 0) |
+      (tier === 3 ? pulmuFunctionBits(fpFunctions,hotPath,callLoop,!hotPath && !callLoop) << 24 : 0);
     const initial = hotPath && Number.isInteger(pairCount) && pairCount >= 2 &&
       pairCount < entries.length && pairCount < 128 ? pairCount : 0;
     const transfer = directCalls===false ? 0 : pulmuCallPolicies.indexOf(directCalls)+1;
     if (!transfer && directCalls!==false) throw Error("Unknown direct call policy");
     const pair=indirectCall==="pair";
-    if (indirectCall && (tier!==2 || callPrefix || callChain || callRoots!==1 ||
+    if (indirectCall && (tier!==3 || callPrefix || callChain || callRoots!==1 ||
         (pair?entries.length!==3 || directCalls!=="return":
           indirectCall!==true || entries.length!==2 ||
           !["dispatch","call","return","values","live","adaptive"].includes(directCalls))))
       throw Error("Invalid predicted indirect call");
-    if (callChain && (callChain!==true || tier!==2 || callPrefix || callRoots!==1 ||
+    if (callChain && (callChain!==true || tier!==3 || callPrefix || callRoots!==1 ||
         entries.length<3 || entries.length>5 || !["dispatch","return","live"].includes(directCalls)))
       throw Error("Invalid two-level direct call");
     if (callRoots!==1 && (!transfer || !callPrefix || !Number.isInteger(callRoots) ||
@@ -231,12 +233,12 @@ export class Compiler {
     const size = vm.compile(Number(!!follow), maximum, tier, Number(shared), Number(paged), Number(relocate),
       Number(deopt), Number(privateMemory), Number(bindTemplates), Number(planRegion), Number(splitRepair),
       Number(!!callLoop) | (hotPath ? 2 : 0) | (tier === 1 && advice === "returns" ? 4 : 0) | initial << 3 | passes,
-      Number(byteFills === true) | (tier === 2 ? passBudget << 1 : 0) |
-      (countPasses && (tier === 1 ? !!advice : tier === 2 && (passBudget || transfer)) ? 16 : 0) |
+      Number(byteFills === true) | (tier === 3 ? passBudget << 1 : 0) |
+      (countPasses && (tier === 1 ? !!advice : tier === 3 && (passBudget || transfer)) ? 16 : 0) |
       // Keep bit 8 and the next two bits for the prefix and root count.
       (callChain ? 65536 : 0) | (indirectCall ? 131072 : 0) | (pair ? 262144 : 0) |
-      (tier === 2 ? ((transfer & 7) << 5) | ((transfer >> 3) << 11) : 0) |
-      (tier === 2 && transfer && callPrefix ? 256 | ((callRoots - 1) << 9) : 0));
+      (tier === 3 ? ((transfer & 7) << 5) | ((transfer >> 3) << 11) : 0) |
+      (tier === 3 && transfer && callPrefix ? 256 | ((callRoots - 1) << 9) : 0));
     if (planRegion && size === 0 && vm.blockCount()) return { planned:true };
     // Only a live Tier 1 caller can opt in to a batch of private
     // bindings. A zero-length body refers to an existing instance.

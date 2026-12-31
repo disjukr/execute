@@ -13,7 +13,7 @@ function asset(runtime,name) {
 // Leave page sharing active without exposing any bundled code. Each
 // override is private to this launch, including when serving a live build.
 export function tier1Assets(runtime,manifest,overrides,{tier0=false,"tier1-mode":mode}={}) {
-  if (manifest.tier2) throw Error("Choose "+(tier0?"--tier0":"--tier1")+" or --tier2.");
+  if (manifest.tier3) throw Error("Choose "+(tier0?"--tier0":"--tier1")+" or --tier3.");
   const assets=new Map(overrides);
   const read=name=>(assets.get(name)??asset(runtime,name)).toString();
   function replace(source,from,to) {
@@ -39,7 +39,7 @@ export function tier1Assets(runtime,manifest,overrides,{tier0=false,"tier1-mode"
   }
   assets.set("server-worker.js",Buffer.from(server+
     "\nObject.assign(pulmuManifest,{files:[],images:{},pages:{}});\n"));
-  manifest.tier2=false;
+  manifest.tier3=false;
   return assets;
 }
 
@@ -82,7 +82,7 @@ export function liveCpuAssets(runtime,compile=buildPulmuCompiler,log=console.log
   if (changed || end!==source.length) {
     // Old DLL code could contain precisely the bug under test. Remove
     // its page routes before the classic worker handles the first launch.
-    // The process digest already separates the persistent tier-2 cache.
+    // The process digest already separates the persistent tier-3 cache.
     if (!server.includes("const pulmuManifest = ")) throw Error("Missing Pulmu page manifest.");
     assets.set("server-worker.js",Buffer.concat([source.subarray(0,end),disabled]));
     log("Live Pulmu CPU · using JIT for DLLs in this session");

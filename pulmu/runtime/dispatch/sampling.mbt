@@ -33,15 +33,15 @@ fn nanoseconds(elapsed : Double) -> UInt64 {
 }
 
 ///|
-/// Slots 0..3 count bodies per tier, 4..19 transitions, 20 the
+/// Slots 0..4 count bodies per tier, 5..29 transitions, 30 the
 /// clock. Store (samples, ns) for each, then retired work per tier
 /// and the number of bodies eligible to be sampled.
 fn DispatchTimer::begin(self : DispatchTimer, tier : Int32) -> Double {
   let totals = self.totals
-  totals[46 + tier] += 1UL
+  totals[67 + tier] += 1UL
   if self.previous >= 0 {
     let elapsed = sample_time() - self.ended
-    let at = 8 + 2 * (4 * self.previous + tier)
+    let at = 10 + 2 * (5 * self.previous + tier)
     totals[at] += 1UL
     totals[at + 1] += nanoseconds(elapsed)
     self.previous = -1
@@ -54,8 +54,8 @@ fn DispatchTimer::begin(self : DispatchTimer, tier : Int32) -> Double {
   self.left = 257 + (self.seed >> 23).reinterpret_as_int()
   let first = sample_time()
   let start = sample_time()
-  totals[40] += 1UL
-  totals[41] += nanoseconds(start - first)
+  totals[60] += 1UL
+  totals[61] += nanoseconds(start - first)
   sample_time()
 }
 
@@ -71,7 +71,7 @@ fn DispatchTimer::finish(
   let ns = nanoseconds(ended - start)
   self.totals[tier * 2] += 1UL
   self.totals[tier * 2 + 1] += ns
-  self.totals[42 + tier] += n
+  self.totals[62 + tier] += n
   if sample is Some(s) {
     s[5] += 1UL
     s[6] += ns

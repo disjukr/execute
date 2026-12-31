@@ -44,14 +44,14 @@ for(const mode of modes)for(const {name,control=name} of cases) {
     const loop=report.rows?.find(r=>r.name===name);
     const call=report.entries?.find(r=>r.name===name);
     if(!loop && !call)continue;
-    const image=loop?.timed.candidate.tier2??call.results.find(r=>r.name==="groupAdaptive");
+    const image=loop?.timed.candidate.tier3??call.results.find(r=>r.name==="groupAdaptive");
     const {timings,gap,trips}=loop?.timed??call;
-    const identity=loop?[loop.input,gap.sha256,image.sha256,trips,loop.timed.tier2.sha256,
+    const identity=loop?[loop.input,gap.sha256,image.sha256,trips,loop.timed.tier3.sha256,
       ...loop.timed.tier1.map(t=>t.sha256)]:[call.sha256,call.control.hash,image.hash,trips];
     assert(identity.every(Boolean),"Missing A01 recording or module identity");
     if(runs.length)assert.deepEqual(identity,runs[0].identity,"A01 input, control or JIT image changed");
-    const key=loop?"candidateTier2":"groupAdaptivePrepared";
-    const total=loop?"candidateTier2Dispatch":"groupAdaptive";
+    const key=loop?"candidateTier3":"groupAdaptivePrepared";
+    const total=loop?"candidateTier3Dispatch":"groupAdaptive";
     const samples=id=>{
       const xs=timings.find(t=>t.mode===id).ns;
       assert.equal(xs.length,timing.rounds);
@@ -61,7 +61,7 @@ for(const mode of modes)for(const {name,control=name} of cases) {
     const direct=samples(control),body=samples(key),dispatch=samples(total);
     const paired=xs=>summary(xs.map((x,i)=>x/direct[i])).median;
     const within=xs=>xs.filter((x,i)=>x<=direct[i]*1.5).length;
-    const reference=loop?Object.fromEntries(["tier1","tier1Dispatch","tier2","tier2Dispatch"]
+    const reference=loop?Object.fromEntries(["tier1","tier1Dispatch","tier3","tier3Dispatch"]
       .map(id=>[id,summary(samples(id)).median])):{};
     runs.push({identity,...reference,direct:summary(direct).median,body:summary(body).median,
       dispatch:summary(dispatch).median,bodyRatio:paired(body),totalRatio:paired(dispatch),
@@ -75,7 +75,7 @@ for(const mode of modes)for(const {name,control=name} of cases) {
     totalRatios:runs.map(r=>r.totalRatio.toFixed(3)).join(" / "),
     bodyWithin1_5:hits("bodyHits"),dispatchWithin1_5:hits("totalHits")});
   if(runs[0].tier1)baseline.push({mode,name,tier1:median("tier1",1),tier1Dispatch:median("tier1Dispatch",1),
-    tier2:median("tier2",1),tier2Dispatch:median("tier2Dispatch",1),autoDispatch:median("dispatch",1)});
+    tier3:median("tier3",1),tier3Dispatch:median("tier3Dispatch",1),autoDispatch:median("dispatch",1)});
 }
 console.table(rows);
 console.table(baseline);
@@ -89,8 +89,8 @@ for(const {mode,rows} of reports)for(const {name,timed} of rows??[]) {
     const {loads,stores}=timed.slots.find(s=>s.mode===key);
     return loads+" / "+stores;
   };
-  frames.push({mode,name,trips:timed.trips,tier1:counts("tier1"),tier2:counts("tier2"),
-    auto:counts("candidateTier2")});
+  frames.push({mode,name,trips:timed.trips,tier1:counts("tier1"),tier3:counts("tier3"),
+    auto:counts("candidateTier3")});
 }
 if(frames.length) {
   console.log("Replayed frame slot reads / writes");

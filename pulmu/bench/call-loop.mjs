@@ -4,7 +4,7 @@ import {createPulmuOptimizer} from "../runtime/js/optimize.mjs";
 import {fetchWindow} from "./interval.mjs";
 import {pulmuPageKey} from "../runtime/memory/page-key.mjs";
 import {packTransfer,returnLinks} from "../runtime/js/paged.mjs";
-import {promotionProfile,promotionWeights} from "../tier2/promotion/profile.mjs";
+import {promotionProfile,promotionWeights} from "../tier3/promotion/profile.mjs";
 
 const page = pc => pc & -4096n;
 
@@ -128,7 +128,7 @@ function regionBuilder(module,part,maximum,compare) {
     if (!chunks.has(base) || chunks.size>8) throw Error("Invalid call loop windows");
     const windows=Array.from(chunks,([at,bytes])=>({delta:at-base,length:bytes.length}));
     const result=optimize({bytes:Buffer.concat([...chunks.values()]),entries,windows,edges:[],
-      callLoop:loop,tier:loop || profile?"tier2":"tier1",longMode:false,atomicEpoch:true,
+      callLoop:loop,tier:loop || profile?"tier3":"tier1",longMode:false,atomicEpoch:true,
       shared:VERSIONED_LOCKS,maximum,...profile});
     if (profile && !result.module) return;
     if (!result.module || !result.starts.includes(pcs[0]-base))

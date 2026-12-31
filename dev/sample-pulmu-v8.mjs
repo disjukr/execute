@@ -5,7 +5,7 @@
 import {setFlagsFromString} from "node:v8";
 import {createHash} from "node:crypto";
 import {assemble,directMemory,cycleBinder} from "../pulmu/bench/cycle.mjs";
-import {pulmuCallPolicies} from "../pulmu/tier2/specialize/function-options.mjs";
+import {pulmuCallPolicies} from "../pulmu/tier3/specialize/function-options.mjs";
 import {PC} from "../pulmu/runtime/js/flat.mjs";
 import {sameState} from "../pulmu/bench/replay.mjs";
 import {countBody} from "./pulmu-cycle-ops.mjs";
@@ -180,7 +180,7 @@ export function sampleV8(context,artifacts,names,ms) {
     if (!id) return [{name,bytes:artifacts.get(name)}];
     // Profile each public entry with its actual partners. Keep all
     // other functions unnamed so their samples cannot be attributed
-    // to the active entry. Tier 2's precise continuation remains Tier 1.
+    // to the active entry. Tier 3's precise continuation remains Tier 1.
     const bindings=id.name==="tier1"?id.bindings:id.bindings.slice(0,1);
     return bindings.map(({wasm:bytes},i)=>{
       const key=i?name+"_"+(i+1):name;

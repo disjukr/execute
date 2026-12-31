@@ -7,7 +7,7 @@ import {sampleV8} from "./sample-pulmu-v8.mjs";
 import {recordingCompiler} from "./replay-pulmu.mjs";
 import {recordedLoop} from "../pulmu/bench/call-loop.mjs";
 import {benchCycles} from "../pulmu/bench/cycle.mjs";
-import {pulmuCyclePasses} from "../pulmu/tier2/specialize/function-options.mjs";
+import {pulmuCyclePasses} from "../pulmu/tier3/specialize/function-options.mjs";
 import {calculation} from "../pulmu/bench/calculation.mjs";
 import {boundaries} from "../pulmu/bench/boundaries.mjs";
 import {physicalWidths} from "../pulmu/bench/widths.mjs";
@@ -153,7 +153,7 @@ if (values.help) {
     const write=options.save;
     let measured;
     options.save=group=>{
-      if (group.candidateTier2) measured=group.candidateTier2;
+      if (group.candidateTier3) measured=group.candidateTier3;
       write?.(group);
     };
     options.inspect=context=>countCycleMappings(context,measured);

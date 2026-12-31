@@ -19,8 +19,8 @@ if(process.argv.includes("--auto")){
     assert.equal(createHash("sha256").update(readFileSync("build/tiers/"+group.recording+".json")).digest("hex"),input);
     assert.equal(group.trips,timed.trips);
     assert.equal(group.modules[control].sha256,timed.gap.sha256);
-    assert.equal(group.modules.tier2.sha256,timed.tier2.sha256);
-    const {bytes,sha256,selection}=timed.candidate.tier2;
+    assert.equal(group.modules.tier3.sha256,timed.tier3.sha256);
+    const {bytes,sha256,selection}=timed.candidate.tier3;
     const file=name+"-auto";
     const wasm=readFileSync("build/a01-auto-exclusive-"+name+".wasm");
     assert.equal(createHash("sha256").update(wasm).digest("hex"),sha256);

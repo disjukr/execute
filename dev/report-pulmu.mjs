@@ -23,8 +23,8 @@ if (values.help) {
     "Report sampled body and transition times per thread, tier and image, plus outlined memory moves.\n"+
     "pnpm report:pulmu --coverage --trace pulmu.json [--runtime DIR] [--dll NAME] [--limit N] [--json]\n"+
     "Measure actual pack use and list the hottest dynamically executed RVAs. The runtime adds static page and function data.\n"+
-    "pnpm report:pulmu --passes [--tier tier1|tier2|aot] [--rounds N] [--dll NAME] [--runtime DIR] [--json]\n"+
-    "Compare all three compilation tiers on identical DLL pages. --tier selects the baseline (default aot, 3 rounds).");
+    "pnpm report:pulmu --passes [--tier tier1|tier3|aot] [--rounds N] [--dll NAME] [--runtime DIR] [--json]\n"+
+    "Compare all three compilation tiers on identical DLL pages. --tier selects the baseline (default tier4, 3 rounds).");
   process.exit(0);
 }
 if (values.timings && (!values.trace || values.coverage || values.functions || values.sort || values.dll || values.since))
@@ -35,7 +35,7 @@ if (values.runtime && values.trace && !values.coverage) throw Error("Choose a te
 if (values.since !== undefined && !values.trace) throw Error("--since requires a closing --trace snapshot");
 if (values.trace && values.passes) throw Error("--passes requires a test build, not an execution trace");
 if (!values.passes && (values.tier !== undefined || values.rounds !== undefined)) throw Error("--tier and --rounds require --passes");
-const tier = values.tier ?? "aot", rounds = Number(values.rounds ?? 3);
+const tier = values.tier ?? "tier4", rounds = Number(values.rounds ?? 3);
 if (values.passes) passOrder(tier);
 if (!Number.isSafeInteger(rounds) || rounds < 1) throw Error("Expected a positive integer for --rounds");
 if (!values.trace && (values.functions || values.sort !== undefined || values.limit !== undefined))
@@ -124,7 +124,7 @@ function execution({entries}) {
     group.misses += BigInt(row.misses);
     group.retired += BigInt(row.retired);
     group.traces += BigInt(row.traced ?? 0);
-    if (row.tier === "aot") group.aot += BigInt(row.retired)-BigInt(row.traced ?? 0);
+    if (row.tier === "tier4") group.aot += BigInt(row.retired)-BigInt(row.traced ?? 0);
     group.workerMs += row.elapsed;
   }
   const rows = [...groups.values()].sort((a,b) => a[sort] === b[sort] ? 0 : a[sort] > b[sort] ? -1 : 1);
@@ -141,7 +141,13 @@ function printTable(rows,keys,decimals) {
 
 const runtime = values.trace ? undefined : values.runtime ?? windowsTestRuntime(false,undefined,process.stderr);
 const path = values.trace ?? join(runtime,"tests/pulmu-libraries.json");
-const read = path => JSON.parse(readFileSync(path));
+const read = path => {
+  const data=JSON.parse(readFileSync(path));
+  if ((data.stats?.tierSchema!==undefined && data.stats.tierSchema!==2) ||
+      data.stats?.precompiledRetired!==undefined || (Array.isArray(data.threads) && data.threads.some(t=>t.timings?.length===21)))
+    throw Error("Incompatible Pulmu tier schema. Collect a new trace.");
+  return data;
+};
 const data = values.since === undefined ? read(path) : interval(read(values.since),read(path));
 if (values.timings) {
   const result=pulmuTimings(data,limit);

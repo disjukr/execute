@@ -75,7 +75,7 @@ export interface ExecuteDesktopProps {
   /** Pace D3D9 beyond a frame budget in ms. PE32 auto-detects sustained slow rendering. False keeps wall time. */
   d3d9FrameBudgetMs?: number | false;
   /** Select passes per path (default), force page promotion (true), test paths or PE32 loops, or disable promotion (false). */
-  tier2?: boolean | "loop" | "paths" | "auto";
+  tier3?: boolean | "loop" | "paths" | "auto";
   /** Opt in to compiler timings and per-thread instruction counters. */
   onPulmu?: (event: import("./launch").PulmuEvent) => void;
   locale?: ExecuteLocale;
@@ -1070,7 +1070,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
       audioState,
       isMuted: () => !!props.muted,
       d3d9FrameBudgetMs: props.d3d9FrameBudgetMs,
-      tier2: props.tier2,
+      tier3: props.tier3,
       onPulmu: props.onPulmu,
       locale: props.locale,
       fileSystem,

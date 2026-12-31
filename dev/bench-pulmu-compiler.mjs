@@ -50,8 +50,8 @@ for (const target of ["native", "wasm", "wasm-gc"]) {
     const bytes = Buffer.from(hex, "hex");
     assert.ok(bytes.length && WebAssembly.validate(bytes));
     refs[i] ??= [total, bytes];
-    assert.deepEqual([total, bytes], refs[i], target + " tier " + (i + 1));
-    row["tier" + (i + 1) + "Us"] = +(Number(ms) * 1000 / Number(n)).toFixed(2);
+    assert.deepEqual([total, bytes], refs[i], target + " tier " + (i ? 3 : 1));
+    row["tier" + (i ? 3 : 1) + "Us"] = +(Number(ms) * 1000 / Number(n)).toFixed(2);
   }
   const [n, ms, rax, pc] = lines[2].split(" ");
   assert.equal(n, "5000000");

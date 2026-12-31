@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { Compiler } from "./compiler.mjs";
-import { pulmuPassBudget, pulmuPassResult, validPulmuCalls, validPulmuPlan } from "../../tier2/specialize/function-options.mjs";
+import { pulmuPassBudget, pulmuPassResult, validPulmuCalls, validPulmuPlan } from "../../tier3/specialize/function-options.mjs";
 
 // Keep only the current upload in each of 64 slots. No live guest
 // memory, layout hints or module references are retained. The id is
@@ -49,6 +49,7 @@ export function createPulmuOptimizer(module, {foldRegion = false, pruneStores = 
     const {bytes, entries, maximum, longMode, shared, measure, hints, weights, installed,
       tier: requested, windows, edges, atomicEpoch, inputHash, advice, callLoop, hotPath, pairCount, loopBody,
       fpFunctions: requestedFunctions, passPlan} = job;
+    if (requested!==undefined && requested!=="tier1" && requested!=="tier3") return {unsupported:true};
     const byteFills = fills || (requested === "tier1" && !longMode && job.byteFills === true);
     if ((job.directCalls || job.callPrefix || job.callRoots!==undefined || job.callChain!==undefined || job.indirectCall!==undefined || job.inlineHeat!==undefined) && (!validPulmuCalls(job) || foldRegion || pruneStores || walks ||
         extendExit || frameCells || floatArms || loopBodies || fpFunctions || byteFills))
@@ -62,9 +63,9 @@ export function createPulmuOptimizer(module, {foldRegion = false, pruneStores = 
     const at = offset => BigInt.asUintN(width, base + BigInt(offset));
     // A promoted graph can carry exactly the same observations as its
     // baseline. Direct callers predating explicit tiers still use hints.
-    const tier = requested === "tier2" ? 2 : requested === "tier1" ? 1 : hints ? 1 : 2;
+    const tier = requested === "tier3" ? 3 : requested === "tier1" ? 1 : hints ? 1 : 3;
     // Keep the profiled Tier 1 bytecode and its counters fixed in replay.
-    const arrayWalks = walks === "tier2" ? tier === 2 : walks;
+    const arrayWalks = walks === "tier3" ? tier === 3 : walks;
     let wasm, cachedSteps=0;
     if (windows) {
       const pages = windows.map(({delta,length}) => ({base:at(delta),length}));

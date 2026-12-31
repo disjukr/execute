@@ -19,16 +19,16 @@ import {parseWindowsTestArgs,windowsTestPort,windowsTestRuntime,windowsTestUrl} 
 
 test("Windows launchers share one runtime and forward automatic promotion overrides",()=>{
   const parse=(...args)=>parseWindowsTestArgs({},args);
-  assert.equal(parse().tier2,undefined);
-  assert.equal(parse("--no-tier2").tier2,false);
-  assert.equal(parse("--tier2").tier2,true);
+  assert.equal(parse().tier3,undefined);
+  assert.equal(parse("--no-tier3").tier3,false);
+  assert.equal(parse("--tier3").tier3,true);
   const live=(...args)=>parseWindowsTestArgs({"live-cpu":{type:"boolean"}},["--live-cpu",...args]);
   assert.equal(live()["live-cpu"],true);
   assert.equal(live("--runtime",".").runtime,".");
   const solo=(...args)=>parseWindowsTestArgs({tier0:{type:"boolean"},tier1:{type:"boolean"}},["--tier0",...args]);
   assert.equal(solo().tier0,true);
   assert.equal(solo("--runtime",".").tier0,true);
-  for (const mode of ["--tier1","--tier2"])
+  for (const mode of ["--tier1","--tier3"])
     assert.throws(()=>solo(mode),/Choose --tier0/);
   assert.equal(windowsTestRuntime(parse("--runtime",".")),process.cwd());
   assert.throws(()=>parse("--runtime",".","--rebuild"),/Choose --runtime/);
@@ -36,8 +36,8 @@ test("Windows launchers share one runtime and forward automatic promotion overri
   const url=options=>windowsTestUrl(server,"/app/test.html",options);
   assert.equal(url(parse()),"http://127.0.0.1:1234/app/test.html");
   assert.equal(url(parse("--trace-pulmu")),"http://127.0.0.1:1234/app/test.html#trace-pulmu");
-  assert.equal(parse("--trace-pulmu").tier2,undefined);
-  assert.throws(()=>parse("--no-tier2","--tier2"),/Choose --tier2/);
+  assert.equal(parse("--trace-pulmu").tier3,undefined);
+  assert.throws(()=>parse("--no-tier3","--tier3"),/Choose --tier3/);
   assert.throws(()=>parse("--no-unknown"),/Unknown option/);
 });
 
@@ -298,11 +298,11 @@ test("Tier 1 keeps an empty page registry for baseline sharing",t=>{
   const path=file("assets/server-worker.js",source);
   const live=new Map([["server-worker.js",Buffer.from(source+"\ndelete pulmuManifest.pages;")],
     ["run.js",Buffer.from("test")]]);
-  assert.throws(()=>tier1Assets(root,{tier2:true}),/Choose/);
+  assert.throws(()=>tier1Assets(root,{tier3:true}),/Choose/);
   for (const overrides of [undefined,live]) {
     const manifest={};
     const assets=tier1Assets(root,manifest,overrides);
-    assert.equal(manifest.tier2,false);
+    assert.equal(manifest.tier3,false);
     assert.equal(assets.get("run.js"),overrides?.get("run.js"));
     const tables=Function(assets.get("server-worker.js")+"\nreturn pulmuManifest")();
     assert.deepEqual(tables,{files:[],images:{},pages:{}});
@@ -317,7 +317,7 @@ test("Helltaker compares three baseline schedulers with a single process image",
     "tier1-mode":{type:"string"},tier0:{type:"boolean"},
   },["--tier1-mode",name,...args]);
   assert.throws(()=>mode("other"),/--tier1-mode/);
-  for (const flag of ["--tier0","--tier2"])
+  for (const flag of ["--tier0","--tier3"])
     assert.throws(()=>mode("worker",flag),/--tier1-mode/);
   const server="const pulmuManifest = {};\n";
   file("assets/server-worker.js",server+"createPulmuBaselineBroker(compilePage,notifyCpu);");
@@ -333,7 +333,7 @@ test("Helltaker compares three baseline schedulers with a single process image",
     assert.equal(worker.includes("pages, baseline,"),name!=="sync");
     assert.equal(worker.includes("baseline.offload=false;"),name==="module");
     assert.equal(assets.get("server-worker.js").includes("createPulmuBaselineBroker(compilePage,notifyCpu)"),name==="worker");
-    assert.equal(manifest.tier2,false);
+    assert.equal(manifest.tier3,false);
     assert.equal(assets.has("process.wasm"),false);
     assert.equal(assets.has("run.js"),false);
   }
@@ -349,13 +349,13 @@ test("Tier 0 forbids JIT promotion and keeps host services available",t=>{
   const live=new Map([["run.js",Buffer.from("space.lookupBlock; longMode: !compat, tier: 1, warmup, follow:")]]);
   const options={tier0:true},manifest={};
   const assets=tier1Assets(root,manifest,live,options);
-  assert.equal(manifest.tier2,false);
+  assert.equal(manifest.tier3,false);
   assert.ok(assets.get("server-worker.js").includes("createPulmuBaselineBroker(undefined,notifyCpu)"));
   const source=assets.get("run.js").toString();
   assert.match(source,/longMode: !compat, tier: 0,/);
   assert.match(source,/throw Error\("Unexpected Pulmu promotion"\)/);
   assert.match(source,/space\.lookupBlock/);
-  assert.throws(()=>tier1Assets(root,{tier2:true},live,options),/Choose --tier0/);
+  assert.throws(()=>tier1Assets(root,{tier3:true},live,options),/Choose --tier0/);
   live.set("run.js",Buffer.from("unexpected"));
   assert.throws(()=>tier1Assets(root,{},live,options),/Unknown Pulmu adapter/);
   live.set("server-worker.js",Buffer.from("unexpected"));
