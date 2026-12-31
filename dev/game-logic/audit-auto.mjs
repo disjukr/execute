@@ -17,6 +17,7 @@ const profile=load("a01-wide63tr/pulmu");
 const groups=recordedLoop(JSON.parse(profile),0x9cc130n,0x9cec2bn);
 const mode=process.argv.includes("--shared")?"shared":"exclusive";
 const matrix=process.argv.includes("--matrix");
+const checkpoints=process.argv.includes("--checkpoints");
 const prefix="build/a01-auto-"+mode;
 function inspect({part,windows,other}){
   const [body]=other.variants.find(v=>v.name==="tier2").bindings;
@@ -42,7 +43,7 @@ const timing={rounds:31,warmup:384,repeats:128};
 const output={mode,matrix,timing,compiler:sha(bytes),profile:sha(profile),v8:process.versions.v8,rows:[]};
 for(const [name,id,lengths] of [["triangle","020",[58,117,340,341,346,347,352,353]],["plane","022",[58,79]]]){
   const input=load("a01-diag15-b/segments/"+id);
-  const common={groups,lengths,mode,limit:128,compare:module,autoPasses:true,extra:calculation(name)};
+  const common={groups,lengths,mode,limit:128,compare:module,autoPasses:true,extra:calculation(name),checkpoints};
   const counts=benchCycles(module,JSON.parse(input),{...common,inspect,countPasses:true,rounds:0,warmup:0,repeats:1});
   const passes={};
   console.log(name,counts.inspection);
@@ -60,6 +61,13 @@ for(const [name,id,lengths] of [["triangle","020",[58,117,340,341,346,347,352,35
   assert.equal(timed.fixed.sha256,timed.candidate.fixed.sha256);
   assert.equal(timed.candidate.tier2.sha256,sha(readFileSync(prefix+"-"+name+".wasm")));
   assert.deepEqual(timed.tier1.map(x=>x.sha256),timed.candidate.tier1.map(x=>x.sha256));
+  if(checkpoints){
+    assert.equal(counts.cuts,timed.instructions);
+    assert.equal(timed.cuts,timed.instructions);
+    console.log(name,"verified instruction boundaries in both images",timed.cuts);
+  }
+  const {median,mad}=timed.gap.candidate.tier2.ratio;
+  console.log(name,"paired T2 auto / direct",median.toFixed(3),"MAD",mad.toFixed(3));
   output.rows.push({name,input:sha(input),counts,timed,passes});
   console.log(timed.timings.map(t=>t.mode+" "+t.median.toFixed(1)).join(" "));
 }
