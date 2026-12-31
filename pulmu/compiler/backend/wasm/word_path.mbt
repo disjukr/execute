@@ -34,7 +34,7 @@ fn Code::word_read(
 
 ///|
 /// No host service, blocking access or architectural write preceded
-/// this point. A changed code epoch sends the entire uncommitted
+/// this point. On a multi-page path a changed epoch sends the uncommitted
 /// iteration to the ordinary path with its per-edge checks.
 fn Code::commit_words(
   c : Code,
@@ -42,12 +42,14 @@ fn Code::commit_words(
   stores : Int32,
   writes : Array[(Int32, Int32)],
   count : Int32,
-  fallback : Int32,
+  fallback : Int32?,
 ) -> Unit {
-  c.raw(b"\x23\x00\xfe\x11\x03\x00")
-  c.get(EPOCH)
-  c.op(0x52)
-  c.with_index(0x0d, fallback)
+  if fallback is Some(label) {
+    c.raw(b"\x23\x00\xfe\x11\x03\x00")
+    c.get(EPOCH)
+    c.op(0x52)
+    c.with_index(0x0d, label)
+  }
   for i in 0..<stores {
     let w = step.stores[i]
     c.value(w.address)
@@ -72,13 +74,13 @@ fn Code::commit_words(
 /// One iteration starts with the true guest state. Guards precede
 /// every derived address and each dynamic edge. Keep side-exit values
 /// and forwarded stores live independently of their uses in the final
-/// register image.
+/// register image. For a repeating baseline, leave the loop and its
+/// fallback block open for the caller's votes and backedge.
 fn Code::word_path(
   c : Code,
   path : @optimize.WordPath,
-  edge : @ir.LoopEdge,
-  depth : Int32,
-  epoch : UInt64,
+  profiled : (@ir.LoopEdge, Int32, UInt64)?,
+  repeat~ : Bool = false,
 ) -> Unit {
   let step = path.step
   c.get(FUEL)
@@ -106,47 +108,119 @@ fn Code::word_path(
     typed.start(step, uses, None)
   }
   let probes = Some(path.probes)
-  for i, node in step.nodes {
-    let id = @ir.SLOTS + i
-    if c.stack is Some(uses) && uses[i] == 1 {
-      continue
-    }
-    match node {
-      Literal(_) | CodeAddress(_) => continue
-      TrapIf(cond, 18) => {
-        c.value(cond)
-        if path.exits.get(id) is Some(q) {
-          c.raw(b"\x50\x45\x04\x40")
-          c.commit_words(step, q.stores, q.writes, q.retired, 1)
-          c.loop_edge(edge, 0, q.pc, depth + 1, epoch, true, false)
-          c.op(0x0b)
-        } else {
-          c.raw(b"\x50\x45\x0d\x00")
-        }
+  // The low page index is stable until control returns to the host.
+  // Hoist address calculations and translations, never guest loads or
+  // conditional exits. A whole probe group has the same mobility.
+  fn emit(invariant : Bool) -> Unit {
+    for i, node in step.nodes {
+      let id = @ir.SLOTS + i
+      if repeat && invariant != (path.fixed[id] && !(node is TrapIf(_, _))) {
         continue
       }
-      Check(addr, width, _, writes) =>
-        c.trip_pointer(
-          id,
-          addr,
-          width,
-          probes,
-          read_cache=!writes && !path.probes.contains(id),
-        )
-      Load(ptr, _, width) => c.word_read(path.reads[ptr], ptr, width)
-      _ => {
-        if c.save_word(i) {
+      if c.stack is Some(uses) && uses[i] == 1 {
+        continue
+      }
+      match node {
+        Literal(_) | CodeAddress(_) => continue
+        TrapIf(cond, 18) => {
+          c.value(cond)
+          if profiled is Some((edge, depth, epoch)) &&
+            path.exits.get(id) is Some(q) {
+            c.raw(b"\x50\x45\x04\x40")
+            c.commit_words(step, q.stores, q.writes, q.retired, Some(1))
+            c.loop_edge(edge, 0, q.pc, depth + 1, epoch, true, false)
+            c.op(0x0b)
+          } else {
+            c.raw(b"\x50\x45\x0d\x00")
+          }
           continue
         }
-        c.node(node, 0, id)
+        Check(addr, width, _, writes) =>
+          c.trip_pointer(
+            id,
+            addr,
+            width,
+            probes,
+            read_cache=!writes && !path.probes.contains(id),
+          )
+        Load(ptr, _, width) => c.word_read(path.reads[ptr], ptr, width)
+        _ => {
+          if c.save_word(i) {
+            continue
+          }
+          c.node(node, 0, id)
+        }
       }
+      c.set(c.slot(id))
     }
-    c.set(c.slot(id))
   }
-  c.commit_words(step, step.stores.length(), step.writes, path.count, 0)
+  if repeat {
+    emit(true)
+    c.raw(b"\x03\x40\x02\x40")
+  }
+  emit(false)
+  c.commit_words(
+    step,
+    step.stores.length(),
+    step.writes,
+    path.count,
+    if profiled is Some(_) {
+      Some(0)
+    } else {
+      None
+    },
+  )
   c.typed = prior
   c.stack = None
   c.constants = None
+}
+
+///|
+/// All internal RETs must land at the exact saved continuations before
+/// any store commits. Publish each real transfer, including consecutive
+/// returns from a shared callee, using the scalar feedback row layout.
+fn Code::call_chain32(
+  c : Code,
+  chain : @optimize.CallChain,
+  blocks : Array[@cfg.Block],
+  depth : Int32,
+  observe : Bool,
+  offsets : FixedArray[Int32]?,
+) -> Unit {
+  let { path, order, repeat, } = chain
+  c.raw(b"\x02\x40")
+  c.word_path(path, None, repeat~)
+  if observe {
+    for i, k in order {
+      let actual = if i + 1 < order.length() {
+        Some(blocks[order[i + 1]].pc)
+      } else {
+        None
+      }
+      let (row, target) = match offsets {
+        Some(rows) => (rows[k], rows[k + 1] == rows[k] + 2)
+        None => (k, false)
+      }
+      c.observe_transfer(blocks[k], row, false, target, actual~)
+    }
+  }
+  let exit = depth + 1 + 2 * repeat.to_int()
+  c.yield_if_spent(exit)
+  if repeat {
+    c.get(FUEL)
+    c.lit(path.count.to_uint64())
+    c.op(0x5a)
+    c.value(@ir.PC)
+    c.address(path.step.pc)
+    c.raw(b"\x51\x71\x0d\x01")
+  }
+  // A committed outer RET can also target an interior label.
+  // Re-enter dispatch with the actual PC, including a short last trip.
+  c.path_exit(path.last, exit, None)
+  if repeat {
+    c.raw(b"\x0b\x0b")
+  }
+  c.op(0x0b)
 }
 
 ///|
@@ -162,7 +236,7 @@ fn Code::return_cycle32(
   epoch : UInt64,
 ) -> Unit {
   c.raw(b"\x03\x40\x02\x40")
-  c.word_path(path, edge, depth + 2, epoch)
+  c.word_path(path, Some((edge, depth + 2, epoch)))
   c.get(FUEL)
   c.lit(path.count.to_uint64())
   c.op(0x5a)

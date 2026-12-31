@@ -2180,7 +2180,7 @@ pub fn emit(
   }
   // Every committed trip stays in this page. For an observed body
   // require one real transfer row per block in emission order.
-  let branches = if invariant_records is Some(_) &&
+  let private_cfg = invariant_records is Some(_) &&
     !across &&
     region_order is None &&
     !split_repair &&
@@ -2192,7 +2192,8 @@ pub fn emit(
         relocate is Some((base, _)) &&
         blocks.all(b => b.steps.length() < 256 && b.pc - base < 4096UL)
       )
-    ) {
+    )
+  let branches = if private_cfg {
     let trips = @optimize.private_branches32(blocks, labels, summary is Some(_))
     // Only the public baseline owns this relative stack layout.
     // A diagnostic build must observe each individual operation.
@@ -2212,10 +2213,25 @@ pub fn emit(
   } else {
     Map([])
   }
+  // Both the caller and every callee must be ordinary entries in
+  // this page. Never skip a pending stack capture, stripe or rejoin.
+  let direct_calls = if private_cfg &&
+    !batch &&
+    stack_plan is None &&
+    relocate is Some((base, false)) &&
+    blocks.all(b => b.pc - base < 4096UL) {
+    let calls = @optimize.private_calls32(blocks, labels)
+    if !calls.is_empty() {
+      c.leased = true
+    }
+    calls
+  } else {
+    Map([])
+  }
   // A RET may insert an address word before the next branch counter.
   // Plan the exact layout once. Use the same offsets for an accelerated
   // trip and for the scalar transfer that follows it.
-  let trip_rows = if !branches.is_empty() &&
+  let trip_rows = if (!branches.is_empty() || !direct_calls.is_empty()) &&
     summary is Some(_) &&
     record_returns {
     let rows = FixedArray::make(blocks.length() + 1, 0)
@@ -2291,6 +2307,15 @@ pub fn emit(
     c.op(0x0b)
     if flag_inputs is Some(needs) && needs[index] {
       c.open_flags32()
+    }
+    if direct_calls.get(index) is Some(chain) {
+      c.call_chain32(
+        chain,
+        blocks,
+        count - pos + 1,
+        summary is Some(_),
+        trip_rows,
+      )
     }
     if branches.get(index) is Some(trip) {
       c.batch = batch
@@ -3873,6 +3898,7 @@ pub fn emit(
     mark(138, later_flags)
     mark(139, lazy_inputs.to_int())
     mark(140, branches.length())
+    mark(141, direct_calls.length())
     mark(106, c.range_reads)
     mark(107, c.range_scans)
     mark(93, single_groups)

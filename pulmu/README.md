@@ -1138,6 +1138,19 @@ stripes before its probes and holds none across the backedge. It can
 therefore use the remaining dispatch budget beyond the normal periodic
 stripe release, still within the same mapping lease.
 
+A [Tier 1 call chain](compiler/optimize/word_path.mbt) can cover up to
+nine blocks and 68 instructions on one PE32 code page. The compiler looks
+at loop headers before inner helpers, even if it discovered a callee
+first. Calls must have fixed targets. Each internal RET checks its actual
+stack word, including earlier writes through aliased pointers. A memory
+PUSH reads its source before checking the new stack slot. A short budget,
+revoked lease, split access, uncertain partial overlap or changed return
+leaves the uncommitted work to the original blocks. The scalar entries
+also remain available to unrelated callers. Only a complete chain writes
+memory, charges the budget and records every transfer in order. A loop
+can reuse invariant translations while reloading mutable data. The
+`directCallChains` compile metric counts the selected chains per module.
+
 A wide PE32 baseline can bind one range of dword fields to a stack or
 object register that no label in the body writes. The compiler requires
 at least three checks across two or more labels with the same 32-bit

@@ -26,6 +26,7 @@ pub(all) struct WordPath {
   last : UInt64
   exits : Map[Int32, WordExit]
   probes : Map[Int32, TripProbe]
+  fixed : FixedArray[Bool]
   reads : Map[Int32, WordRead]
 }
 
@@ -38,9 +39,10 @@ priv struct WordBuilder {
 }
 
 ///|
-/// Preserve the instruction order of all checks. A single checked
-/// operand per instruction lets a pointer ID also order a load against
-/// earlier stores. An unlocked read-modify-write reads before its store.
+/// Keep checks in instruction order. A memory PUSH can read one
+/// operand before checking the stack destination. The sole writable
+/// check is always last, so its ID orders the store against every read.
+/// An unlocked update reads the old value through that same check.
 fn WordBuilder::lift(g : WordBuilder, s : @ir.Step) -> Bool {
   guard s.event is None &&
     !s.barrier &&
@@ -59,18 +61,20 @@ fn WordBuilder::lift(g : WordBuilder, s : @ir.Step) -> Bool {
     }
   }
   g.ids.clear()
-  let mut checked = false
+  let mut reading = false
+  let mut writing = false
   for node in s.nodes {
     match node {
-      Check(_, 1 | 2 | 4, false, _) => {
-        guard !checked else { return false }
-        checked = true
+      Check(_, 1 | 2 | 4, false, write) => {
+        guard !writing && (write || !reading) else { return false }
+        writing = write
+        reading = !write
       }
       Load(p, 0, w) => {
         guard p >= @ir.SLOTS &&
           s.nodes[p - @ir.SLOTS] is Check(_, width, false, write) &&
           w == width &&
-          (!write || s.single_update()) else {
+          (if write { s.single_update() } else { reading }) else {
           return false
         }
       }
@@ -305,7 +309,8 @@ fn word_path32(
     })
     exits[roots[start].0] = { pc, retired, stores, writes, }
   }
-  let probes = trip_probes(step, trip_updates(step, -1, -1))
+  let updates = trip_updates(step, -1, -1)
+  let probes = trip_probes(step, updates)
   let reads : Map[Int32, WordRead] = Map([])
   let mut cost = 0
   for node in step.nodes {
@@ -317,7 +322,118 @@ fn word_path32(
     }
     reads[ptr] = read
   }
-  Some({ step, count, last: last.pc, exits, probes, reads, })
+  Some({
+    step,
+    count,
+    last: last.pc,
+    exits,
+    probes,
+    reads,
+    fixed: updates.fixed,
+  })
+}
+
+///|
+/// An ordinary baseline can receive control at any label, including
+/// either caller of the same function. Keep the original block indices
+/// in dynamic order for the visit counts and return candidates.
+pub(all) struct CallChain {
+  path : WordPath
+  order : Array[Int32]
+  repeat : Bool
+}
+
+///|
+/// Follow only balanced, statically named calls within this dispatch.
+/// Every popped target is still checked by the generated word path.
+/// An outer RET may leave anywhere. A conditional can only finish a
+/// chain when one of its arms returns to the original header.
+fn call_chain(
+  blocks : Array[@cfg.Block],
+  labels : Map[UInt64, Int32],
+  used : FixedArray[Bool],
+  head : UInt64,
+) -> CallChain? {
+  let chain = []
+  let route : Array[@ir.LoopEdge] = []
+  let order = []
+  let stack : Array[UInt64] = []
+  let mut pc = head
+  let mut count = 0
+  while chain.length() < 9 {
+    guard labels.get(pc) is Some(i) && !used[i] else { return None }
+    let b = blocks[i]
+    count += b.steps.length()
+    guard count <= 68 &&
+      !b.successors.contains(pc) &&
+      b.steps.last() is Some(last) else {
+      return None
+    }
+    order.push(i)
+    chain.push(b)
+    if @cfg.call(last) && @cfg.fixed_target(last) is Some(dest) {
+      // A sibling can call the same helper after the first RET.
+      guard dest != head && !stack.contains(last.next) else { return None }
+      stack.push(last.next)
+      pc = dest
+      route.push({ transfer: Direct, expected: pc, retired: count, })
+    } else if @cfg.returns(last) && stack.pop() is Some(site) {
+      pc = site
+      route.push({ transfer: Return, expected: pc, retired: count, })
+    } else {
+      let repeat = @cfg.two_targets(b) && b.successors.contains(head)
+      guard stack.is_empty() && (repeat || @cfg.returns(last)) else {
+        return None
+      }
+      route.push({ transfer: Exit, expected: 0UL, retired: count, })
+      guard word_path32(chain, route, 0) is Some(path) else { return None }
+      return Some({ path, order, repeat, })
+    }
+  }
+  None
+}
+
+///|
+/// A hot helper is often the first public entry in the page. Prefer the
+/// enclosing loop before spending the same blocks on an inner chain.
+/// Limit code growth to one selected chain per source block.
+pub fn private_calls32(
+  blocks : Array[@cfg.Block],
+  labels : Map[UInt64, Int32],
+) -> Map[Int32, CallChain] {
+  let result = Map([])
+  guard blocks.length() >= 3 &&
+    blocks.any(b => b.steps.last() is Some(s) && @cfg.call(s)) else {
+    return result
+  }
+  let used = FixedArray::make(blocks.length(), false)
+  let targets = FixedArray::make(blocks.length(), false)
+  for b in blocks {
+    if @cfg.two_targets(b) {
+      for dest in b.successors {
+        if labels.get(dest) is Some(i) {
+          targets[i] = true
+        }
+      }
+    }
+  }
+  for first in [true, false] {
+    for i, b in blocks {
+      guard targets[i] == first &&
+        !used[i] &&
+        b.steps.last() is Some(s) &&
+        @cfg.call(s) &&
+        @cfg.fixed_target(s) is Some(_) &&
+        call_chain(blocks, labels, used, b.pc) is Some(plan) else {
+        continue
+      }
+      result[i] = plan
+      for j in plan.order {
+        used[j] = true
+      }
+    }
+  }
+  result
 }
 
 ///|

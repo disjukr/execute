@@ -56,3 +56,40 @@ test "PE32 return cycles preserve the private caller's transfer and reject incom
   blocks[1] = ssa_block(8UL, b"\xf0\xff\x00\xc2\x04\x00", [])
   assert_true(return_cycle32(blocks, route, 2, pages, CS_LIMIT_GUARD) is None)
 }
+
+///|
+test "PE32 call chains prefer a complete loop and permit repeated sibling callees" {
+  let head = ssa_block(0UL, b"\xff\x76\x04\xe8\x18\x00\x00\x00", [32UL, 8UL])
+  let end = ssa_block(8UL, b"\x01\xc3\x49\x75\xf3", [0UL, 13UL])
+  let pair = ssa_block(32UL, b"\x50\xe8\x3a\x00\x00\x00", [96UL, 38UL])
+  let again = ssa_block(38UL, b"\x01\xc3\x53\xe8\x32\x00\x00\x00", [96UL, 46UL])
+  let ret = ssa_block(46UL, b"\x8b\x06\xc2\x04\x00", [])
+  let helper = ssa_block(96UL, b"\x8b\x44\x24\x04\x83\xc0\x07\xc2\x04\x00", [])
+  let blocks = [helper, pair, again, ret, end, head]
+  let labels = Map([])
+  for i, b in blocks {
+    labels[b.pc] = i
+  }
+  let plans = private_calls32(blocks, labels)
+  assert_eq(plans.length(), 1)
+  let cycle = plans[5]
+  assert_true(cycle.repeat)
+  assert_eq(cycle.order, [5, 1, 0, 2, 0, 3, 4])
+  assert_eq(cycle.path.count, 18)
+  assert_true(cycle.path.exits.is_empty())
+  // The inner function remains profitable with no outer caller.
+  labels.remove(0UL)
+  let inner = private_calls32(blocks, labels)
+  assert_eq(inner.length(), 1)
+  assert_false(inner[1].repeat)
+  assert_eq(inner[1].order, [1, 0, 2, 0, 3])
+  // An unavailable continuation, a recursive call and a locked
+  // helper all require the original scalar path.
+  labels.remove(46UL)
+  assert_true(private_calls32(blocks, labels).is_empty())
+  labels[46UL] = 3
+  blocks[0] = ssa_block(96UL, b"\xe8\xbb\xff\xff\xff", [32UL, 101UL])
+  assert_true(private_calls32(blocks, labels).is_empty())
+  blocks[0] = ssa_block(96UL, b"\xf0\xff\x06\xc2\x04\x00", [])
+  assert_true(private_calls32(blocks, labels).is_empty())
+}
