@@ -161,6 +161,50 @@ NOINLINE static U points(void) {
     return s;
 }
 
+/* Mix two stereo buffers with a separate gain for every sample.
+ * The PE selects single precision for x87 arithmetic so that products
+ * and sums round at the same points as the Wasm reference. */
+struct Stereo { float left, right; };
+static struct Stereo input1[N], input2[N], gain1[N], gain2[N], output[N];
+
+NOINLINE static void combine(const struct Stereo *x, const struct Stereo *y,
+                             const struct Stereo *p, const struct Stereo *q,
+                             struct Stereo *z) {
+    for (U i = 0; i < N; i++) {
+        z[i].left = x[i].left * p[i].left + y[i].left * q[i].left;
+        z[i].right = x[i].right * p[i].right + y[i].right * q[i].right;
+    }
+}
+
+NOINLINE static U stereo(void) {
+#if defined(_WIN32) && !defined(__SSE2__)
+    unsigned short saved, single = 0x7f;
+    __asm__ volatile ("fnstcw %0" : "=m"(saved));
+    __asm__ volatile ("fldcw %0" : : "m"(single) : "memory");
+#endif
+    for (U i = 0; i < N; i++) {
+        U value = a[i];
+        input1[i] = (struct Stereo){ value & 255, (value >> 8) & 255 };
+        input2[i] = (struct Stereo){ (value >> 16) & 255, value >> 24 };
+        gain1[i] = (struct Stereo){ value * 0x1p-32f, (value & 63) * 0x1p-6f };
+        gain2[i] = (struct Stereo){ (value & 511) * 0x1p-9f, (value ^ i) * 0x1p-32f };
+    }
+    U sum = 0;
+    for (U pass = 0; pass < 96; pass++) {
+        combine(input1, input2, gain1, gain2, output);
+        sum += (U)(output[pass].right * 65536.0f);
+        input1[pass * 31].left = output[pass].left;
+    }
+    for (U i = 0; i < N; i++) {
+        union { float f; U bits; } left = { output[i].left }, right = { output[i].right };
+        sum = (sum * 33 + left.bits) ^ right.bits;
+    }
+#if defined(_WIN32) && !defined(__SSE2__)
+    __asm__ volatile ("fldcw %0" : : "m"(saved) : "memory");
+#endif
+    return sum;
+}
+
 NOINLINE static U raster(void) {
     U s = 0;
     for (U pass = 0; pass < 3; pass++) {

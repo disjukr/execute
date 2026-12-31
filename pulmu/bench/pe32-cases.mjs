@@ -65,6 +65,9 @@ const programs={
   // Three separate x87 groups on the first arm. Each of them can
   // update one previously empty cell without shifting the other seven.
   floats:"c7030000c03f c743040000003f c74308000080bf l: d903 d84b04 d84308 d95b0c d903 d84b04 d84308 d95b10 d903 d84b04 d84308 d95b14 eb @tail tail: 49 75 @l",
+  // A pair of two-term dot products. The sources are ordinary
+  // finite single-precision values. Each iteration writes two words.
+  stereo:"c7030000c03f c743040000003f c74308000080bf c7430c00000040 l: d903 d84b04 40 d94308 d84b0c dec1 d91f d94304 d84b08 42 d9430c d80b dec1 d95f04 49 75 @l",
   // FLD / FST(P) retain logical stack order. Include exact signed
   // zeros and a double whose last bits must be rounded on store.
   fstack:"l: d903 d94304 d94308 d9430c d95b10 d95b14 d95b18 d95b1c 49 75 @l",
