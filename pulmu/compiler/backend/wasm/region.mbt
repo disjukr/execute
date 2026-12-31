@@ -1807,7 +1807,18 @@ pub fn emit(
   let mut single_groups = 0
   let mut single_steps = 0
   let mut single_reads = 0
-  let check_counts = if optimize && measure is Some(_) {
+  let baseline_x87 = pe32 &&
+    !optimize &&
+    !traced &&
+    short_access &&
+    call_group is None &&
+    parameters == 0 &&
+    !mapped &&
+    series is None &&
+    !batch &&
+    blocks.any(dense_x87)
+  let prove_single = optimize || baseline_x87
+  let check_counts = if prove_single && measure is Some(_) {
     Some(FixedArray::make(5, 0))
   } else {
     None
@@ -1913,7 +1924,12 @@ pub fn emit(
       None => pos
     }
     let block = blocks[index]
-    if float_states is Some((parents, states)) {
+    if baseline_x87 {
+      // A public Tier 1 entry may have an unrelated caller. The local
+      // mask, initially zero, tells incoming words from raw pairs on an
+      // internal transfer. Only facts proved in this block may be used.
+      c.float_facts = Some(unknown_float)
+    } else if float_states is Some((parents, states)) {
       let src = parents[index]
       c.float_facts = Some(
         if src < 0 || rejoin == Some(block.pc) {
@@ -2592,6 +2608,7 @@ pub fn emit(
                   i,
                   x87~,
                   comparison_tail=traced || c.short_access,
+                  fixed_cells=baseline_x87,
                 )
             })
             is Some((until, plan)) {
@@ -2603,7 +2620,7 @@ pub fn emit(
               fragment.start,
               field_copies,
               prune_stores,
-              checks=single_checks(plan, optimize, check_counts),
+              checks=single_checks(plan, prove_single, check_counts),
             )
             c.stack_fields = enclosing_stack
             single_reads += saved_reads
@@ -3151,7 +3168,7 @@ pub fn emit(
   c.publish_word()
   if c.cells is Some(homes) {
     c.save_cells(homes)
-  } else if float_states is Some(_) {
+  } else if baseline_x87 || float_states is Some(_) {
     c.fp_materialize()
   }
   if measure is Some(mark) && field_copies is Some(saved) {

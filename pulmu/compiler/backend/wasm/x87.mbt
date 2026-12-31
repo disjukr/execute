@@ -44,6 +44,25 @@ let unknown_float : FloatFacts = {
 }
 
 ///|
+/// The shared recovery path can touch all eight cells. Reserve it for
+/// a baseline containing at least one full expression window of x87
+/// work in one block. This is only a size heuristic. Every expression
+/// must still prove its input representation, tags and arithmetic mode.
+fn dense_x87(block : @cfg.Block) -> Bool {
+  guard block.steps.length() >= 12 else { return false }
+  let mut count = 0
+  for step in block.steps {
+    if step.x87 is Some(_) {
+      count += 1
+      if count == 12 {
+        return true
+      }
+    }
+  }
+  false
+}
+
+///|
 /// Only a unique earlier predecessor can supply this label's state.
 /// Joins, independently reachable labels and loop headers start fresh.
 fn float_predecessors(
@@ -630,7 +649,7 @@ fn Code::fp_calculation(
 }
 
 ///|
-/// Only optimizing bodies request the cross-instruction proof. Count
+/// Optimizing bodies and dense PE32 baselines request this proof. Count
 /// generated guards when the compiler observer is active. These are
 /// static sites, independent of which path executes at runtime.
 fn single_checks(
