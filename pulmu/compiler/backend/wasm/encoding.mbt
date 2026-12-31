@@ -804,7 +804,11 @@ fn Code::finish(
     m.op(imported + count)
     m.raw(b"\x01j\x00")
   }
-  let entry_index = if shortcut is Some(_) { imported + total - 1 } else { imported }
+  let entry_index = if shortcut is Some(_) {
+    imported + total - 1
+  } else {
+    imported
+  }
   m.op(if extra > 0 { imported + total - 1 } else { entry_index })
   // An alias of the linked entry, never a second function or ABI.
   if polls {
@@ -910,7 +914,13 @@ fn Code::finish(
     }
     fast.with_index(0x12, imported)
     fast.op(0x0b)
-    let (body, _) = fast.entry_body(false, 0, fast.bytes, 0, fast.bytes.length())
+    let (body, _) = fast.entry_body(
+      false,
+      0,
+      fast.bytes,
+      0,
+      fast.bytes.length(),
+    )
     functions.payload(body)
   }
   m.op(10)

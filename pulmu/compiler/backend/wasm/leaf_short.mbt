@@ -11,19 +11,32 @@ fn Code::short_entry(
   entry : UInt64,
   segments : Int32,
 ) -> Code? {
-  guard parent.paged && parent.low_index() && parent.epoch_global &&
-    !parent.probe_calls.is_empty() && source.defer_flags &&
-    @optimize.leaf_recovery(source) is Some((recipe, live)) else { return None }
+  guard parent.paged &&
+    parent.low_index() &&
+    parent.epoch_global &&
+    !parent.probe_calls.is_empty() &&
+    source.defer_flags &&
+    @optimize.leaf_recovery(source) is Some((recipe, live)) else {
+    return None
+  }
   let base = { ..source, outputs: live, }
   guard base.short_cycle() is Some(plan) &&
-    plan.window() is Some(w) && w.can_batch(plan, entry) else { return None }
+    plan.window() is Some(w) &&
+    w.can_batch(plan, entry) else {
+    return None
+  }
   let mask = plan.span_masks[0]
   let moving = mask & w.fixed.lnot()
   let plan = { ..plan, pinned_spans: mask, }
   let c = Code::new(
-    compact=true, paged=true, leased=true, epoch_global=true,
-    relocate=parent.relocate, short_access=parent.short_access,
-    versioned=parent.versioned, shared=parent.shared,
+    compact=true,
+    paged=true,
+    leased=true,
+    epoch_global=true,
+    relocate=parent.relocate,
+    short_access=parent.short_access,
+    versioned=parent.versioned,
+    shared=parent.shared,
   )
   c.arm_steps = parent.arm_steps
   let n = plan.spans.length()
@@ -34,7 +47,10 @@ fn Code::short_entry(
   let args = ranges + 3 * n
   let b = leaf_batch(args + 6, c.arm_steps.length())
   let homes : LeafHomes = {
-    count: output, mask: output + 1, first: output + 2, active,
+    count: output,
+    mask: output + 1,
+    first: output + 2,
+    active,
     batch: Some(b),
   }
   c.get(BASE)
@@ -54,7 +70,8 @@ fn Code::short_entry(
   c.raw(b"\x52\x0d\x00")
   c.leaf_control()
   let snapshot = c.loop_snapshot(
-    plan.spans, held=active + 1,
+    plan.spans,
+    held=active + 1,
     roots=if plan.share_stamps { plan.pages } else { [] },
   )
   c.constants = Some(plan.nodes)
@@ -66,11 +83,18 @@ fn Code::short_entry(
   // transaction. Recompute only the start address on each trip.
   let probe = ready.copy()
   c.loop_spans(
-    plan.spans, Some(snapshot), None, anchors=Some(plan.reads),
-    definitions=Some((plan, probe)), opening=Some(moving), opened=w.fixed,
+    plan.spans,
+    Some(snapshot),
+    None,
+    anchors=Some(plan.reads),
+    definitions=Some((plan, probe)),
+    opening=Some(moving),
+    opened=w.fixed,
   )
   for i, span in plan.spans {
-    if (moving & (1UL << i)) == 0UL { continue }
+    if (moving & (1UL << i)) == 0UL {
+      continue
+    }
     c.span_address(plan.spans, span, None, Some((plan, probe)))
     let ptr = c.slot(@ir.SLOTS + i)
     let cache = ranges + 3 * i
@@ -82,7 +106,9 @@ fn Code::short_entry(
   }
   c.raw(b"\x03\x40")
   for i, span in plan.spans {
-    if (moving & (1UL << i)) == 0UL { continue }
+    if (moving & (1UL << i)) == 0UL {
+      continue
+    }
     let cache = ranges + 3 * i
     c.span_address(plan.spans, span, None, Some((plan, ready)))
     c.get(MOVE_ADDRESS)

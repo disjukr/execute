@@ -646,7 +646,11 @@ fn LeafBuilder::arithmetic(
   let (low, width) = if g.checked is Some(_) {
     range.input_limits()
   } else {
-    let first = if kind is (@fp.MUL | @fp.DIV) { 0x800001UL } else { 0x800000UL }
+    let first = if kind is (@fp.MUL | @fp.DIV) {
+      0x800001UL
+    } else {
+      0x800000UL
+    }
     (first, 0x7f7fffffUL - first)
   }
   let mag = v.binary(And, result, mask)
@@ -809,7 +813,11 @@ fn begin_leaf(
       None
     },
     ranges: Map([]),
-    checked: if check_ranges { Some(Map([])) } else { None },
+    checked: if check_ranges {
+      Some(Map([]))
+    } else {
+      None
+    },
     exits: [],
     visits: 0,
     forwarded: 0,
