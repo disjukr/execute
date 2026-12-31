@@ -2191,6 +2191,14 @@ pub fn emit(
     Some(o) => (o.sources.length(), o.labels)
     None => (blocks.length(), labels)
   }
+  let suffix = if order is None &&
+    leaf is None &&
+    relocate is Some((_, false)) &&
+    loop_edges is Some(route) {
+    caller_suffix(blocks, route, labels)
+  } else {
+    0
+  }
   for pos in 0..<count {
     let index = match order {
       Some(o) => o.sources[pos]
@@ -2428,7 +2436,7 @@ pub fn emit(
         // without precharging the caller or a longer sampled arm.
         c.block_budget(block.steps.length(), depth, checked is Some(_))
       } else {
-        c.loop_budget(edges, blocks, index, depth)
+        c.loop_budget(edges, blocks, index, depth, suffix)
       }
       true
     } else {
@@ -3447,7 +3455,8 @@ pub fn emit(
       } else {
         edge
       }
-      if independent_return && index + 1 < edges.length() {
+      if (independent_return && index + 1 < edges.length()) ||
+        index + 1 == suffix {
         // Exhaustion wins even when the conditional or actual RET
         // target differs from the observed continuation.
         c.yield_if_spent(depth)

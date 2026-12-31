@@ -34,6 +34,13 @@ count toward retirement. Stack projections and register definitions
 must account for both predecessors. A second arm leading back to
 an earlier block cannot use this shortcut.
 
+An open PE32 path can encounter a RET from a function whose caller
+was outside the trace. When the remaining suffix has at least six
+instructions and no earlier shortcut can bypass the RET, the callee
+can run with just its own budget. On a matching return, the caller's
+suffix checks the remaining allowance at its first block. A different
+return address leaves immediately with the committed PC and ESP.
+
 While preparing a private job the CPU can read observations from
 up to two more Tier 1 bodies. A frequent observed handoff or a
 return vote can nominate an owner. All selected pages enter the

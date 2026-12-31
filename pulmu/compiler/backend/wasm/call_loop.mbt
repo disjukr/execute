@@ -380,6 +380,44 @@ fn Code::loop_entry(
 }
 
 ///|
+/// When the trace starts inside a callee its first outer RET may
+/// return to a different caller. Split a long open path there so
+/// the caller does not increase the minimum budget for the callee.
+/// Keep short tails under the original guard. Every path entering
+/// the suffix must pass through the same checked RET.
+fn caller_suffix(
+  blocks : Array[@cfg.Block],
+  edges : Array[@ir.LoopEdge],
+  labels : Map[UInt64, Int32],
+) -> Int32 {
+  guard edges.length() == blocks.length() &&
+    edges.last() is Some({ transfer: Exit, retired: total, .. }) else {
+    return 0
+  }
+  let mut depth = 0
+  let mut furthest = 0
+  for i, edge in edges {
+    let block = blocks[i]
+    if edge.transfer is Conditional {
+      for pc in block.successors {
+        if labels.get(pc) is Some(dst) {
+          furthest = furthest.max(dst)
+        }
+      }
+    } else if edge.transfer is Return {
+      if depth > 0 {
+        depth -= 1
+      } else if furthest <= i && total - edge.retired >= 6 {
+        return i + 1
+      }
+    } else if @cfg.call(block.steps[block.steps.length() - 1]) {
+      depth += 1
+    }
+  }
+  0
+}
+
+///|
 /// The primary cycle needs a single trip guard. A RET from the
 /// second arm can reach the latch with a smaller residual budget.
 /// Demand the remaining suffix there before its first instruction.
@@ -389,9 +427,16 @@ fn Code::loop_budget(
   blocks : Array[@cfg.Block],
   index : Int32,
   depth : Int32,
+  suffix : Int32,
 ) -> Unit {
-  let last = edges.length() - 1
-  if index != 0 {
+  let mut last = edges.length() - 1
+  if suffix > 0 {
+    if index == 0 {
+      last = suffix - 1
+    } else if index != suffix {
+      return
+    }
+  } else if index != 0 {
     if edges.length() < blocks.length() {
       let call = blocks[last].steps
       guard blocks[index].pc == call[call.length() - 1].next else { return }
