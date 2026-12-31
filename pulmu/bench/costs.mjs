@@ -3,7 +3,7 @@
 // no installation API. Regenerate the selected module locally, witness
 // all inputs, then check the whole CPU frame and heap after every run.
 import {execFileSync} from "node:child_process";
-import {mkdtempSync,writeFileSync,unlinkSync,rmdirSync} from "node:fs";
+import {mkdtempSync,readFileSync,writeFileSync,rmSync,rmdirSync} from "node:fs";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {assemble,directMemory} from "./cycle.mjs";
@@ -48,17 +48,18 @@ function fpProbe(fp,stats) {
 export function disassemble(wasm) {
   // wasm2wat reads standard input as text on Windows.
   const dir=mkdtempSync(join(tmpdir(),"pulmu-cycle-"));
-  const path=join(dir,"cycle.wasm");
+  const path=join(dir,"cycle.wasm"),out=join(dir,"cycle.wat");
   let raw;
   try {
     writeFileSync(path,wasm,{flag:"wx"});
-    try {
-      raw=execFileSync("wasm2wat",[path,"--enable-threads","--enable-memory64","--enable-tail-call","--generate-names"],
-        {windowsHide:true,encoding:"utf8",maxBuffer:8*1024*1024});
-    } finally {
-      unlinkSync(path);
-    }
+    // WABT indents every instruction to its control depth. A repair
+    // can print more than 8 MiB even from a 280 KiB module.
+    execFileSync("wasm2wat",[path,"--enable-threads","--enable-memory64","--enable-tail-call",
+      "--generate-names","-o",out],{windowsHide:true});
+    raw=readFileSync(out,"utf8");
   } finally {
+    rmSync(out,{force:true});
+    rmSync(path,{force:true});
     rmdirSync(dir);
   }
   return raw.trimEnd().split(/\r?\n/).map(x=>x.trim());
