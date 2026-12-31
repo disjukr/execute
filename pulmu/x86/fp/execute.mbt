@@ -108,10 +108,10 @@ fn operation(
   a : Value,
   b : Value,
   dst : Int32,
-) -> (Value, Int32) {
+) -> Evaluated {
   if a.nan() || b.nan() {
     let selected = if a.nan() { a } else { b }
-    return (
+    return Evaluated::new(
       selected.quiet(),
       if a.signaling() || b.signaling() {
         INVALID
@@ -132,7 +132,12 @@ fn operation(
     SIN | COS | TAN => trig({ ..f, precision: 64, }, op, a)
     SCALE => scale({ ..f, precision: 64, }, a, b)
     ATAN => atan2({ ..f, precision: 64, }, a, b)
-    _ => if dst == EXT || dst >= I16 { (a, 0) } else { convert(f, a) }
+    _ =>
+      if dst == EXT || dst >= I16 {
+        Evaluated::new(a, 0)
+      } else {
+        convert(f, a)
+      }
   }
 }
 
@@ -379,7 +384,7 @@ fn precise(
     // any inexact result it would otherwise produce.
     return FPWords::new(0UL, DENORMAL.to_uint64() << 16)
   }
-  let (result, flags) = if op == ROUND {
+  let { value: result, flags, } = if op == ROUND {
     let mode = if !sse || (desc & (4 << 15)) != 0 {
       f.mode
     } else {
@@ -453,12 +458,12 @@ fn precise(
 ///|
 /// All representable values with exponent >= 63 are integral. Handle
 /// special values before conversion, preserving NaN payload and signed zero.
-fn integral(a : Value, mode : Int32) -> (Value, Int32) {
+fn integral(a : Value, mode : Int32) -> Evaluated {
   if a.nan() {
-    return (a.quiet(), if a.signaling() { INVALID } else { 0 })
+    return Evaluated::new(a.quiet(), if a.signaling() { INVALID } else { 0 })
   }
   if a.exp == ZERO || a.exp >= 63 {
-    return (a, 0)
+    return Evaluated::new(a, 0)
   }
   let { hi: whole, lo: tail, } = shift(a.sig, 0UL, 63 - a.exp)
   let inc = up(mode, a.neg, tail, (whole & 1UL) != 0UL)
@@ -469,5 +474,5 @@ fn integral(a : Value, mode : Int32) -> (Value, Int32) {
   } else {
     INEXACT
   }
-  (normalized(a.neg, 63, whole + inc.to_uint64()), flags)
+  Evaluated::new(normalized(a.neg, 63, whole + inc.to_uint64()), flags)
 }

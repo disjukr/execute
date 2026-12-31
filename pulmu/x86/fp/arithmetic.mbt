@@ -6,16 +6,16 @@ fn greater_magnitude(x : Value, y : Value) -> Bool {
 }
 
 ///|
-fn add(f : Format, a : Value, b : Value) -> (Value, Int32) {
+fn add(f : Format, a : Value, b : Value) -> Evaluated {
   let (x, y) = if greater_magnitude(b, a) { (b, a) } else { (a, b) }
   if x.exp == SPECIAL {
     if y.exp == SPECIAL && x.neg != y.neg {
-      return (indefinite(), INVALID)
+      return Evaluated::new(indefinite(), INVALID)
     }
-    return (x, 0)
+    return Evaluated::new(x, 0)
   }
   if x.neg != y.neg && x.exp == y.exp && x.sig == y.sig {
-    return (zero(f.mode == 1), 0)
+    return Evaluated::new(zero(f.mode == 1), 0)
   }
   if y.exp == ZERO {
     return convert(f, x)
@@ -65,16 +65,16 @@ fn product(a : UInt64, b : UInt64) -> WordPair {
 }
 
 ///|
-fn multiply(f : Format, x : Value, y : Value) -> (Value, Int32) {
+fn multiply(f : Format, x : Value, y : Value) -> Evaluated {
   let neg = x.neg != y.neg
   if x.exp == SPECIAL || y.exp == SPECIAL {
     if x.exp == ZERO || y.exp == ZERO {
-      return (indefinite(), INVALID)
+      return Evaluated::new(indefinite(), INVALID)
     }
-    return (infinity(neg), 0)
+    return Evaluated::new(infinity(neg), 0)
   }
   if x.exp == ZERO || y.exp == ZERO {
-    return (zero(neg), 0)
+    return Evaluated::new(zero(neg), 0)
   }
   let { hi: h, lo: l, } = product(x.sig, y.sig)
   if h >= TOP {

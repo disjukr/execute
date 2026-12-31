@@ -43,7 +43,7 @@ fn rounded(
   e : Int32,
   h : UInt64,
   l : UInt64,
-) -> (Value, Int32) {
+) -> Evaluated {
   let min = 1 - f.limit
   // For unmasked x87 register exceptions, wrap the exponent by
   // 3 * 2^13. Keep the full significand until precision rounding.
@@ -67,9 +67,9 @@ fn rounded(
   } else if exp > f.limit {
     let inf = f.mode == 0 || (f.mode == 1 && neg) || (f.mode == 2 && !neg)
     if inf {
-      return (infinity(neg), OVERFLOW | INEXACT | INCREMENT)
+      return Evaluated::new(infinity(neg), OVERFLOW | INEXACT | INCREMENT)
     }
-    return (
+    return Evaluated::new(
       { neg, exp: f.limit, sig: 0xffffffffffffffffUL << cut, },
       OVERFLOW | INEXACT,
     )
@@ -95,13 +95,13 @@ fn rounded(
       }
     }
   }
-  (normalized(neg, exp, sig), flags)
+  Evaluated::new(normalized(neg, exp, sig), flags)
 }
 
 ///|
-fn convert(f : Format, v : Value) -> (Value, Int32) {
+fn convert(f : Format, v : Value) -> Evaluated {
   if v.exp == ZERO || v.exp == SPECIAL {
-    return (v, 0)
+    return Evaluated::new(v, 0)
   }
   rounded(f, v.neg, v.exp, v.sig, 0UL)
 }

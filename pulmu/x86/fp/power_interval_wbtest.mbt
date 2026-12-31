@@ -60,7 +60,7 @@ test "power intervals reject uncertain halfway, carry and cancellation" {
         ] {
         let all = 0xffffffffffffffffUL
         let (sig, meta) = fraction_round(ctrl, neg, 0, all, tail)
-        let (v, flags) = rounded(
+        let { value: v, flags, } = rounded(
           { ..format(EXT, ctrl.to_int(), false), precision: 64, },
           neg,
           -1,

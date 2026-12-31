@@ -29,23 +29,25 @@ fn log_fraction(x : @bigint.BigInt) -> @bigint.BigInt {
 ///|
 /// Compute y*log2(x) or y*log2(1+x) and round once. In the small
 /// log1p case keep the exponent separate to avoid cancellation.
-fn log_product(
-  f : Format,
-  y : Value,
-  x : Value,
-  plus_one : Bool,
-) -> (Value, Int32) {
+fn log_product(f : Format, y : Value, x : Value, plus_one : Bool) -> Evaluated {
   if x.exp == ZERO {
     if plus_one {
       return multiply(f, y, x)
     }
     if y.exp == ZERO {
-      return (indefinite(), INVALID)
+      return Evaluated::new(indefinite(), INVALID)
     }
-    return (infinity(!y.neg), if y.exp == SPECIAL { 0 } else { DIV_ZERO })
+    return Evaluated::new(
+      infinity(!y.neg),
+      if y.exp == SPECIAL {
+        0
+      } else {
+        DIV_ZERO
+      },
+    )
   }
   if x.neg && (!plus_one || x.exp >= 0) {
-    return (indefinite(), INVALID)
+    return Evaluated::new(indefinite(), INVALID)
   }
   if x.exp == SPECIAL {
     return multiply(f, y, x)
@@ -57,10 +59,10 @@ fn log_product(
   let sign = if plus_one { x.neg } else { x.exp < 0 }
   let neg = sign != y.neg
   if y.exp == ZERO {
-    return (zero(neg), 0)
+    return Evaluated::new(zero(neg), 0)
   }
   if y.exp == SPECIAL {
-    return (infinity(neg), 0)
+    return Evaluated::new(infinity(neg), 0)
   }
   let sig = @bigint.BigInt::from_uint64(x.sig)
   let (mag, exp) = if plus_one && x.exp < -96 {
@@ -77,7 +79,7 @@ fn log_product(
     (if log < 0N { 0N - log } else { log }, 0)
   }
   if mag.is_zero() {
-    return (zero(neg), 0)
+    return Evaluated::new(zero(neg), 0)
   }
   let product = mag * @bigint.BigInt::from_uint64(y.sig)
   round_fixed(f, neg, product, exponent=exp + y.exp - 63)
@@ -86,18 +88,18 @@ fn log_product(
 ///|
 /// F2XM1 has a defined finite input interval of [-1,1]. Evaluate
 /// expm1(x*ln(2)) directly without subtracting nearly equal numbers.
-fn exp2m1(f : Format, x : Value) -> (Value, Int32) {
+fn exp2m1(f : Format, x : Value) -> Evaluated {
   if x.exp == ZERO {
-    return (x, 0)
+    return Evaluated::new(x, 0)
   }
   if x.exp == SPECIAL {
-    return (if x.neg { normalized(true, 63, 1UL) } else { x }, 0)
+    return Evaluated::new(if x.neg { normalized(true, 63, 1UL) } else { x }, 0)
   }
   if x.exp == 0 && x.sig == TOP {
-    return ({ ..x, exp: if x.neg { -1 } else { 0 }, }, 0)
+    return Evaluated::new({ ..x, exp: if x.neg { -1 } else { 0 }, }, 0)
   }
   if x.exp >= 0 {
-    return (x, 0)
+    return Evaluated::new(x, 0)
   }
   let z = (@bigint.BigInt::from_uint64(x.sig) * ln2) >> 63
   if x.exp < -96 {
@@ -114,15 +116,15 @@ fn exp2m1(f : Format, x : Value) -> (Value, Int32) {
 }
 
 ///|
-fn scale(f : Format, x : Value, y : Value) -> (Value, Int32) {
+fn scale(f : Format, x : Value, y : Value) -> Evaluated {
   if y.exp == SPECIAL {
     if (x.exp == ZERO && !y.neg) || (x.exp == SPECIAL && y.neg) {
-      return (indefinite(), INVALID)
+      return Evaluated::new(indefinite(), INVALID)
     }
-    return (if y.neg { zero(x.neg) } else { infinity(x.neg) }, 0)
+    return Evaluated::new(if y.neg { zero(x.neg) } else { infinity(x.neg) }, 0)
   }
   if x.exp == ZERO || x.exp == SPECIAL || y.exp < 0 {
-    return (x, 0)
+    return Evaluated::new(x, 0)
   }
   // A shift >= 2^16 exceeds the full x87 exponent range in either
   // direction. Let rounded handle overflow, underflow and directed modes.

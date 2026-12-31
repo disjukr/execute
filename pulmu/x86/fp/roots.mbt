@@ -42,19 +42,19 @@ fn quotient_remainder(x : UInt64, d : UInt64, q : UInt64) -> UInt64 {
 ///|
 /// Generate the leading bit and 63 fraction bits. Compare the remainder
 /// against half the divisor without overflowing a doubled remainder.
-fn divide(f : Format, x : Value, y : Value) -> (Value, Int32) {
+fn divide(f : Format, x : Value, y : Value) -> Evaluated {
   let neg = x.neg != y.neg
   if (x.exp == SPECIAL && y.exp == SPECIAL) || (x.exp == ZERO && y.exp == ZERO) {
-    return (indefinite(), INVALID)
+    return Evaluated::new(indefinite(), INVALID)
   }
   if x.exp == SPECIAL {
-    return (infinity(neg), 0)
+    return Evaluated::new(infinity(neg), 0)
   }
   if y.exp == SPECIAL || x.exp == ZERO {
-    return (zero(neg), 0)
+    return Evaluated::new(zero(neg), 0)
   }
   if y.exp == ZERO {
-    return (infinity(neg), DIV_ZERO)
+    return Evaluated::new(infinity(neg), DIV_ZERO)
   }
   let d = y.sig
   let small = x.sig < d
@@ -78,7 +78,7 @@ fn divide(f : Format, x : Value, y : Value) -> (Value, Int32) {
 /// The binary64 root of that word supplies only an estimate. Compute
 /// the exact upper half of floor(sqrt(M)) with integer comparisons.
 #inline
-fn root_parts(sig : UInt64, odd : Bool) -> (UInt64, UInt64) {
+fn root_parts(sig : UInt64, odd : Bool) -> WordPair {
   let hi = if odd { sig } else { sig >> 1 }
   let lo = if odd { 0UL } else { sig << 63 }
   let mut h = hi.to_double().sqrt().to_uint64()
@@ -102,7 +102,7 @@ fn root_parts(sig : UInt64, odd : Bool) -> (UInt64, UInt64) {
     // q is one too large. The corrected remainder is 2*q-1-deficit.
     // It is positive because deficit < B^2 and q > B^2/2.
     let deficit = square - lower
-    return (q - 1UL, if deficit < q { TOP + 1UL } else { 1UL })
+    return { hi: q - 1UL, lo: if deficit < q { TOP + 1UL } else { 1UL }, }
   }
   // (q + 1/2)^2 is never an integer. Distinguish an exact result,
   // a remainder below that threshold, and one above it.
@@ -113,21 +113,21 @@ fn root_parts(sig : UInt64, odd : Bool) -> (UInt64, UInt64) {
   } else {
     (r != 0UL).to_uint64()
   }
-  (q, tail)
+  { hi: q, lo: tail, }
 }
 
 ///|
-fn root(f : Format, x : Value) -> (Value, Int32) {
+fn root(f : Format, x : Value) -> Evaluated {
   if x.exp == ZERO {
-    return (x, 0)
+    return Evaluated::new(x, 0)
   }
   if x.neg {
-    return (indefinite(), INVALID)
+    return Evaluated::new(indefinite(), INVALID)
   }
   if x.exp == SPECIAL {
-    return (x, 0)
+    return Evaluated::new(x, 0)
   }
   let odd = (x.exp & 1) != 0
-  let (q, tail) = root_parts(x.sig, odd)
+  let { hi: q, lo: tail, } = root_parts(x.sig, odd)
   rounded(f, false, x.exp >> 1, q, tail)
 }

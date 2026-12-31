@@ -59,7 +59,7 @@ fn fraction_round(
   guard distance > radius && distance < TOP - radius else { return (0UL, 0UL) }
   let head = if shift == 0 { hi } else { (hi << shift) | (lo >> (64 - shift)) }
   let f = format(EXT, ctrl.to_int(), false)
-  let (value, flags) = rounded(
+  let { value, flags, } = rounded(
     { ..f, precision: 64, },
     neg,
     e,

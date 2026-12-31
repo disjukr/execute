@@ -24,15 +24,22 @@ fn sincos(t : @bigint.BigInt) -> (@bigint.BigInt, @bigint.BigInt) {
 }
 
 ///|
-fn trig(f : Format, op : Int32, x : Value) -> (Value, Int32) {
+fn trig(f : Format, op : Int32, x : Value) -> Evaluated {
   if x.exp == SPECIAL {
-    return (indefinite(), INVALID)
+    return Evaluated::new(indefinite(), INVALID)
   }
   if x.exp == ZERO {
-    return (if op == COS { normalized(false, 63, 1UL) } else { x }, 0)
+    return Evaluated::new(
+      if op == COS {
+        normalized(false, 63, 1UL)
+      } else {
+        x
+      },
+      0,
+    )
   }
   if x.exp >= 63 {
-    return (x, 1024)
+    return Evaluated::new(x, 1024)
   }
   let sig = @bigint.BigInt::from_uint64(x.sig) << (FRACTION - 63)
   if x.exp < -80 {

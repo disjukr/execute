@@ -46,7 +46,8 @@ fn check_root(sig : UInt64, odd : Bool) -> Unit raise {
   } else {
     (r != 0UL).to_uint64()
   }
-  assert_eq(root_parts(sig, odd), (q, tail))
+  let parts = root_parts(sig, odd)
+  assert_eq((parts.hi, parts.lo), (q, tail))
 }
 
 ///|

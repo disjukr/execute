@@ -14,7 +14,7 @@ fn round_fixed(
   neg : Bool,
   n : @bigint.BigInt,
   exponent~ : Int32 = 0,
-) -> (Value, Int32) {
+) -> Evaluated {
   let bits = n.bit_length()
   let hi = (n >> (bits - 64)).to_uint64()
   let lo = (n >> (bits - 128)).to_uint64()
@@ -44,9 +44,13 @@ fn atan_unit(z : @bigint.BigInt) -> @bigint.BigInt {
 }
 
 ///|
-fn atan2(f : Format, y : Value, x : Value) -> (Value, Int32) {
+fn atan2(f : Format, y : Value, x : Value) -> Evaluated {
   if y.exp == ZERO || (x.exp == SPECIAL && y.exp != SPECIAL) {
-    return if x.neg { round_fixed(f, y.neg, pi) } else { (zero(y.neg), 0) }
+    return if x.neg {
+      round_fixed(f, y.neg, pi)
+    } else {
+      Evaluated::new(zero(y.neg), 0)
+    }
   }
   if x.exp == ZERO || (y.exp == SPECIAL && x.exp != SPECIAL) {
     return round_fixed(f, y.neg, pi >> 1)
