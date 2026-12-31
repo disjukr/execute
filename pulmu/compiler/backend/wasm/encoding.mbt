@@ -64,6 +64,9 @@ priv struct Code {
   // Patch the imported move first. Only unguarded accesses may
   // redirect it through a module-local lease probe.
   move_calls : Array[(Int32, Int32, Bool)]
+  // One bit per outlined scalar helper. A failed range check need
+  // not invalidate any individual operand of that range.
+  mut retry_low : Int32
   mut range_reads : Int32
   mut range_scans : Int32
   mut outline : Bool
@@ -154,6 +157,7 @@ fn Code::new(
     probe_calls: [],
     lease_calls: [],
     move_calls: [],
+    retry_low: 0,
     range_reads: 0,
     range_scans: 0,
     outline: false,
@@ -695,7 +699,7 @@ fn Code::finish(
             tags,
             move_ids[index],
             low,
-            self.fields is Some(_) || self.stack_fields is Some(_),
+            (self.retry_low & (1 << index)) != 0,
           ),
         )
       }

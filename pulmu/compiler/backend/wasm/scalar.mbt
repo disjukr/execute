@@ -215,12 +215,12 @@ fn indexed_move(
   let size = index & 3
   c.raw(b"\x01\x01\x7e\x02\x40")
   c.private_span(tags, Some(1 << size))
-  // Only a failed field guard can skip the PE32 dword probe. A missing
+  // A failed field or group guard can skip a scalar probe. A missing
   // entry can still be served by a full-address translation tag.
   // An AMD64 helper consumes its own translation before returning.
   // No later store can reuse a read-only entry, or vice versa.
   let rights = if low { 3 } else if index < 4 { 1 } else { 2 }
-  c.private_frame(tags, 3, 0, low && (size != 2 || retry_low), rights~)
+  c.private_frame(tags, 3, 0, low && retry_low, rights~)
   c.get(1)
   c.lit(4095UL)
   c.raw(b"\x83\x7c")
@@ -753,6 +753,7 @@ fn Code::indexed_pointer(c : Code, bytes : Int32, scratch : Int32) -> Unit {
 ///|
 /// On a miss resume at indexed_move with the original address.
 /// STOP is scratch only between a successful probe and the outer exit.
+/// Return true only if this exact scalar address had its own check.
 fn Code::indexed_dword(
   c : Code,
   a : Int32,
@@ -760,7 +761,7 @@ fn Code::indexed_dword(
   result : Int32,
   word : (Int32, Int32?)?,
   from_stack : @optimize.SavedWord?,
-) -> Unit {
+) -> Bool {
   let bound = if from_stack is Some(saved) {
     Some(saved.offset)
   } else {
@@ -828,6 +829,7 @@ fn Code::indexed_dword(
     c.value(a)
     c.set(MOVE_ADDRESS)
   }
+  bound is None
 }
 
 ///|
@@ -846,9 +848,7 @@ fn Code::move_call(
 ) -> Unit {
   c.publish_word()
   let direct = retry_lease && indexed && bytes == 4 && c.low_index()
-  if direct {
-    c.indexed_dword(a, store, result, word, from_stack)
-  }
+  let tested = direct && c.indexed_dword(a, store, result, word, from_stack)
   c.get(FRAME)
   if direct {
     c.get(MOVE_ADDRESS)
@@ -876,6 +876,12 @@ fn Code::move_call(
     }
   } else {
     bytes.ctz() + (if store is Some(_) { 4 } else { 0 })
+  }
+  // All callers of this width share one helper. Keep the scalar
+  // lookup if even one caller only checked a wider span or skipped
+  // the inline probe. A split last store must not hide earlier loads.
+  if retry_lease && !tested && index < 8 {
+    c.retry_low = c.retry_low | (1 << index)
   }
   c.move_calls.push((c.bytes.length(), index, retry_lease))
   c.op(0)
