@@ -20,11 +20,11 @@ fn add(f : Format, a : Value, b : Value) -> (Value, Int32) {
   if y.exp == ZERO {
     return convert(f, x)
   }
-  let (hi, lo) = shift(y.sig, 0UL, x.exp - y.exp)
+  let { hi, lo, } = shift(y.sig, 0UL, x.exp - y.exp)
   if x.neg == y.neg {
     let sum = x.sig + hi
     if sum < x.sig {
-      let (h, l) = shift(sum, lo, 1)
+      let { hi: h, lo: l, } = shift(sum, lo, 1)
       return rounded(f, x.neg, x.exp + 1, h | TOP, l)
     }
     return rounded(f, x.neg, x.exp, sum, lo)

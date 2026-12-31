@@ -423,7 +423,7 @@ fn precise(
       (pack(if flush { zero(result.neg) } else { result }, dst == F32), 0UL)
     }
     _ => {
-      let (n, extra) = integer(
+      let { word: n, flags: extra, } = integer(
         result,
         dst,
         if op == TRUNCATE {
@@ -455,7 +455,7 @@ fn integral(a : Value, mode : Int32) -> (Value, Int32) {
   if a.exp == ZERO || a.exp >= 63 {
     return (a, 0)
   }
-  let (whole, tail) = shift(a.sig, 0UL, 63 - a.exp)
+  let { hi: whole, lo: tail, } = shift(a.sig, 0UL, 63 - a.exp)
   let inc = up(mode, a.neg, tail, (whole & 1UL) != 0UL)
   let flags = if tail == 0UL {
     0

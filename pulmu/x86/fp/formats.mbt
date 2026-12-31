@@ -87,7 +87,14 @@ fn extended(x : Value) -> (UInt64, UInt64) {
 }
 
 ///|
-fn integer(x : Value, kind : Int32, mode : Int32) -> (UInt64, Int32) {
+#valtype
+priv struct IntegerResult {
+  word : UInt64
+  flags : Int32
+}
+
+///|
+fn integer(x : Value, kind : Int32, mode : Int32) -> IntegerResult {
   integer_bits_result(x.sig, x.exp, x.neg, kind, mode)
 }
 
@@ -98,21 +105,21 @@ fn integer_bits_result(
   neg : Bool,
   kind : Int32,
   mode : Int32,
-) -> (UInt64, Int32) {
+) -> IntegerResult {
   let bits = integer_bits(kind)
   let indefinite = 1UL << (bits - 1)
   let mask = 0xffffffffffffffffUL >> (64 - bits)
   if exp >= 64 {
-    return (indefinite, INVALID)
+    return { word: indefinite, flags: INVALID, }
   }
   if exp == ZERO {
-    return (0UL, 0)
+    return { word: 0UL, flags: 0, }
   }
-  let (whole, tail) = shift(sig, 0UL, 63 - exp)
+  let { hi: whole, lo: tail, } = shift(sig, 0UL, 63 - exp)
   let inc = up(mode, neg, tail, (whole & 1UL) != 0UL)
   let n = whole + inc.to_uint64()
   if n > indefinite || (n == indefinite && !neg) {
-    return (indefinite, INVALID)
+    return { word: indefinite, flags: INVALID, }
   }
   let flags = if tail == 0UL {
     0
@@ -121,7 +128,7 @@ fn integer_bits_result(
   } else {
     INEXACT
   }
-  ((if neg { 0UL - n } else { n }) & mask, flags)
+  { word: (if neg { 0UL - n } else { n }) & mask, flags, }
 }
 
 ///|

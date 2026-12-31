@@ -37,7 +37,7 @@ fn unpack_decimal(lo : UInt64, hi : UInt64) -> X87Result {
 ///|
 fn pack_decimal(lo : UInt64, hi : UInt64, control : UInt64) -> X87Result {
   let (x, _) = decode(EXT, lo, hi, false)
-  let (word, flags) = integer(x, I64, (control.to_int() >> 10) & 3)
+  let { word, flags, } = integer(x, I64, (control.to_int() >> 10) & 3)
   let mut n = if x.neg { 0UL - word } else { word }
   // Check the rounded magnitude. Overflow replaces PE/C1 with IE.
   if (flags & INVALID) != 0 || n >= 1000000000000000000UL {

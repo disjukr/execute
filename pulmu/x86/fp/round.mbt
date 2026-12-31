@@ -3,21 +3,24 @@
 ///|
 /// Shift the concatenation right, retaining whether any discarded bit
 /// was nonzero in the low bit. Never ask a host shift to shift by 64.
-fn shift(hi : UInt64, lo : UInt64, n : Int32) -> (UInt64, UInt64) {
+fn shift(hi : UInt64, lo : UInt64, n : Int32) -> WordPair {
   if n <= 0 {
-    return (hi, lo)
+    return { hi, lo, }
   }
   if n >= 128 {
-    return (0UL, ((hi | lo) != 0UL).to_uint64())
+    return { hi: 0UL, lo: ((hi | lo) != 0UL).to_uint64(), }
   }
   if n >= 64 {
     if n == 64 {
-      return (0UL, hi | (lo != 0UL).to_uint64())
+      return { hi: 0UL, lo: hi | (lo != 0UL).to_uint64(), }
     }
-    (0UL, (hi >> (n - 64)) | (((hi << (128 - n)) | lo) != 0UL).to_uint64())
+    {
+      hi: 0UL,
+      lo: (hi >> (n - 64)) | (((hi << (128 - n)) | lo) != 0UL).to_uint64(),
+    }
   } else {
     let sticky = (lo << (64 - n) != 0UL).to_uint64()
-    (hi >> n, (hi << (64 - n)) | (lo >> n) | sticky)
+    { hi: hi >> n, lo: (hi << (64 - n)) | (lo >> n) | sticky, }
   }
 }
 
@@ -48,9 +51,9 @@ fn rounded(
   let wrap = e < min && (f.traps & UNDERFLOW) != 0
   let tiny = e < min && !wrap
   let mut exp = if wrap { e + 24576 } else if tiny { min } else { e }
-  let (hi, lo) = if tiny { shift(h, l, min - e) } else { (h, l) }
+  let { hi, lo, } = if tiny { shift(h, l, min - e) } else { { hi: h, lo: l, } }
   let cut = 64 - f.precision
-  let (bits, lost) = shift(hi, lo, cut)
+  let { hi: bits, lo: lost, } = shift(hi, lo, cut)
   let inc = up(f.mode, neg, lost, (bits & 1UL) != 0UL)
   let mut sig = (bits + inc.to_uint64()) << cut
   if sig == 0UL && inc {
@@ -83,9 +86,9 @@ fn rounded(
       if sig < TOP {
         flags = flags | UNDERFLOW
       } else {
-        let (full, tail) = shift(h, l, cut)
+        let { hi: full, lo: tail, } = shift(h, l, cut)
         if e < min - 1 ||
-          full != (0xffffffffffffffffUL >> cut) ||
+          full != 0xffffffffffffffffUL >> cut ||
           !up(f.mode, neg, tail, true) {
           flags = flags | UNDERFLOW
         }

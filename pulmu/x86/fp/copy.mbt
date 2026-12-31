@@ -157,7 +157,7 @@ fn x87_integer(
       (control.to_int() >> 10) & 3
     }
     let dst = (desc >> 11) & 7
-    let (lo, flags) = integer_bits_result(
+    let { word: lo, flags, } = integer_bits_result(
       x,
       e - 16383,
       xh >= 32768UL,
