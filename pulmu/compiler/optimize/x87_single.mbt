@@ -314,6 +314,16 @@ fn ComparisonCut::feeds(
 }
 
 ///|
+/// Only groups carrying a binary32 stack can start with an isolated
+/// store after a size cut. A dense PE32 baseline also has a larger
+/// budget for the checks and recovery blocks within one expression.
+pub(all) enum SingleGrouping {
+  Standalone
+  FixedCells
+  Dense32
+}
+
+///|
 /// A final arithmetic result needs its own C1. Earlier results can
 /// omit the direction when a later instruction will overwrite it.
 /// Arithmetic requires PE to be sticky at run time.
@@ -323,7 +333,7 @@ pub fn single_x87(
   first : Int32,
   x87~ : Map[UInt64, Int32]? = None,
   comparison_tail~ : Bool = false,
-  fixed_cells~ : Bool = false,
+  grouping~ : SingleGrouping = Standalone,
   wide_math~ : Bool = false,
 ) -> (Int32, SingleExpression)? {
   guard first >= 0 && first < parts.length() else { return None }
@@ -331,6 +341,7 @@ pub fn single_x87(
   guard steps[start].x87 is Some((initial, _)) else { return None }
   // A private, fully planned stack can start a fresh group right
   // after a cut for a store limit or the expression size bound.
+  let fixed_cells = !(grouping is Standalone)
   let entry = fixed_cells || start == 0 || steps[start - 1].x87 is None
   guard initial is (Load(_) | Sign(_) | Exchange(_) | Arithmetic(_, _, _, _, _)) ||
     (entry && initial is (Store(_, _, _) | Compare(_, _, _, _))) else {
@@ -358,7 +369,12 @@ pub fn single_x87(
     x87 is Some(table) &&
     table.get(steps[start].pc) is Some(mode) &&
     (mode & @ir.X87_WIDE) != 0
-  let width = if use_wide { 24 } else { 12 }
+  // A dense PE32 baseline can keep binary32 images live across
+  // multiple outputs. Bound both SSA growth and the number of
+  // recovery sites. Keep the wider precision proof on its own budget.
+  let dense = grouping is Dense32 && !use_wide
+  let width = if dense { 32 } else if use_wide { 24 } else { 12 }
+  let store_limit = if dense { 6 } else { 4 }
   let limit = first + width
   let mut cut : ComparisonCut? = None
   // Inspect at most one more group, even in an unbroken run without
@@ -509,7 +525,7 @@ pub fn single_x87(
       // An inexact integer conversion adds sticky PE. End the plan
       // here so a later store cannot hide that exception or its C1.
       if exit is (Test(_, _, _) | Write(_, @fp.I16 | @fp.I32 | @fp.I64, _)) ||
-        stages.length() == 4 {
+        stages.length() == store_limit {
         break
       }
     } else {

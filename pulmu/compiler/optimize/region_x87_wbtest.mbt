@@ -54,12 +54,44 @@ test "fixed x87 cells meet at a diamond and the loop header" {
 }
 
 ///|
+test "dense PE32 groups keep six precise store exits without widening region plans" {
+  // Each result depends on the previous store. Commit at every FSTP.
+  let field = b"\xd9\x03\xd8\x4b\x04\xd8\x43\x08\xd9\x1b"
+  let pair = field + field
+  let code = pair + pair + pair + field
+  let block = ssa_block(0UL, code, [], long_mode=false)
+  let body = baseline(block.steps)
+  let (small, _) = single_x87(block.steps, body, 0, grouping=FixedCells).unwrap()
+  assert_eq(small, 12)
+  let group = baseline_frame32([block], _ => body, None).unwrap()[0]
+  assert_eq(group.length(), 2)
+  assert_eq(group[0].until, 24)
+  assert_eq(group[24].until, 28)
+  let plan = group[0].plan
+  assert_eq(plan.stages.length(), 6)
+  for i, stage in plan.stages {
+    assert_eq(stage.count, (i + 1) * 4)
+    assert_eq(stage.height, 0)
+    assert_true(stage.exit is Write(_, _, _))
+  }
+  let denied = Map([(block.steps[20].pc, @ir.X87_REJECTED)])
+  let (cut, _) = single_x87(
+    block.steps,
+    body,
+    0,
+    grouping=Dense32,
+    x87=Some(denied),
+  ).unwrap()
+  assert_eq(cut, 20)
+}
+
+///|
 test "deferred tag writes require an owned stack at every store" {
   for mode in [false, true] {
     fn accepts(bytes : Bytes, depth : Int32) -> Bool {
       let block = ssa_block(0UL, bytes, [], long_mode=mode)
       let parts = optimize(block.steps, split_stores=true)
-      let (end, plan) = single_x87(block.steps, parts, 0, fixed_cells=true).unwrap()
+      let (end, plan) = single_x87(block.steps, parts, 0, grouping=FixedCells).unwrap()
       end == parts.length() && plan.owns_top(depth)
     }
     // The pending image can survive a pop, including a zero.

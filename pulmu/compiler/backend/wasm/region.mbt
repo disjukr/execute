@@ -2904,7 +2904,7 @@ pub fn emit(
                   i,
                   x87~,
                   comparison_tail=traced || c.short_access,
-                  fixed_cells=baseline_x87,
+                  grouping=if baseline_x87 { Dense32 } else { Standalone },
                   wide_math=pe32 && !optimize && !traced && c.cells is None,
                 )
             })

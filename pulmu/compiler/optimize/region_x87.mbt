@@ -72,6 +72,7 @@ fn float_sites(
   sites : Map[Int32, FloatSite],
   incoming : Int32,
   defer_tags : Bool,
+  grouping : SingleGrouping,
 ) -> (Int32, Int32)? {
   let mut height = incoming
   let mut shifts = 0
@@ -87,7 +88,7 @@ fn float_sites(
         i,
         x87=evidence,
         comparison_tail=true,
-        fixed_cells=true,
+        grouping~,
       )
       is Some((until, plan)) {
       // Self loops can have a separate invariant preheader and a
@@ -131,7 +132,7 @@ pub fn baseline_frame32(
   for b, block in blocks {
     if block.steps.any(s => s.x87 is Some(_)) {
       guard !block.successors.contains(block.pc) &&
-        float_sites(block, fragments(b), evidence, sites[b], 0, true)
+        float_sites(block, fragments(b), evidence, sites[b], 0, true, Dense32)
         is Some((0, _)) else {
         return None
       }
@@ -182,6 +183,7 @@ fn RegionGraph::float_frame(
         sites[b],
         entry[b],
         defer_tags,
+        FixedCells,
       )
       is Some((height, changes)) else {
       return None

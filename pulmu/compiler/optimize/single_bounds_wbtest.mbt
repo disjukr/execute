@@ -6,7 +6,7 @@ test "single bounds track magnitude and grid through the actual x87 use graph" {
     fn checks(code : Bytes) -> FixedArray[SingleCheck] raise {
       let block = ssa_block(0UL, code, [], long_mode=wide)
       let parts = optimize(block.steps, split_stores=true)
-      let (end, plan) = single_x87(block.steps, parts, 0, fixed_cells=true).unwrap()
+      let (end, plan) = single_x87(block.steps, parts, 0, grouping=FixedCells).unwrap()
       assert_eq(end, parts.length())
       plan.normal_checks().unwrap()
     }
