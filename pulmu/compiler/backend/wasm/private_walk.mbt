@@ -76,6 +76,90 @@ fn walk_carry(
 }
 
 ///|
+fn walk_vector(n : @ir.Node) -> Bool {
+  n
+  is (Lanes(_, _, _, _)
+  | Shuffle(_, _, _, _, _)
+  | Narrow(_, _, _, _)
+  | Swizzle(_, _, _)
+  | PackedShift(_, _, _, _)
+  | Load(_, _, 8))
+}
+
+///|
+/// Values scheduled after the last backedge outlive the ordinary
+/// last-use order. Preserve their inputs across all early operations.
+fn WalkCarry::vector_uses(
+  schedule : WalkCarry,
+  plan : @optimize.LoopBody,
+  homes : FixedArray[Int32],
+) -> FixedArray[Int32]? {
+  let end = plan.nodes.length()
+  guard plan.nodes.any(walk_vector) else { return None }
+  let last = FixedArray::make(end, -1)
+  fn retain(id : Int32, at : Int32) {
+    if id >= @ir.SLOTS {
+      let j = id - @ir.SLOTS
+      last[j] = last[j].max(at)
+    }
+  }
+  for i, node in plan.nodes {
+    guard homes[i] != 0 else { continue }
+    let stop = if schedule.early[@ir.SLOTS + i] { i } else { end }
+    node.each_input(id => retain(id, stop))
+  }
+  for (_, id) in plan.writes {
+    retain(id, end)
+  }
+  for s in plan.stores {
+    retain(s.value, end)
+  }
+  if schedule.condition is Some((id, _)) {
+    retain(id, end)
+  }
+  Some(last)
+}
+
+///|
+/// A successful pair defines both halves at once. The destination
+/// can replace a source only after both of its halves are dead.
+fn Code::walk_pair(
+  c : Code,
+  plan : @optimize.LoopBody,
+  last : FixedArray[Int32],
+  i : Int32,
+) -> Bool {
+  let low = plan.nodes[i]
+  guard walk_vector(low) else { return false }
+  let mut target = c.vector_count
+  for k in 0..<c.vector_count {
+    let old = c.vector_ids[k] - @ir.SLOTS
+    if last[old] <= i + 1 && last[old + 1] <= i + 1 {
+      target = k
+      break
+    }
+  }
+  guard target < c.vector_ids.length() else { return false }
+  let id = i + @ir.SLOTS
+  let high = plan.nodes[i + 1]
+  if low is Load(_, _, 8) {
+    guard high is Load(_, _, 8) &&
+      plan.reads[id] is Field(a, d) &&
+      plan.reads[id + 1] is Field(b, e) &&
+      a == b &&
+      e == d + 8 else {
+      return false
+    }
+    c.get(c.slot(@ir.SLOTS + a))
+    c.op(0xfd)
+    c.mem(0x00, 0, d)
+    c.vector_results(i, target~)
+    return true
+  }
+  c.pair(low, high, i, target~)
+}
+
+///|
 fn Code::walk_exit(
   c : Code,
   plan : @optimize.LoopBody,
@@ -112,6 +196,7 @@ fn Code::walk_exit(
     }
   }
   c.assign(plan.writes)
+  c.vector_count = 0
   c.aliases = None
   c.constants = None
   c.raw(b"\x0b\x0c\x01\x0b")

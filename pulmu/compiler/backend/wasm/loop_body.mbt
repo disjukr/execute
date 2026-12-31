@@ -408,7 +408,7 @@ fn Code::loop_body(
   private32~ : Bool = false,
   ordered~ : Bool = false,
   segments~ : Int32 = 0,
-) -> Int32 {
+) -> (Int32, Int32) {
   let mut lifted = 0
   let snapshot = if private32 {
     c.publish_word()
@@ -496,14 +496,29 @@ fn Code::loop_body(
   c.aliases = Some(homes)
   c.constants = Some(plan.nodes)
   let mut first = true
+  let last = match repeat {
+    Some(schedule) => schedule.vector_uses(plan, homes)
+    None => None
+  }
+  let mut paired = -1
   for i, node in plan.nodes {
-    if homes[i] == 0 ||
+    if i == paired ||
+      homes[i] == 0 ||
       (repeat is Some(schedule) && !schedule.early[i + @ir.SLOTS]) ||
       (tiled && plan.cells.contains(@ir.SLOTS + i)) ||
       (vectors is Some(v) && v.outputs.contains(@ir.SLOTS + i)) {
       continue
     }
     let id = @ir.SLOTS + i
+    if last is Some(uses) &&
+      i + 1 < plan.nodes.length() &&
+      homes[i + 1] != 0 &&
+      repeat is Some(r) &&
+      r.early[id + 1] &&
+      c.walk_pair(plan, uses, i) {
+      paired = i + 1
+      continue
+    }
     match node {
       Load(_, _, width) => {
         let offset = match plan.reads[id] {
@@ -555,6 +570,19 @@ fn Code::loop_body(
       next = i + 4
       continue
     }
+    if last is Some(_) && store.bytes == 8 && i + 1 < plan.stores.length() {
+      let high = plan.stores[i + 1]
+      if high.span == store.span &&
+        high.offset == store.offset + 8 &&
+        high.bytes == 8 {
+        c.vector(store.value, high.value)
+        c.op(0xfd)
+        c.mem(0x0b, 0, store.offset)
+        pack += 1
+        next = i + 2
+        continue
+      }
+    }
     c.value(store.value)
     c.mem(
       match store.bytes {
@@ -572,7 +600,7 @@ fn Code::loop_body(
   }
   if repeat is Some(schedule) && window is Some(w) {
     c.walk_exit(plan, schedule, homes, pc, w)
-    return lifted
+    return (lifted, pack)
   }
   // Push the new versions before changing *any* header parameter.
   // A source may be a guest register, another cell or the old word.
@@ -608,5 +636,5 @@ fn Code::loop_body(
     c.loop_publish(s)
   }
   c.raw(b"\x0c\x01\x0b")
-  lifted
+  (lifted, pack)
 }

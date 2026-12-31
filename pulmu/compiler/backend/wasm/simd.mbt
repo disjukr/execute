@@ -158,6 +158,7 @@ fn Code::pair(
   first : @ir.Node,
   second : @ir.Node,
   i : Int32,
+  target~ : Int32 = -1,
 ) -> Bool {
   match (first, second) {
     (FloatEval(code, a, ah, b, bh, ctrl), FloatMeta(id)) if id == @ir.SLOTS + i &&
@@ -230,20 +231,21 @@ fn Code::pair(
       bh < @ir.SLOTS + i => self.packed(op, w, a, ah, b, bh)
     _ => return false
   }
-  self.vector_results(i)
+  self.vector_results(i, target~)
   true
 }
 
 ///|
-fn Code::vector_results(self : Code, i : Int32) -> Unit {
+fn Code::vector_results(self : Code, i : Int32, target~ : Int32 = -1) -> Unit {
   // Keep packed results in dedicated v128 locals. A shuffle,
   // store or ALU use can consume it directly. Scalar uses, including
   // fault paths, extract the original lane lazily in Code::value.
   // VECTOR is separate so speculative FP arithmetic cannot clobber it.
-  if self.vector_count < self.vector_ids.length() {
-    self.vector_ids[self.vector_count] = @ir.SLOTS + i
-    self.set(VECTOR_SOURCE + self.vector_count)
-    self.vector_count += 1
+  let dest = if target >= 0 { target } else { self.vector_count }
+  if dest < self.vector_ids.length() {
+    self.vector_ids[dest] = @ir.SLOTS + i
+    self.set(VECTOR_SOURCE + dest)
+    self.vector_count = self.vector_count.max(dest + 1)
     return
   }
   self.tee(VECTOR)

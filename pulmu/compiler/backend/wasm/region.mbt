@@ -2322,10 +2322,7 @@ pub fn emit(
       } else {
         None
       }
-      if vectors is Some(v) {
-        loop_packs += v.packs.length()
-      }
-      hoisted += c.loop_body(
+      let (lifted, packs) = c.loop_body(
         program,
         if pe32 {
           0
@@ -2338,6 +2335,8 @@ pub fn emit(
         ordered=ordered.unwrap_or(false),
         segments=repair_segments.get(index).unwrap_or(0),
       )
+      hoisted += lifted
+      loop_packs += packs
       forwarded_loads += program.forwarded
       reused_loads += program.reused
       dead_stores += program.eliminated
