@@ -14,11 +14,11 @@ const {cases}=data;
 if(process.argv.includes("--auto")){
   const audit=JSON.parse(readFileSync("build/a01-auto-exclusive.json"));
   assert.equal(audit.compiler,data.compiler);
-  for(const {name,input,timed} of audit.rows){
+  for(const {name,input,timed,control=name} of audit.rows){
     const group=cases[name];
     assert.equal(createHash("sha256").update(readFileSync("build/tiers/"+group.recording+".json")).digest("hex"),input);
     assert.equal(group.trips,timed.trips);
-    assert.equal(group.modules[name].sha256,timed.gap.sha256);
+    assert.equal(group.modules[control].sha256,timed.gap.sha256);
     assert.equal(group.modules.tier2.sha256,timed.tier2.sha256);
     const {bytes,sha256,selection}=timed.candidate.tier2;
     const file=name+"-auto";
@@ -27,6 +27,14 @@ if(process.argv.includes("--auto")){
     writeFileSync(path(file+".wasm"),wasm);
     group.modules.auto={file,bytes,sha256};
     group.pass=selection?.applied;
+  }
+  const calls=JSON.parse(readFileSync("build/a01-calls-shared.json"));
+  assert.equal(calls.compiler,data.compiler);
+  for(const {name,sha256,control,results} of calls.entries){
+    const group=cases[name];
+    assert.equal(createHash("sha256").update(readFileSync("build/tiers/"+group.recording+".json")).digest("hex"),sha256);
+    assert.equal(group.modules[name].sha256,control.hash);
+    assert.equal(group.modules.groupAdaptive.sha256,results.find(r=>r.name==="groupAdaptive").hash);
   }
 }
 const files={},binaries={};
@@ -39,6 +47,7 @@ function stats(wat){
 }
 for(const [name,group] of Object.entries(cases)){
   if(group.entries)group.asm=read(name+".asm");
+  if(group.control)group.source=read(name+"-control.wat");
   for(const m of Object.values(group.modules)){
     const file=m.file;
     assert.equal(createHash("sha256").update(readFileSync(path(file+".wasm"))).digest("hex"),m.sha256);

@@ -594,8 +594,10 @@ function compute(context,name,layout,file,exposure) {
     const arithmetic=(face?["mul","sum","div"]:["mul","sum"]).map(op=>imported ?
       '(import "verify" "'+op+'" (func $'+op+' (param f32 f32) (result f32)))':
       '(func $'+op+' (param f32 f32) (result f32) (f32.'+(op==="sum"?"add":op)+' (local.get 0) (local.get 1)))');
-    return assemble(['(module (import "env" "memory" (memory i64 1 '+maximum+' shared))',
-      ...addresses,...arithmetic,...spec,body,')'].join("\n"));
+    const text=['(module (import "env" "memory" (memory i64 1 '+maximum+' shared))',
+      ...addresses,...arithmetic,...spec,body,')'].join("\n");
+    if(!imported)context.saveCalculation?.(text);
+    return assemble(text);
   }
   const verify={...proof.imports,mul:checked((a,b)=>a*b),sum:checked((a,b)=>a+b),div:checked((a,b)=>a/b)};
   const validator=new WebAssembly.Instance(new WebAssembly.Module(make(true)),{env,verify}).exports.f;

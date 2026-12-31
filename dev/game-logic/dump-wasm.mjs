@@ -12,6 +12,7 @@ import {snapshots,benchCycles,assemble} from "../../pulmu/bench/cycle.mjs";
 import {benchCalls} from "../../pulmu/bench/direct-calls.mjs";
 import {calculation} from "../../pulmu/bench/calculation.mjs";
 import {recordedLoop} from "../../pulmu/bench/call-loop.mjs";
+import {a01Loops,a01Calls} from "./a01-cases.mjs";
 
 const dir="build/wasm-compare";
 mkdirSync(dir,{recursive:true});
@@ -131,11 +132,18 @@ function verifyScan({part,windows}){
   }
   return count;
 }
-for(const [name,id,lengths] of [["plane","022",[58,79]],["triangle","020",[58,117,340,341,346,347,352,353]],["overlap","030"],["scan","010",[7]],["field","016"]]){
-  const recording=(name==="scan"?"ht13cap5":name==="field"?"htcap52":lengths?"a01-diag15-b":"a01-pair190tr")+"/segments/"+id;
+for(const {name,recording,lengths,sites,control=name,owner} of [
+  ...a01Loops.map(c=>({...c,recording:"a01-diag15-b/segments/"+c.id})),
+  ...a01Calls,
+  {name:"scan",recording:"ht13cap5/segments/010",lengths:[7]},
+  {name:"field",recording:"htcap52/segments/016"},
+]){
   const sample=trace(recording);
-  const info=manifest.cases[name]={recording,modules:{}};
+  const info=manifest.cases[name]={recording,control,modules:{}};
   const emit=(key,b)=>save(name,key,b);
+  const direct=context=>calculation(control)({...context,saveCalculation(text){
+    writeFileSync(path(name+"-control.wat"),text);
+  }});
   // Collect baseline modules also emitted during preparation, before the
   // replay driver selects a smaller set to measure. Restore the hook on error.
   const compile=Compiler.prototype.compile;
@@ -148,10 +156,12 @@ for(const [name,id,lengths] of [["plane","022",[58,79]],["triangle","020",[58,11
     return bytes;
   };
   try{
-    const result=name==="field"?benchCalls(mod,sample,{...timed,mode:"shared",caller:0xeeb77an,target:0xee7830n,consumer:0xeeb7ban,via:0xeeb790n,shareWith:0xeeb650n,control:calculation(name),save:emit,inspect:verifyChannels}):
-      lengths?benchCycles(mod,sample,{...(name==="scan"?timed:options),groups:name==="scan"?undefined:groups,lengths,mode:name==="scan"?"shared":"exclusive",limit:128,extra:calculation(name),inspect:name==="scan"?verifyScan:undefined,
+    const result=name==="field"?benchCalls(mod,sample,{...timed,mode:"shared",caller:0xeeb77an,target:0xee7830n,consumer:0xeeb7ban,via:0xeeb790n,shareWith:0xeeb650n,control:direct,save:emit,inspect:verifyChannels}):
+      lengths?benchCycles(mod,sample,{...(name==="scan"?timed:options),groups:owner?groups:undefined,lengths,mode:name==="scan"?"shared":"exclusive",limit:128,extra:direct,inspect:name==="scan"?verifyScan:undefined,
       save:rows=>Object.entries(rows).forEach(([key,bytes])=>emit(key,bytes))}):
-      benchCalls(mod,sample,{...options,mode:"shared",abi:"adaptive",caller:0x9c079dn,target:0x569980n,consumer:0x9c07afn,control:calculation(name),save:emit});
+      benchCalls(mod,sample,{...options,mode:"shared",abi:"adaptive",...sites,control:direct,save:emit});
+    assert.equal(digest(assemble(readFileSync(path(name+"-control.wat"),"utf8"))),
+      info.modules[control].sha256,name+" control source");
     const pages=lengths?result.tier1.map(t=>seen.get(t.sha256)):[...seen.values()];
     pages.forEach((bytes,i)=>emit("tier1-"+(i+1),bytes));
     if(name==="field"||name==="scan"){

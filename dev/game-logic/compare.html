@@ -12,7 +12,7 @@
 <section><div class="bar"><b>직접 작성</b><select id="left"><option>함수 원문</option><option>함수 역어셈블리</option><option>전체 원문</option><option>전체 역어셈블리</option></select></div><div class="metrics" id="lm"></div><pre id="l" tabindex="0"></pre></section>
 <section><div class="bar"><b id="label">Pulmu</b><select id="right"></select><a id="download">WAT</a><a id="binary">Wasm</a></div><div class="metrics" id="rm"></div><pre id="r" tabindex="0"></pre></section>
 </article>
-<p><small>왼쪽은 선택한 함수, 오른쪽은 모듈 전체입니다. 명령 수는 WAT의 정적 명령 행 수입니다. 화면에서 깊은 들여쓰기만 줄였습니다. WAT 다운로드는 원문 전체입니다. 정적 크기와 실행 시간은 다릅니다. 단계 버튼의 시간은 기존 플레이 기록에서 측정한 누적 시간입니다.</small></p>
+<p><small>왼쪽에서 실측 대조군을 선택하면 해당 녹화에 맞춘 직접 Wasm 전체를 볼 수 있습니다. 오른쪽은 선택한 모듈 전체입니다. 명령 수는 WAT의 정적 명령 행 수입니다. 화면에서 깊은 들여쓰기만 줄였습니다. WAT 다운로드는 원문 전체입니다. 정적 크기와 실행 시간은 다릅니다. 단계 버튼의 시간은 기존 플레이 기록에서 측정한 누적 시간입니다.</small></p>
 <details><summary>시작부터 보드까지의 측정 범위와 한계</summary>
 <p>기존 플레이 추적에서 확인한 시점과 별도 녹화의 계산 구간을 연결해 읽는 도구입니다. 선택한 함수들이 각 단계의 시간을 모두 설명하지는 않습니다. Unity가 호출하는 시각, 대기, 리소스와 화면 출력은 재현하지 않습니다.</p>
 <pre id="notes" style="height:auto"></pre></details>
@@ -25,7 +25,7 @@ const {data,files,functions,sources,binaries}=await new Response(stream).json();
 const $=id=>document.getElementById(id);
 const map={
   opening:{opening:"GoalUpdate Dialogue DialogueRestart GameOver Advance PlayerStart Starter MenuAwake GoalStart",submit:"GoalUpdate Dialogue",element:"Dialogue",skip:"Dialogue",starter:"Starter PlayerStart",channels:"field",copy:"copy",scan:"scan"},
-  trackmania:{separation:"overlap",dot:"plane triangle",plane:"plane triangle",face:"triangle",afterContactsHeader:"afterContactsHeader",afterContactsEntry:"afterContactsEntry",takeVectors:"takeVectors"},
+  trackmania:{separation:"overlap",dot:"plane triangle",plane:"plane triangle",face:"triangle",sweep:"sweep-022 sweep-023 sweep-032",bounds:"bounds",afterContactsHeader:"afterContactsHeader",afterContactsEntry:"afterContactsEntry",takeVectors:"takeVectors"},
   helltaker:{input:"Update",moveResult:"AttemptMove OnCantMove",spike:"Spike",minusWill:"MinusWill",charge:"Spiked MoveNext MinusWill",waiterResume:"MoveNext MinusWill",spiked:"Spiked MinusWill",advance:"Advance"}
 };
 const games={opening:"헬테이커 · 퍼즐 진입",trackmania:"트랙매니아 · A01",helltaker:"헬테이커 · 퍼즐 턴"};
@@ -35,6 +35,11 @@ function start(f){options("fn",Object.keys(map[$("game").value]));if(f)$("fn").v
 function choose(){options("target",map[$("game").value][$("fn").value].split(" "));show()}
 function show(){
   const key=$("target").value,g=data.cases[key],list=Object.keys(g.modules);
+  const current=$("left").value,choices=[];
+  if(functions[$("game").value+"."+$("fn").value])choices.push("함수 원문","함수 역어셈블리","전체 원문","전체 역어셈블리");
+  if(g.control)choices.push("실측 대조군 원문","실측 대조군 역어셈블리");
+  options("left",choices);
+  if(choices.includes(current))$("left").value=current;
   if(g.asm)list.push("x86");
   options("right",list);
   $("right").value=["auto","groupAdaptive","groupValues"].find(x=>list.includes(x))??list.find(x=>x.startsWith("tier2"))??list[0];
@@ -49,13 +54,20 @@ function show(){
   drawLeft();drawRight()
 }
 function drawLeft(){
+  const g=data.cases[$("target").value];
+  if($("left").value.startsWith("실측 대조군")){
+    const m=g.modules[g.control];
+    $("l").textContent=$("left").value.endsWith("원문")?g.source:files[m.file];
+    $("lm").textContent=m.bytes.toLocaleString()+" B · "+metrics(m.stats);
+    return;
+  }
   const game=$("game").value,f=functions[game+"."+$("fn").value],i=$("left").selectedIndex;
   $("l").textContent=[f.source,f.compiled,sources[game],files[game+"-direct"]][i];
   $("lm").textContent=metrics(i>=2?data.cases[game].modules.direct.stats:f.stats)
 }
 function drawRight(){
   const k=$("target").value,g=data.cases[k],v=$("right").value,m=g.modules[v];
-  $("label").textContent=!m?"네이티브":k===v?"직접 대조군":"Pulmu";
+  $("label").textContent=!m?"네이티브":(g.control??k)===v?"직접 대조군":"Pulmu";
   $("r").textContent=m?files[m.file].replace(/^ {32,}/gm,"                                "):g.asm;$("r").scrollTo(0,0);
   $("rm").textContent=m?m.bytes.toLocaleString()+" B · "+metrics(m.stats):g.instructions+"개 네이티브 명령";
   for(const link of [$("download"),$("binary")])if(link.href)URL.revokeObjectURL(link.href);
