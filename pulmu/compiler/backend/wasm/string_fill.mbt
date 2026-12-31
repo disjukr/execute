@@ -40,8 +40,8 @@ fn byte_fill_width(step : @ir.Step) -> Int32? {
 }
 
 ///|
-/// Cap the remaining byte count (FIRST) by the bound on the stack.
-fn Code::bound_bytes(c : Code) -> Unit {
+/// Cap the remaining element count (FIRST) by the bound on the stack.
+fn Code::bound_count(c : Code) -> Unit {
   c.tee(TARGET)
   c.get(FIRST)
   c.get(TARGET)
@@ -66,7 +66,7 @@ fn Code::fill_tail(c : Code, step : @ir.Step, bits : Int32) -> Unit {
   c.lit(1024UL)
   c.raw(b"\x83\x50\x45\x0d\x00")
   c.get(FUEL)
-  c.bound_bytes()
+  c.bound_count()
   // Limit by both offsets. An ES bias can make the translated page
   // end before or after the guest cursor wraps.
   c.get(ptr)
@@ -74,13 +74,13 @@ fn Code::fill_tail(c : Code, step : @ir.Step, bits : Int32) -> Unit {
   c.op(0x85)
   c.lit(4095UL)
   c.op(0x83)
-  c.bound_bytes()
+  c.bound_count()
   c.lit(0UL)
   c.value(7)
   c.op(0x7d)
   c.lit(4095UL)
   c.op(0x83)
-  c.bound_bytes()
+  c.bound_count()
   if c.batch {
     c.get(ACQUIRED_FUEL)
     c.get(FUEL)
@@ -91,10 +91,10 @@ fn Code::fill_tail(c : Code, step : @ir.Step, bits : Int32) -> Unit {
     c.lit(@ir.PUBLISH_INTERVAL)
     c.get(TARGET)
     c.op(0x7d)
-    c.bound_bytes()
+    c.bound_count()
   } else if c.shared {
     c.lit(@ir.PUBLISH_INTERVAL - 1UL)
-    c.bound_bytes()
+    c.bound_count()
   }
   c.get(FIRST)
   c.raw(b"\x50\x0d\x00")

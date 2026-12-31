@@ -1767,6 +1767,26 @@ pub fn emit(
   } else {
     plans
   }
+  let bulk_moves : Map[Int32, Int32] = Map([])
+  if pe32 &&
+    paged &&
+    (short_access || split_repair) &&
+    !traced &&
+    !mapped &&
+    (versioned || !shared) &&
+    parameters == 0 &&
+    series is None &&
+    call_group is None &&
+    loop_edges is None &&
+    image is Some(snapshot) {
+    for i, b in blocks {
+      if !(plans is Some(flow) && !flow[i].guards.is_empty()) &&
+        repeat_move32(snapshot, b) is Some(width) {
+        bulk_moves[i] = width
+        c.leased = true
+      }
+    }
+  }
   let field_copies = region_values(region)
   // Select before numbering the optional per-block observation globals.
   let arrays : Map[Int32, @optimize.ArrayWalk] = Map([])
@@ -2222,6 +2242,7 @@ pub fn emit(
     let ordered = private_spans.get(index)
     let motion = if cycle &&
       body is None &&
+      !bulk_moves.contains(index) &&
       !arrays.contains(index) &&
       walk is None &&
       stream is None &&
@@ -2408,7 +2429,14 @@ pub fn emit(
       dead_stores += program.eliminated
     }
     let depth = link_depth + (body is Some(_)).to_int()
-    if array is Some(plan) {
+    if cycle &&
+      bulk_moves.get(index) is Some(width) &&
+      body is None &&
+      array is None &&
+      motion is None {
+      c.block_budget(1, depth, checked is Some(_))
+      c.repeat_move32(terminal, width, depth)
+    } else if array is Some(plan) {
       array_loops += 1
       c.block_budget(block.steps.length(), depth, checked is Some(_))
       c.renew_array_walk(plan, block.steps.length())
