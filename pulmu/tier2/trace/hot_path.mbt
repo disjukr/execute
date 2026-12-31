@@ -689,8 +689,14 @@ fn hot_spine(
       break
     }
     if cold.contains(next) {
-      stop.val = SideEntry
-      break
+      // A forward shortcut only skips prepaid blocks. Keep the
+      // literal arm in the CFG so the linker checks both targets
+      // and the SSA join sees both incoming definitions.
+      guard labels.get(next) == Some(true) else {
+        stop.val = SideEntry
+        break
+      }
+      cold.remove(next)
     }
     blocks[blocks.length() - 1] = if transfer is Conditional {
       block

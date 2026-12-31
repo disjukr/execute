@@ -27,6 +27,12 @@ and checks the actual PC. A hot prefix can end at a committed
 instruction before an unsupported step or an unpredictable branch.
 A straight path can check the whole trip budget at entry. If the hot
 edge leads back to an interior label, only the suffix repeats.
+A less frequent arm may skip blocks and rejoin a later label on
+the path. Both literal targets remain in the graph. A shortcut
+cannot exceed the original budget, and only executed instructions
+count toward retirement. Stack projections and register definitions
+must account for both predecessors. A second arm leading back to
+an earlier block cannot use this shortcut.
 
 While preparing a private job the CPU can read observations from
 up to two more Tier 1 bodies. A frequent observed handoff or a
