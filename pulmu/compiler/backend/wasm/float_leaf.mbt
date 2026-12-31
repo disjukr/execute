@@ -200,9 +200,23 @@ fn Code::leaf_choose(
       c.leaf_choose(plan, continuation, homes, ready, depth, after, active)
     }
     Fork(flag, yes, no) => {
-      c.leaf_define(plan, flag, ready)
-      c.value(flag)
-      c.raw(b"\x50\x45\x04\x40")
+      // A branch consumes the Wasm i32 predicate directly. A later
+      // integer use still requests its own zero-extended definition.
+      if flag >= @ir.SLOTS &&
+        !ready[flag - @ir.SLOTS] &&
+        plan.nodes[flag - @ir.SLOTS] is FloatBinary(Predicate(op), 32, a, b) &&
+        (op == 0 || op == 1) {
+        c.leaf_define(plan, a, ready)
+        c.leaf_define(plan, b, ready)
+        c.as_float(32, a)
+        c.as_float(32, b)
+        c.op(if op == 0 { 0x5b } else { 0x5d })
+      } else {
+        c.leaf_define(plan, flag, ready)
+        c.value(flag)
+        c.raw(b"\x50\x45")
+      }
+      c.raw(b"\x04\x40")
       c.leaf_choose(plan, yes, homes, ready.copy(), depth + 1, schedule, inputs)
       c.op(0x05)
       c.leaf_choose(plan, no, homes, ready, depth + 1, schedule, inputs)

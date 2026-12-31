@@ -39,3 +39,60 @@ test "whole x87 functions require closed returns and observable status" {
     assert_true(float_leaf([head, left, right(code)], 0UL) is None)
   }
 }
+
+///|
+test "comparison bits are local to the corresponding leaf return" {
+  let (g, s) = begin_leaf(Map([]), false)
+  let flags = g.compare(0, 1)
+  let lt = g.v.add(FloatBinary(Predicate(1), 32, 0, 1))
+  let eq = g.v.add(FloatBinary(Predicate(0), 32, 0, 1))
+  s.regs[@ir.FSW] = flags
+  let less = g.finish_path(s)
+  let equal = g.finish_path(s)
+  let greater = g.finish_path(s)
+  let plan = g
+    .finish_leaf(Fork(lt, less, Guarded([], Fork(eq, equal, greater))), None)
+    .unwrap()
+  let status = plan.outputs[0]
+  assert_true(status.target is Register(@ir.FSW))
+  assert_eq(status.values.map(id => g.v.constant(id).unwrap()), [
+    0x100UL, 0x4000UL, 0UL,
+  ])
+}
+
+///|
+test "a nonzero multi-bit leaf predicate need not equal one" {
+  let (g, s) = begin_leaf(Map([]), false)
+  let flags = g.compare(0, 1)
+  s.regs[@ir.FSW] = flags
+  let taken = g.finish_path(s)
+  let missed = g.finish_path(s)
+  let plan = g.finish_leaf(Fork(flags, taken, missed), None).unwrap()
+  assert_eq(plan.outputs[0].values[0], flags)
+  assert_eq(g.v.constant(plan.outputs[0].values[1]), Some(0UL))
+}
+
+///|
+test "one failed comparison leaves equality unresolved and independent pairs intact" {
+  let (g, s) = begin_leaf(Map([]), false)
+  let flags = g.compare(0, 1)
+  let other = g.v.add(FloatBinary(Predicate(0), 32, 0, 2))
+  let lt = g.v.add(FloatBinary(Predicate(1), 32, 0, 1))
+  s.regs[@ir.FSW] = flags
+  s.regs[@ir.ZF] = other
+  let less = g.finish_path(s)
+  let rest = g.finish_path(s)
+  let plan = g.finish_leaf(Fork(lt, less, rest), None).unwrap()
+  assert_true(
+    plan.outputs.any(o => {
+      o.target is Register(@ir.ZF) && o.common && o.values[0] == other
+    }),
+  )
+  assert_true(
+    plan.outputs.any(o => {
+      o.target is Register(@ir.FSW) &&
+      g.v.constant(o.values[0]) == Some(0x100UL) &&
+      g.v.constant(o.values[1]) is None
+    }),
+  )
+}

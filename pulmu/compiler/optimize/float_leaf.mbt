@@ -993,6 +993,66 @@ fn LeafBuilder::range_writer(g : LeafBuilder, pinned : UInt64) -> Int32 {
 }
 
 ///|
+/// Preserve the status word of the last comparison, including on a
+/// short return. When a branch has already observed one of its bits,
+/// use that observation only for the outputs of that particular arm.
+/// Requires neither speculation on an untaken path nor any new reads.
+fn LeafBuilder::resolve_comparisons(g : LeafBuilder, root : LeafFlow) -> Unit {
+  let v = g.v
+  let zero = v.add(Literal(0UL))
+  let one = v.add(Literal(1UL))
+  fn visit(flow : LeafFlow, facts : Map[Int32, Int32]) -> Unit {
+    match flow {
+      Guarded(_, next) => visit(next, facts)
+      Fork(id, yes, no) => {
+        let taken = facts.copy()
+        if v.bits(id).may <= 1UL {
+          taken[id] = one
+        }
+        if id >= @ir.SLOTS &&
+          v.nodes[id - @ir.SLOTS] is FloatBinary(Predicate(p), w, a, b) &&
+          (p == 0 || p == 1) {
+          // Equality and strict less-than are mutually exclusive.
+          // On the false edge the other result stays unknown.
+          let other = @ir.Node::FloatBinary(Predicate(1 - p), w, a, b)
+          if v.seen.get(other) is Some(i) {
+            taken[i] = zero
+          }
+        }
+        visit(yes, taken)
+        facts[id] = zero
+        visit(no, facts)
+      }
+      Return(index) => {
+        fn rewrite(id : Int32, depth : Int32) -> Int32 {
+          if facts.get(id) is Some(replacement) {
+            return replacement
+          }
+          guard depth > 0 &&
+            id >= @ir.SLOTS &&
+            v.nodes[id - @ir.SLOTS] is Bin(op, a, b) else {
+            return id
+          }
+          let x = rewrite(a, depth - 1)
+          let y = rewrite(b, depth - 1)
+          let result = if a == x && b == y { id } else { v.binary(op, x, y) }
+          facts[id] = result
+          result
+        }
+        let writes = g.exits[index].writes
+        for i, pair in writes {
+          let (slot, id) = pair
+          if slot == @ir.FSW || (slot >= @ir.CF && slot <= @ir.OF) {
+            writes[i] = (slot, rewrite(id, 32))
+          }
+        }
+      }
+    }
+  }
+  visit(root, Map([]))
+}
+
+///|
 fn LeafBuilder::finish_leaf(
   g : LeafBuilder,
   flow : LeafFlow,
@@ -1000,6 +1060,9 @@ fn LeafBuilder::finish_leaf(
   lazy_spans~ : Bool = false,
   reuse~ : Int32 = 0,
 ) -> FloatLeaf? {
+  if g.comparisons > 0 && g.exits.length() > 1 {
+    g.resolve_comparisons(flow)
+  }
   guard leaf_outputs(g.exits) is Some(outputs) else { return None }
   let limits = if reuse == 14 { g.leaf_bounds() } else { None }
   let span_masks = if lazy_spans { g.branch_inputs() } else { [] }
