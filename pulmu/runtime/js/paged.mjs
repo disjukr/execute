@@ -522,7 +522,11 @@ export class PagedCpu {
     });
     if (this.#linked && !options.trace) this.#runSlice = this.#engine.runSlice;
     if (space.decodeControl) this.#engine.useDecodeCache(space.decodeControl);
-    if (this.#linked && shared === VERSIONED_LOCKS && space.tagOffset && !options.soleThread)
+    // A synchronous PE32 CPU also benefits from the low page index.
+    // Being the only guest thread does not grant a mapping lease. Let
+    // dispatch acquire, yield and revoke it through the normal reader.
+    if (this.#linked && shared === VERSIONED_LOCKS && space.tagOffset &&
+        (!options.soleThread || this.#env.lowPages))
       space.bindCpuLease?.(this.#engine.useMappingLease, this.#engine.releaseMappingLease);
   }
 

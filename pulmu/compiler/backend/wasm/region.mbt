@@ -1782,8 +1782,7 @@ pub fn emit(
     !mapped &&
     outline &&
     short_access &&
-    versioned &&
-    shared &&
+    (versioned || !shared) &&
     parameters == 0 &&
     series is None {
     let result = Map([])
@@ -1792,6 +1791,11 @@ pub fn emit(
         continue
       }
       let repeats = b.successors.contains(b.pc)
+      // A local PE32 CPU can also bind the dispatcher's mapping
+      // lease. Only repeat a complete guarded trip in that mode.
+      if !shared && !repeats {
+        continue
+      }
       if repeats && @optimize.invariant_record32(b.steps) is Some(group) {
         result[i] = group
         c.leased = true
