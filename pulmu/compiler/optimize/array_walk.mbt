@@ -35,6 +35,7 @@ fn array_field(
   s : @ir.Step,
   address : Int32,
   once~ : Bool = false,
+  displaced~ : Bool = false,
 ) -> (Array[(Int32, UInt64)], Bool, Int32, Int32)? {
   guard range_form(s, address) is Some(form) else { return None }
   let mask = if form.masked { 0xffffffffUL } else { 0xffffffffffffffffUL }
@@ -77,11 +78,12 @@ fn array_field(
     }
   }
   let advance = stride.to_int()
+  // Keep the exclusive end of any operand representable as an Int32.
+  // A masked address discards the sign extension at the page probe.
   let d = bias.to_int()
-  guard terms.length() >= 1 &&
+  guard (displaced || terms.length() >= 1) &&
     terms.length() <= 2 &&
-    d >= -1024 &&
-    d <= 1024 &&
+    (if displaced { d <= 0x7fffffff - 16 } else { d >= -1024 && d <= 1024 }) &&
     advance >= -512 &&
     advance <= 512 &&
     (
@@ -120,8 +122,12 @@ fn walk_spans(
   private32~ : Bool = false,
   once~ : Bool = false,
 ) -> ArrayWalk? {
+  // A PE32 loop can traverse separate static arrays with one cursor.
+  // Split distant displacements into separate page probes. Keep the
+  // compact limits on one-shot blocks and existing pointer walks.
+  let displaced = private32 && !once
   guard steps.length() >= 4 &&
-    steps.length() <= (if partial { 192 } else { 20 }) &&
+    steps.length() <= (if partial { 192 } else if displaced { 40 } else { 20 }) &&
     (once || steps.any(s => !s.stores.is_empty())) else {
     return None
   }
@@ -169,7 +175,7 @@ fn walk_spans(
     }
   }
   guard checks >= (if private32 && !once { 2 } else { 3 }) &&
-    checks <= (if partial { 48 } else { 8 }) else {
+    checks <= (if partial { 48 } else if displaced { 16 } else { 8 }) else {
     return None
   }
   // Each part begins at its only faultable instruction. Share the
@@ -232,7 +238,7 @@ fn walk_spans(
           return None
         }
       }
-      guard array_field(steps, changes, part.start, s, a, once~)
+      guard array_field(steps, changes, part.start, s, a, once~, displaced~)
         is Some((terms, narrow, d, advance)) else {
         // A varying index can depend on an earlier load or a store
         // through another mapping. Keep that access in program order.
@@ -250,13 +256,21 @@ fn walk_spans(
       let rights = if update { 3 } else if write { 2 } else { 1 }
       let mut at = -1
       for index, span in spans {
-        if span.narrow == narrow && span.terms == terms {
+        if span.narrow == narrow &&
+          span.terms == terms &&
+          (
+            !displaced ||
+            span.high.max(d + width).to_int64() - span.low.min(d).to_int64() <=
+            4096L
+          ) {
           at = index
           break
         }
       }
       if at < 0 {
-        guard spans.length() < 3 else { return None }
+        guard spans.length() < (if displaced { 5 } else { 3 }) else {
+          return None
+        }
         at = spans.length()
         spans.push({
           terms,
