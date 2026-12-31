@@ -363,6 +363,72 @@ fn Code::leaf_flags(
 }
 
 ///|
+fn Code::leaf_control(c : Code) -> Unit {
+  // Masked exceptions, binary32 precision, nearest, sticky PE,
+  // no pending exception summary, an empty x87 stack and entry TOP zero.
+  c.value(@ir.FCW)
+  c.lit(0xf3fUL)
+  c.op(0x83)
+  c.lit(0x3fUL)
+  c.op(0x52)
+  c.trip_abort(TRIP_CONTROL, 0)
+  c.value(@ir.FSW)
+  c.lit(0xb8a0UL)
+  c.op(0x83)
+  c.lit(0x20UL)
+  c.op(0x52)
+  c.trip_abort(TRIP_CONTROL, 0)
+  c.value(@ir.FTW)
+  c.lit(0xffffUL)
+  c.op(0x52)
+  c.trip_abort(TRIP_CONTROL, 0)
+}
+
+///|
+fn Code::leaf_window(
+  c : Code,
+  plan : @optimize.FloatLeaf,
+  w : @optimize.LeafWindow,
+  snapshot : LoopSnapshot,
+  ready : FixedArray[Bool],
+) -> Unit {
+  let pinned = w.fixed
+  // The first sample covers all speculative reads, including
+  // the initial equality checks on overwritten stack words.
+  c.loop_spans(
+    plan.spans,
+    Some(snapshot),
+    None,
+    anchors=Some(plan.reads),
+    definitions=Some((plan, ready)),
+    opening=Some(pinned),
+  )
+  for id in w.loads {
+    c.leaf_define(plan, id, ready)
+  }
+  for (id, _) in w.carry {
+    c.leaf_define(plan, id, ready)
+  }
+  for (a, b) in w.checks {
+    c.leaf_define(plan, a, ready)
+    c.leaf_define(plan, b, ready)
+    c.value(a)
+    c.op(0xa7)
+    c.value(b)
+    c.raw(b"\xa7\x47")
+    c.trip_abort(TRIP_PATH, 0)
+  }
+  // Stack words may change on each trip. Only external inputs
+  // disjoint from every stack store are safe to lift as a group.
+  c.leaf_inputs(plan, ready, mask=Some(pinned & 1UL.lnot()))
+  for id, (i, _) in plan.reads {
+    if i > 0 && (pinned & (1UL << i)) != 0UL {
+      c.leaf_define(plan, id, ready)
+    }
+  }
+}
+
+///|
 /// One successful transfer. All memory, control, numerical and
 /// budget checks lead to the original entry before its first effect.
 /// There are no further helper calls, traps or version checks once
@@ -460,24 +526,7 @@ fn Code::float_leaf(
     c.trip_tick(1)
     c.count_aborts = true
   }
-  // Masked exceptions, binary32 precision, nearest, sticky PE,
-  // no pending exception summary, an empty x87 stack and entry TOP zero.
-  c.value(@ir.FCW)
-  c.lit(0xf3fUL)
-  c.op(0x83)
-  c.lit(0x3fUL)
-  c.op(0x52)
-  c.trip_abort(TRIP_CONTROL, 0)
-  c.value(@ir.FSW)
-  c.lit(0xb8a0UL)
-  c.op(0x83)
-  c.lit(0x20UL)
-  c.op(0x52)
-  c.trip_abort(TRIP_CONTROL, 0)
-  c.value(@ir.FTW)
-  c.lit(0xffffUL)
-  c.op(0x52)
-  c.trip_abort(TRIP_CONTROL, 0)
+  c.leaf_control()
   let snapshot = c.loop_snapshot(
     plan.spans,
     pages~,
@@ -518,39 +567,7 @@ fn Code::float_leaf(
     if window is Some(w) {
       c.get(FUEL)
       c.set(seed + 7)
-      // The first sample covers all speculative reads, including
-      // the initial equality checks on overwritten stack words.
-      c.loop_spans(
-        plan.spans,
-        Some(snapshot),
-        None,
-        anchors=Some(plan.reads),
-        definitions=Some((plan, ready)),
-        opening=Some(pinned),
-      )
-      for id in w.loads {
-        c.leaf_define(plan, id, ready)
-      }
-      for (id, _) in w.carry {
-        c.leaf_define(plan, id, ready)
-      }
-      for (a, b) in w.checks {
-        c.leaf_define(plan, a, ready)
-        c.leaf_define(plan, b, ready)
-        c.value(a)
-        c.op(0xa7)
-        c.value(b)
-        c.raw(b"\xa7\x47")
-        c.trip_abort(TRIP_PATH, 0)
-      }
-      // Stack words may change on each trip. Only external inputs
-      // disjoint from every stack store are safe to lift as a group.
-      c.leaf_inputs(plan, ready, mask=Some(pinned & 1UL.lnot()))
-      for id, (i, _) in plan.reads {
-        if i > 0 && (pinned & (1UL << i)) != 0UL {
-          c.leaf_define(plan, id, ready)
-        }
-      }
+      c.leaf_window(plan, w, snapshot, ready)
       if batch is Some(b) {
         c.batch_begin(b, plan, homes, shortest)
       }

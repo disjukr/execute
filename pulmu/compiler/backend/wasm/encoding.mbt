@@ -480,6 +480,7 @@ fn Code::finish(
   selection~ : (Int32, Int32, Int32, Int32)? = None,
   trip_counter~ : Bool = false,
   preface~ : Int32 = 0,
+  shortcut~ : Code? = None,
   call_group~ : CallGroup? = None,
   route~ : (Map[UInt64, Int32], Array[@cfg.Block], Array[@ir.LoopEdge])? = None,
   regional~ : Bool = false,
@@ -707,7 +708,7 @@ fn Code::finish(
   } else {
     0
   }
-  let total = start + helpers.length() + extra
+  let total = start + helpers.length() + extra + (shortcut is Some(_)).to_int()
   m.op(1 + total)
   m.op(total)
   m.op(if values || !signatures.is_empty() { private_type } else { 0 })
@@ -750,6 +751,9 @@ fn Code::finish(
     } else {
       m.op(if values && (i & 1) == 1 { private_type + 1 } else { 0 })
     }
+  }
+  if shortcut is Some(_) {
+    m.op(0)
   }
   let arm_count = if self.arm_steps.is_empty() {
     0
@@ -800,11 +804,12 @@ fn Code::finish(
     m.op(imported + count)
     m.raw(b"\x01j\x00")
   }
-  m.op(if extra > 0 { imported + total - 1 } else { imported })
+  let entry_index = if shortcut is Some(_) { imported + total - 1 } else { imported }
+  m.op(if extra > 0 { imported + total - 1 } else { entry_index })
   // An alias of the linked entry, never a second function or ABI.
   if polls {
     m.raw(b"\x01v\x00")
-    m.op(imported)
+    m.op(entry_index)
   }
   if routes > 0 {
     m.raw(b"\x01p\x00")
@@ -896,6 +901,17 @@ fn Code::finish(
       at = end
     }
     functions.payload(group.entry(self.relocate.unwrap(), imported, first))
+  }
+  if shortcut is Some(fast) {
+    // The sole import used by the short transaction is the same
+    // metadata-only probe already requested by the full path.
+    for offset in fast.probe_calls {
+      fast.bytes[offset] = probe_index.to_byte()
+    }
+    fast.with_index(0x12, imported)
+    fast.op(0x0b)
+    let (body, _) = fast.entry_body(false, 0, fast.bytes, 0, fast.bytes.length())
+    functions.payload(body)
   }
   m.op(10)
   m.payload(functions)

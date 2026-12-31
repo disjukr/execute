@@ -785,6 +785,50 @@ fn profiled_slots(
 }
 
 ///|
+fn Code::guard_segments(c : Code, segments : Int32) -> Unit {
+  if segments != 0 {
+    let code_limit = (segments & @optimize.CS_LIMIT_GUARD) != 0
+    let data_bases = segments & 15
+    if code_limit {
+      c.get(FRAME)
+      c.mem(0x28, 2, @ir.CODE_SELECTORS * 8 + 4)
+    }
+    if data_bases != 0 {
+      let mut seen = false
+      for i in 0..<4 {
+        if (data_bases & (1 << i)) != 0 {
+          c.get(FRAME)
+          c.mem(0x29, 3, (@ir.DATA_BASES + i) * 8)
+          if seen {
+            c.op(0x84)
+          }
+          seen = true
+        }
+      }
+      c.raw(b"\x50\x45")
+      if code_limit {
+        c.op(0x72)
+      }
+    }
+    c.raw(b"\x04\x40")
+    c.get(BUDGET)
+    c.raw(b"\x50\x45\x04\x40")
+    if c.returning_stop() {
+      c.lit(25UL)
+      c.set(STOP)
+      c.save_boundary()
+    } else {
+      c.get(FRAME)
+      c.lit(25UL)
+      c.mem(0x37, 3, @ir.SLOTS * 8)
+    }
+    c.raw(b"\x0b\x42\x00")
+    c.private_results()
+    c.raw(b"\x0f\x0b")
+  }
+}
+
+///|
 fn Code::plan_slots(
   c : Code,
   blocks : Array[@cfg.Block],
@@ -1324,46 +1368,7 @@ pub fn emit(
   c.private_inputs()
   c.get(BUDGET)
   c.set(FUEL)
-  if segments != 0 {
-    let code_limit = (segments & @optimize.CS_LIMIT_GUARD) != 0
-    let data_bases = segments & 15
-    if code_limit {
-      c.get(FRAME)
-      c.mem(0x28, 2, @ir.CODE_SELECTORS * 8 + 4)
-    }
-    if data_bases != 0 {
-      let mut seen = false
-      for i in 0..<4 {
-        if (data_bases & (1 << i)) != 0 {
-          c.get(FRAME)
-          c.mem(0x29, 3, (@ir.DATA_BASES + i) * 8)
-          if seen {
-            c.op(0x84)
-          }
-          seen = true
-        }
-      }
-      c.raw(b"\x50\x45")
-      if code_limit {
-        c.op(0x72)
-      }
-    }
-    c.raw(b"\x04\x40")
-    c.get(BUDGET)
-    c.raw(b"\x50\x45\x04\x40")
-    if c.returning_stop() {
-      c.lit(25UL)
-      c.set(STOP)
-      c.save_boundary()
-    } else {
-      c.get(FRAME)
-      c.lit(25UL)
-      c.mem(0x37, 3, @ir.SLOTS * 8)
-    }
-    c.raw(b"\x0b\x42\x00")
-    c.private_results()
-    c.raw(b"\x0f\x0b")
-  }
+  c.guard_segments(segments)
   if batch {
     c.get(BUDGET)
     c.set(ACQUIRED_FUEL)
@@ -3297,6 +3302,15 @@ pub fn emit(
     group.pieces.push(c)
     return b""
   }
+  let shortcut = if cycle &&
+    !indexed &&
+    call_group is None &&
+    parameters == 0 &&
+    local_body is Some((plan, _, _)) {
+    c.short_entry(plan, blocks[0].pc, segments)
+  } else {
+    None
+  }
   let wasm = c.finish(
     maximum,
     private_memory,
@@ -3312,6 +3326,7 @@ pub fn emit(
     },
     summary~,
     preface~,
+    shortcut~,
     call_group~,
     selection=if pass_budget != 0 {
       let actual = if attempt == 21 && leaf is Some(_) && rejoin is None {

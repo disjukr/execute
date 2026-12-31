@@ -101,6 +101,43 @@ fn loop_load(width : Int32) -> Int32 {
 }
 
 ///|
+fn Code::span_address(
+  c : Code,
+  spans : Array[@optimize.ArraySpan],
+  span : @optimize.ArraySpan,
+  anchors : Map[Int32, (Int32, Int32)]?,
+  definitions : (@optimize.FloatLeaf, FixedArray[Bool])?,
+) -> Unit {
+  c.lit(span.low.to_int64().reinterpret_as_uint64())
+  for (reg, scale) in span.terms {
+    if definitions is Some((plan, ready)) {
+      // The producer's stripe was sampled before dereferencing
+      // its data. Compute and retain the full address expression
+      // once, including an index selected at a branch join.
+      c.leaf_define(plan, reg, ready)
+      c.value(reg)
+    } else if anchors is Some(inputs) && inputs.get(reg) is Some((parent, d)) {
+      c.get(c.slot(@ir.SLOTS + parent))
+      let offset = d - spans[parent].low
+      if !c.stack_anchor(spans[parent], d, offset, 4) {
+        c.mem(0x35, 0, offset)
+      }
+    } else {
+      c.value(reg)
+    }
+    if scale != 1UL {
+      c.lit(scale)
+      c.op(0x7e)
+    }
+    c.op(0x7c)
+  }
+  if span.narrow {
+    c.raw(b"\xa7\xad")
+  }
+  c.set(MOVE_ADDRESS)
+}
+
+///|
 /// Validate physical intervals, not merely guest bases. Disjoint
 /// fields can share one page. The first dependent read below guards
 /// the whole input page against the writable intervals separately.
@@ -119,33 +156,7 @@ fn Code::loop_spans(
     if opening is Some(mask) && (mask & (1UL << i)) == 0UL {
       continue
     }
-    c.lit(span.low.to_int64().reinterpret_as_uint64())
-    for (reg, scale) in span.terms {
-      if definitions is Some((plan, ready)) {
-        // The producer's stripe was sampled before dereferencing
-        // its data. Compute and retain the full address expression
-        // once, including an index selected at a branch join.
-        c.leaf_define(plan, reg, ready)
-        c.value(reg)
-      } else if anchors is Some(inputs) && inputs.get(reg) is Some((parent, d)) {
-        c.get(c.slot(@ir.SLOTS + parent))
-        let offset = d - spans[parent].low
-        if !c.stack_anchor(spans[parent], d, offset, 4) {
-          c.mem(0x35, 0, offset)
-        }
-      } else {
-        c.value(reg)
-      }
-      if scale != 1UL {
-        c.lit(scale)
-        c.op(0x7e)
-      }
-      c.op(0x7c)
-    }
-    if span.narrow {
-      c.raw(b"\xa7\xad")
-    }
-    c.set(MOVE_ADDRESS)
+    c.span_address(spans, span, anchors, definitions)
     let width = span.high - span.low
     let pointer = c.slot(@ir.SLOTS + i)
     let interval = if definitions is Some((plan, _)) &&

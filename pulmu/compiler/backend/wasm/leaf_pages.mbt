@@ -147,6 +147,18 @@ fn Code::span_interval(
   width : Int32,
   leaf : (@optimize.FloatLeaf, FixedArray[Bool]),
 ) -> Unit {
+  c.span_bounds(cache, pointer, width, leaf)
+  c.op(0x0b)
+}
+
+///|
+fn Code::span_bounds(
+  c : Code,
+  cache : Int32,
+  pointer : Int32,
+  width : Int32,
+  leaf : (@optimize.FloatLeaf, FixedArray[Bool]),
+) -> Unit {
   let (plan, _) = leaf
   let definitions = Some(leaf)
   let writer = plan.range_writer
@@ -189,7 +201,7 @@ fn Code::span_interval(
   c.get(TARGET)
   c.op(0x7d)
   c.set(cache + 1)
-  c.raw(b"\x0b\x0b\x0b")
+  c.raw(b"\x0b\x0b")
 }
 
 ///|
