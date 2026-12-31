@@ -110,7 +110,7 @@ fn Block::sample(b : Block) -> Unit {
       @tape.LOAD => 32
       @tape.STORE | @tape.STORE_IMM => 33
       @tape.ALU | @tape.FIELD | @tape.CMOV | @tape.PRODUCT if mem => 32
-      @tape.TRANSFER => {
+      @tape.TRANSFER | @tape.TRANSFER32 => {
         let length = ((word >> 24).to_int() & 255) >> 3
         counters[34] += length.to_uint64()
         continue i + length * 3

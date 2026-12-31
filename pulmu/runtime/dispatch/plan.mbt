@@ -442,7 +442,7 @@ fn Block::extra_work(self : Block) -> Int32 {
   for i = 0; i < self.words.length(); i = i + 3 {
     let word = self.words[i]
     match @tape.kind(word) {
-      @tape.TRANSFER => {
+      @tape.TRANSFER | @tape.TRANSFER32 => {
         let n = ((word >> 16).to_int() & 255) + 1
         extra += 1
         continue i + n * 3

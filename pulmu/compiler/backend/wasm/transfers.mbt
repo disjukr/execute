@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-/// Transfer contiguous Win64 words in program order. The caller supplies
-/// the lowest guest address, the byte count with a direction in its low
-/// bits, four bits per register in instruction order and CPU values.
+/// Transfer contiguous registers in program order. The caller supplies
+/// the lowest guest address, the frame byte count with a direction in
+/// its low bits and four bits per register in instruction order.
 /// Directions are loads (0), stores (1), PUSH (2) and POP with RET (3).
+/// Bit 2 halves the access size for dwords. RET remains a separate
+/// instruction in compatibility mode so it can check the CS limit.
 /// RET follows the encoded words and has no four-bit register number.
 /// Only cached ordinary pages qualify. Never call the page service or
 /// touch any state on a miss. Single steps must report the first fault
@@ -15,14 +17,22 @@ fn register_transfer(cache_offset : Int32) -> Code {
   c.raw(b"\x03\x05\x7e\x01\x7f\x11\x7e")
   c.with_index(0x23, SHARING)
   c.raw(b"\x41\x02\x47\x04\x40\x42\x00\x0f\x0b")
-  for direction in 0..<4 {
+  for kind in 0..<7 {
+    let direction = kind & 3
+    let narrow = kind >= 4
+    let stride = if narrow { 4 } else { 8 }
+    let read = if narrow { 0x35 } else { 0x29 }
+    let write = if narrow { 0x3e } else { 0x37 }
     let load = direction == 0 || direction == 3
     c.get(2)
     c.raw(b"\x41\x07\x71")
-    c.with_index(0x41, direction)
+    c.with_index(0x41, kind)
     c.raw(b"\x46\x04\x40")
     c.get(2)
     c.raw(b"\x41\x78\x71\xad")
+    if narrow {
+      c.raw(b"\x42\x01\x88")
+    }
     c.tee(7)
     if direction == 3 {
       c.raw(b"\x42\x08\x7c")
@@ -50,7 +60,7 @@ fn register_transfer(cache_offset : Int32) -> Code {
     c.mem(0x29, 3, cache_offset.max(0) + 1024)
     c.set(5)
     if load {
-      c.sample_transfer(direction == 3)
+      c.sample_transfer(direction == 3, stride, read)
     }
     c.spin(5, stamp=8)
     c.op(0x0b)
@@ -76,39 +86,48 @@ fn register_transfer(cache_offset : Int32) -> Code {
     if direction == 2 {
       c.get(6)
       c.get(7)
-      c.raw(b"\x7c\x42\x08\x7d")
-      // PUSH RSP reads the value before its own decrement.
-      c.get(9)
-      c.with_index(0x41, @ir.SP)
-      c.raw(b"\x46\x04\x7e")
-      c.get(1)
-      c.get(7)
-      c.raw(b"\x7c\x05")
+      c.op(0x7c)
+      c.lit(stride.to_uint64())
+      c.op(0x7d)
+      if !narrow {
+        // PUSH RSP reads the value before its own decrement. A
+        // segmented PUSH ESP is deliberately left ungrouped.
+        c.get(9)
+        c.with_index(0x41, @ir.SP)
+        c.raw(b"\x46\x04\x7e")
+        c.get(1)
+        c.get(7)
+        c.raw(b"\x7c\x05")
+      }
       c.transfer_slot()
       c.mem(0x29, 3, 0)
-      c.op(0x0b)
-      c.mem(0x37, 0, 0)
+      if !narrow {
+        c.op(0x0b)
+      }
+      c.mem(write, 0, 0)
     } else {
       if load {
         c.transfer_slot()
         c.get(6)
-        c.mem(0x29, 0, 0)
+        c.mem(read, 0, 0)
         c.mem(0x37, 3, 0)
       } else {
         c.get(6)
         c.transfer_slot()
         c.mem(0x29, 3, 0)
-        c.mem(0x37, 0, 0)
+        c.mem(write, 0, 0)
       }
       c.get(6)
-      c.raw(b"\x42\x08\x7c")
+      c.lit(stride.to_uint64())
+      c.op(0x7c)
       c.set(6)
     }
     c.get(3)
     c.raw(b"\x42\x04\x88")
     c.set(3)
     c.get(7)
-    c.raw(b"\x42\x08\x7d")
+    c.lit(stride.to_uint64())
+    c.op(0x7d)
     c.tee(7)
     c.raw(b"\x50\x45\x0d\x00\x0b")
     if direction == 3 {
@@ -130,7 +149,12 @@ fn register_transfer(cache_offset : Int32) -> Code {
 /// As with grouped loads in a JIT, stage all words before updating
 /// the registers. A changed, owned or saturated stripe falls through
 /// to the original locked loop, with the descriptor still intact.
-fn Code::sample_transfer(c : Code, returning : Bool) -> Unit {
+fn Code::sample_transfer(
+  c : Code,
+  returning : Bool,
+  stride : Int32,
+  read : Int32,
+) -> Unit {
   // Up to sixteen register words, then an optional return address.
   // Generation checks may fail before or after any of the loads.
   fn visit(emit : (Int32) -> Unit) -> Unit {
@@ -138,7 +162,7 @@ fn Code::sample_transfer(c : Code, returning : Bool) -> Unit {
     for i in 0..<16 {
       if i > 0 {
         c.get(7)
-        c.lit((8 * i).to_uint64())
+        c.lit((stride * i).to_uint64())
         c.raw(b"\x51\x0d\x00")
       }
       emit(i)
@@ -150,7 +174,7 @@ fn Code::sample_transfer(c : Code, returning : Bool) -> Unit {
   c.start_generation(5, 8)
   visit(fn(i) {
     c.get(6)
-    c.mem(0x29, 0, 8 * i)
+    c.mem(read, 0, stride * i)
     c.set(10 + i)
   })
   if returning {

@@ -359,7 +359,13 @@ fn Code::t_push(c : Code, slow : Int32) -> Unit {
 ///|
 /// Grouped GPR, stack and return transfers leave the frame untouched
 /// on a miss. A single checked step then handles the original first PC.
-fn Code::t_transfer(c : Code, slow : Int32) -> Unit {
+fn Code::t_transfer(c : Code, slow : Int32, narrow~ : Bool = false) -> Unit {
+  fn bytes() -> Unit {
+    c.t_word(24, 248UL)
+    if narrow {
+      c.raw(b"\x42\x01\x88")
+    }
+  }
   c.t_word(16, 255UL)
   c.tee(T_LEFT)
   c.get(FUEL)
@@ -369,6 +375,23 @@ fn Code::t_transfer(c : Code, slow : Int32) -> Unit {
   c.t_get(8)
   c.t_operand(1)
   c.op(0x7c)
+  if narrow {
+    // A nonaligned segment can hide a 32-bit offset wrap within
+    // one host page. Let individual instructions handle that case.
+    c.raw(b"\xa7\xad")
+    c.tee(T_ADDR)
+    bytes()
+    c.op(0x7c)
+    c.lit(0x100000000UL)
+    c.op(0x56)
+    c.with_index(0x0d, slow)
+    c.get(T_ADDR)
+    c.get(FRAME)
+    c.t_operand(1)
+    c.raw(b"\x42\x20\x88\x7c")
+    c.mem(0x29, 3, 0)
+    c.op(0x7c)
+  }
   c.t_word(24, 255UL)
   c.op(0xa7)
   c.t_operand(2)
@@ -391,24 +414,32 @@ fn Code::t_transfer(c : Code, slow : Int32) -> Unit {
   c.t_read(@ir.SP)
   c.t_word(32, 2UL)
   c.raw(b"\xa7\x04\x7e\x42\x00")
-  c.t_word(24, 248UL)
+  bytes()
   c.raw(b"\x7d\x05")
-  c.t_word(24, 248UL)
+  bytes()
   c.raw(b"\x0b\x7c")
+  if narrow {
+    c.raw(b"\xa7\xad")
+  }
   c.mem(0x37, 3, @ir.SP * 8)
   c.op(0x0b)
-  c.t_word(24, 7UL)
-  c.raw(b"\x42\x03\x51\x04\x7e")
-  c.get(FRAME)
-  c.t_read(@ir.SP)
-  c.t_operand(1)
-  c.op(0x7c)
-  c.mem(0x37, 3, @ir.SP * 8)
-  c.t_read(@ir.PC)
-  c.op(0x05)
+  if !narrow {
+    c.t_word(24, 7UL)
+    c.raw(b"\x42\x03\x51\x04\x7e")
+    c.get(FRAME)
+    c.t_read(@ir.SP)
+    c.t_operand(1)
+    c.op(0x7c)
+    c.mem(0x37, 3, @ir.SP * 8)
+    c.t_read(@ir.PC)
+    c.op(0x05)
+  }
   c.get(T_PC)
   c.t_word(44, 255UL)
-  c.raw(b"\x7c\x0b")
+  c.op(0x7c)
+  if !narrow {
+    c.op(0x0b)
+  }
   c.set(T_NEXT)
 }
 
@@ -422,6 +453,7 @@ fn Code::t_action(c : Code, op : Int32, slow : Int32) -> Unit {
       c.with_index(0x0c, slow)
     }
     @tape.TRANSFER => c.t_transfer(slow)
+    @tape.TRANSFER32 => c.t_transfer(slow, narrow=true)
     @tape.ALU => c.t_alu(slow)
     @tape.TEST_REG => c.t_test_reg()
     @tape.SHIFT => c.t_shift()

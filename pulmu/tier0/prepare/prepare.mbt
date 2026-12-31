@@ -31,12 +31,17 @@ fn mode(a : @x86.Address) -> Int32 {
 }
 
 ///|
+fn segmented_bias(slot : Int32, d : UInt64) -> UInt64 {
+  (slot.to_uint64() << 35) | (d & 0xffffffffUL)
+}
+
+///|
 fn bias(a : @x86.Address, next : UInt64) -> UInt64 {
   let d = a.displacement.to_int64().reinterpret_as_uint64()
   if a.address_bits == 32 && @ir.segment_slot(a.segment) is Some(slot) {
     // Only the low dword contributes to the wrapped offset. The
     // other half encodes the frame offset, never the current base.
-    return (slot.to_uint64() << 35) | (d & 0xffffffffUL)
+    return segmented_bias(slot, d)
   }
   if a.base == @ir.PC {
     next + d

@@ -152,7 +152,10 @@ pub const INDIRECT_MEM32 = 47
 pub const CALL_MEM32 = 48
 
 ///|
-pub const COUNT = 49
+pub const TRANSFER32 = 49
+
+///|
+pub const COUNT = 50
 
 ///|
 /// Integer detail bits. The low three select the calculation independently

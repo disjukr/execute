@@ -20,12 +20,35 @@ pub fn group_transfers(code : FixedArray[UInt64]) -> Unit {
   for start = 0; start + 3 < code.length(); start = start + 3 {
     let head = code[start]
     let op = @tape.kind(head)
-    let stack = op is (@tape.PUSH | @tape.POP)
-    let base = if stack { @ir.SP } else { @tape.base_reg(head) }
-    if !stack && (!(op is (@tape.LOAD | @tape.STORE)) || base >= 16) {
-      continue
+    let push = op is (@tape.PUSH | @tape.PUSH32)
+    let stack = push || op is (@tape.POP | @tape.POP32)
+    let address = @tape.base_reg(head)
+    let narrow = if stack {
+      op is (@tape.PUSH32 | @tape.POP32)
+    } else {
+      guard op is (@tape.LOAD | @tape.STORE) else { continue }
+      // A single register with no scaled index. Keep the complete
+      // mode for comparing sources, and only a frame slot for execution.
+      if address < 16 {
+        false
+      } else if address >= @tape.BASE32 && address < 32 {
+        true
+      } else {
+        continue
+      }
+    }
+    let stride = if narrow { 4 } else { 8 }
+    let base = if stack {
+      @ir.SP
+    } else if narrow {
+      address & 7
+    } else {
+      address
     }
     let bias = code[start + 1]
+    // Comparing -4, 0, 4 in the packed form must not carry a bit
+    // into the segment slot. A real offset wrap is checked at runtime.
+    let mask = if narrow { 0xffffffffUL } else { 0xffffffffffffffffUL }
     let mut regs = 0UL
     let mut count = 0
     let mut span = 0
@@ -35,16 +58,20 @@ pub fn group_transfers(code : FixedArray[UInt64]) -> Unit {
       let reg = @tape.dst(word)
       if @tape.kind(word) != op ||
         reg >= 16 ||
-        (op == @tape.POP && reg == @ir.SP) {
+        (stack && (narrow || !push) && reg == @ir.SP) {
         break
       }
       if !stack &&
         (
-          @tape.bytes(word) != 8 ||
-          @tape.base_reg(word) != base ||
+          @tape.bytes(word) != stride ||
+          @tape.base_reg(word) != address ||
           @tape.detail(word) != 0 ||
           (op == @tape.LOAD && reg == base) ||
-          code[i + 1] != bias + (count * 8).to_uint64()
+          code[i + 1] !=
+          (
+            (bias & mask.lnot()) |
+            ((bias + (count * stride).to_uint64()) & mask)
+          )
         ) {
         break
       }
@@ -61,26 +88,33 @@ pub fn group_transfers(code : FixedArray[UInt64]) -> Unit {
       @tape.kind(code[end]) == @tape.RETURN
     let direction = match op {
       @tape.STORE => 1
-      @tape.PUSH => 2
+      @tape.PUSH | @tape.PUSH32 => 2
       @tape.POP if returning => 3
       _ => 0
     }
-    let adjust = if op == @tape.PUSH { 2 } else { stack.to_int() }
+    let adjust = if push { 2 } else { stack.to_int() }
+    // Width counts frame slots in bytes. The low three bits are
+    // direction and the dword tag, matching the adapter's ABI.
     code[start] = @tape.encode(
-      @tape.TRANSFER,
+      if narrow {
+        @tape.TRANSFER32
+      } else {
+        @tape.TRANSFER
+      },
       (head >> 60).to_int(),
       a=base,
       b=count - 1 + returning.to_int(),
-      width=(count * 8) | direction,
+      width=(count * 8) | direction | (narrow.to_int() << 2),
       mode=adjust,
       detail=span,
     )
-    code[start + 1] = if op == @tape.PUSH {
-      0UL - (count * 8).to_uint64()
-    } else if stack {
-      0UL
-    } else {
-      bias
+    if stack {
+      let d = if push { 0UL - (count * stride).to_uint64() } else { 0UL }
+      code[start + 1] = if narrow {
+        segmented_bias(@ir.DATA_BASES + 2, d)
+      } else {
+        d
+      }
     }
     code[start + 2] = regs
     continue end
