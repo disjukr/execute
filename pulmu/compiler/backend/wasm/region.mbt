@@ -2094,46 +2094,6 @@ pub fn emit(
   } else {
     None
   }
-  // Every committed trip stays in this page. For an observed body
-  // require one real transfer row per block in emission order.
-  let branches = if invariant_records is Some(_) &&
-    !across &&
-    region_order is None &&
-    !split_repair &&
-    order is None &&
-    call_group is None &&
-    (
-      summary is None ||
-      (
-        relocate is Some((base, _)) &&
-        blocks.all(b => b.steps.length() < 256 && b.pc - base < 4096UL)
-      )
-    ) {
-    let trips = @optimize.private_branches32(blocks, labels, summary is Some(_))
-    if !trips.is_empty() {
-      c.leased = true
-    }
-    trips
-  } else {
-    Map([])
-  }
-  // A RET may insert an address word before the next branch counter.
-  // Plan the exact layout once. Use the same offsets for an accelerated
-  // trip and for the scalar transfer that follows it.
-  let trip_rows = if !branches.is_empty() &&
-    summary is Some(_) &&
-    record_returns {
-    let rows = FixedArray::make(blocks.length() + 1, 0)
-    for i, b in blocks {
-      let target = !b.successors.contains(b.pc) &&
-        rows[i] + blocks.length() - i < 128 &&
-        @cfg.returns(b.steps[b.steps.length() - 1])
-      rows[i + 1] = rows[i] + 1 + target.to_int()
-    }
-    Some(rows)
-  } else {
-    None
-  }
   let mut advised_blocks = 0
   let mut avoided_mixed = 0
   let mut avoided_arrays = 0
@@ -2208,6 +2168,57 @@ pub fn emit(
       defer_tags: baseline_x87 || defer_tags,
       shifted: false,
     })
+  }
+  // Every committed trip stays in this page. For an observed body
+  // require one real transfer row per block in emission order.
+  let branches = if invariant_records is Some(_) &&
+    !across &&
+    region_order is None &&
+    !split_repair &&
+    order is None &&
+    call_group is None &&
+    (
+      summary is None ||
+      (
+        relocate is Some((base, _)) &&
+        blocks.all(b => b.steps.length() < 256 && b.pc - base < 4096UL)
+      )
+    ) {
+    let trips = @optimize.private_branches32(blocks, labels, summary is Some(_))
+    // Only the public baseline owns this relative stack layout.
+    // A diagnostic build must observe each individual operation.
+    if batch && baseline_x87 && cells is Some(_) && !@ir.x87_observation() {
+      for i, b in blocks {
+        if b.successors.contains(b.pc) &&
+          dense_x87(b) &&
+          @optimize.float_trip32(b, i, summary is Some(_), x87) is Some(trip) {
+          trips[i] = trip
+        }
+      }
+    }
+    if !trips.is_empty() {
+      c.leased = true
+    }
+    trips
+  } else {
+    Map([])
+  }
+  // A RET may insert an address word before the next branch counter.
+  // Plan the exact layout once. Use the same offsets for an accelerated
+  // trip and for the scalar transfer that follows it.
+  let trip_rows = if !branches.is_empty() &&
+    summary is Some(_) &&
+    record_returns {
+    let rows = FixedArray::make(blocks.length() + 1, 0)
+    for i, b in blocks {
+      let target = !b.successors.contains(b.pc) &&
+        rows[i] + blocks.length() - i < 128 &&
+        @cfg.returns(b.steps[b.steps.length() - 1])
+      rows[i + 1] = rows[i] + 1 + target.to_int()
+    }
+    Some(rows)
+  } else {
+    None
   }
   let float_states = if traced &&
     blocks.any(b => b.steps.any(s => s.x87 is Some(_))) {

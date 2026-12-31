@@ -66,6 +66,9 @@ fn Code::branch_trip(
     c.lit(2UL * plan.budget.to_uint64())
     c.raw(b"\x52\x0d\x00")
   }
+  if plan.floats is Some(_) {
+    c.leaf_control(relative=true)
+  }
   c.guard_segments(plan.segments, fallback=true)
   c.indexed_guard()
   c.get(FUEL)
@@ -143,6 +146,21 @@ fn Code::branch_trip(
         }
       }
       c.set(c.slot(id))
+      if plan.floats is Some(fp) && fp.inputs[id] {
+        // Test the unsigned magnitude in one interval. A zero
+        // of either sign is exact even below the lower bound.
+        let (low, width) = fp.limits
+        c.value(id)
+        c.lit(0x7fffffffUL)
+        c.op(0x83)
+        c.tee(TARGET)
+        c.lit(low)
+        c.op(0x7d)
+        c.lit(width)
+        c.op(0x56)
+        c.get(TARGET)
+        c.raw(b"\x50\x45\x71\x0d\x00")
+      }
     }
   }
   if plan.updates is Some(_) {
@@ -216,13 +234,18 @@ fn Code::branch_trip(
       c.with_index(0x24, id)
     }
   }
-  // A miss during the first attempt preserves the incoming flag tag.
-  // A later miss recovers only the last successfully committed latch.
-  if plan.flags is Some(flags) {
+  // A miss during the first attempt preserves the incoming flags
+  // and pending ST images. Publish only a completed backedge.
+  if plan.flags is Some(_) || plan.floats is Some(_) {
     c.get(FUEL)
     c.get(ACQUIRED_FUEL)
     c.raw(b"\x52\x04\x40")
-    c.flag_values(flags.recover, FLAG_COPY)
+    if plan.flags is Some(flags) {
+      c.flag_values(flags.recover, FLAG_COPY)
+    }
+    if plan.floats is Some(fp) {
+      c.commit_cells(c.cells.unwrap(), 0, fp.images, 0UL)
+    }
     c.op(0x0b)
   }
   c.op(0x0b)

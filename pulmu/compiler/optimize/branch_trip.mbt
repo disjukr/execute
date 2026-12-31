@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-/// A complete diamond or a short loop with two exits. The scalar entry is responsible
-/// for a short budget, a page miss, and the terminating iteration.
+/// A complete branch path or a balanced self loop. The scalar entry
+/// handles a short budget, a page miss and the terminating iteration.
 pub(all) struct BranchTrip {
   step : @ir.Step
   flags : DeferredFlags?
@@ -15,6 +15,7 @@ pub(all) struct BranchTrip {
   repeat : Int32
   votes : Array[(Int32, Int32)]
   updates : TripUpdates?
+  floats : TripFloats?
 }
 
 ///|
@@ -23,6 +24,7 @@ pub(all) struct BranchTrip {
 /// probes are movable. In particular the field values are mutable.
 pub(all) struct TripUpdates {
   keep : Int32
+  // A self loop has no early exit and uses -1 for this position.
   first : Int32
   fixed : FixedArray[Bool]
 }
@@ -426,6 +428,7 @@ fn TripBuilder::finish(g : TripBuilder) -> BranchTrip? {
     fixed,
     budget: hi + len,
     debit,
+    floats: None,
     updates,
     repeat,
     votes,

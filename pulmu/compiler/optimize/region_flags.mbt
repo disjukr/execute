@@ -363,6 +363,7 @@ fn split_flags(
   defer_bit : (Int32) -> Bool,
   covered~ : Bool,
   extra~ : Array[Int32]? = None,
+  floats~ : Bool = false,
 ) -> DeferredFlags? {
   guard !s.barrier &&
     s.event is None &&
@@ -400,7 +401,8 @@ fn split_flags(
   for i = s.nodes.length() - 1; i >= 0; i = i - 1 {
     let n = s.nodes[i]
     if n is (Check(_, _, _, false) | Load(_, _, _)) ||
-      (covered && n is Check(_, _, _, true)) {
+      (covered && n is Check(_, _, _, true)) ||
+      (floats && n is FloatBinary(_, 32, _, _)) {
       early[@ir.SLOTS + i] = true
     } else if !pure_integer(n) {
       return None

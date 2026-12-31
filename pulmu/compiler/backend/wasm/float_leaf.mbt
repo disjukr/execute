@@ -388,9 +388,10 @@ fn Code::leaf_flags(
 }
 
 ///|
-fn Code::leaf_control(c : Code) -> Unit {
+fn Code::leaf_control(c : Code, relative~ : Bool = false) -> Unit {
   // Masked exceptions, binary32 precision, nearest, sticky PE,
-  // no pending exception summary, an empty x87 stack and entry TOP zero.
+  // no pending exception summary and an empty x87 stack. A balanced
+  // relative layout is valid at any TOP, other layouts require zero.
   c.value(@ir.FCW)
   c.lit(0xf3fUL)
   c.op(0x83)
@@ -398,7 +399,7 @@ fn Code::leaf_control(c : Code) -> Unit {
   c.op(0x52)
   c.trip_abort(TRIP_CONTROL, 0)
   c.value(@ir.FSW)
-  c.lit(0xb8a0UL)
+  c.lit(if relative { 0x80a0UL } else { 0xb8a0UL })
   c.op(0x83)
   c.lit(0x20UL)
   c.op(0x52)

@@ -89,6 +89,10 @@ priv struct LeafBuilder {
   more_paths : Bool
   long_calls : Bool
   output_buffers : Bool
+  // In a private self loop a span is the SSA pointer of one
+  // checked dword. A later probe may share its translation, but
+  // reads and writes keep their original order for alias checks.
+  trip : Bool
   blocks : Map[UInt64, @cfg.Block]
   spans : Array[ArraySpan]
   reads : Map[Int32, (Int32, Int32)]
@@ -219,6 +223,12 @@ fn LeafBuilder::access(
   bytes : Int32,
   write : Bool,
 ) -> (Int32, Int32)? {
+  if g.trip {
+    guard bytes == 4 && g.trip_address(state, step, address) is Some(addr) else {
+      return None
+    }
+    return Some((g.v.add(Check(addr, 4, false, write)), 0))
+  }
   guard address >= 0 &&
     range_form(step, address) is Some(form) &&
     (
@@ -293,7 +303,7 @@ fn LeafBuilder::load(
     g.reused += 1
     return Some(id)
   }
-  let id = g.v.add(Load(0, 0, bytes))
+  let id = g.v.add(Load(if g.trip { span } else { 0 }, 0, bytes))
   g.original[(span, d, bytes)] = id
   g.reads[id] = loc
   Some(id)
@@ -425,7 +435,7 @@ fn LeafBuilder::integer(
       return false
     }
     let id = input(from)
-    if slot < @ir.PC {
+    if slot < @ir.PC && !g.trip {
       let base = if g.long_calls && g.v.constant(id) is Some(offset) {
         Some((-1, offset.to_int()))
       } else if g.reads.contains(id) {
@@ -489,7 +499,7 @@ fn LeafBuilder::real(g : LeafBuilder, raw : Int32, fmt : Int32) -> Int32? {
     raw
   }
   g.reals[raw] = id
-  g.ranges[id] = { unit: -55, top: 24, }
+  g.ranges[id] = if g.trip { trip_range } else { { unit: -55, top: 24, } }
   Some(id)
 }
 
@@ -510,8 +520,12 @@ fn LeafBuilder::memory(
         n == width &&
         !align &&
         write == writes &&
-        state.origin(step, address) is Some(origin) &&
-        state.origin(step, id) == Some(origin) else {
+        (if g.trip {
+          id == address
+        } else {
+          state.origin(step, address) is Some(origin) &&
+          state.origin(step, id) == Some(origin)
+        }) else {
         return None
       }
       checked = Some(address)
@@ -522,6 +536,11 @@ fn LeafBuilder::memory(
     return None
   }
   let v = g.v
+  if g.trip {
+    guard v.nodes[span - @ir.SLOTS] is Check(addr, _, _, _) else { return None }
+    state.regs[@ir.FDP] = addr
+    return Some((span, d))
+  }
   let base = g.spans[span].pointer
   let displacement = v.add(
     Literal(d.to_int64().reinterpret_as_uint64() & 0xffffffffUL),
@@ -793,6 +812,7 @@ fn begin_leaf(
   track_inputs~ : Bool = false,
   check_ranges~ : Bool = false,
   output_buffers~ : Bool = false,
+  trip~ : Bool = false,
 ) -> (LeafBuilder, LeafState) {
   let g : LeafBuilder = {
     v: {
@@ -805,6 +825,7 @@ fn begin_leaf(
     more_paths,
     long_calls,
     output_buffers,
+    trip,
     bases: if pointers {
       Some(Map([]))
     } else {

@@ -700,6 +700,17 @@ batched stores. Every stage must own the cells it touches, and each
 block must return to the incoming stack height. Interrupting a trip
 reconstructs the physical registers and tags relative to the actual TOP.
 
+The [PE32 self-loop planner](compiler/optimize/float_trip.mbt) can
+combine integer index updates and x87 products and sums on this layout.
+It requires a private mapping lease, an empty stack, 24-bit precision,
+nearest rounding, masked exceptions and sticky PE. Input bounds and
+exponent propagation rule out exceptional intermediate results. Before
+a backedge commits, all accesses must hit resident private pages and
+no earlier store may overlap a later read. A failed probe or the final
+iteration resumes at the public loop header. The last committed trip
+supplies flags, x87 instruction and operand pointers, popped images
+and the exact transfer count.
+
 Each CPU creates its own
 synchronous compiler on demand. A [read-only port](runtime/dispatch/view.mbt)
 supplies code bytes, visit counts and observed branch targets from the
