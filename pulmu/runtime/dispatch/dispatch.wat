@@ -313,6 +313,28 @@
     (global.set $tick (local.get $tick))
     (i64.sub (local.get $budget) (local.get $left)))
 
+  ;; A JS caller without a native prefix can take the same linked
+  ;; route. Report a completed slice only if all feedback queues are
+  ;; still empty. A zero-progress trap also needs an exact handback.
+  (global $prefix (mut i64) (i64.const 0))
+  (global $prefixEpoch (mut i64) (i64.const 0))
+  (func (export "slicePrefix") (result i64) (global.get $prefix))
+  (func (export "sliceEpoch") (result i64) (global.get $prefixEpoch))
+  (func (export "runSlice") (param $frame i64) (param $budget i64) (result i32)
+    (local $n i64) (local $epoch i64)
+    (if (i32.eqz (call $mayEnter (local.get $frame))) (then (return (i32.const 0))))
+    (i64.store $guest offset=992 (local.get $frame) (i64.const 0))
+    (i64.store $guest offset=1000 (local.get $frame) (i64.const 0))
+    (local.set $epoch (call $version))
+    (local.set $n (call $chain (local.get $frame) (local.get $budget)
+      (local.get $epoch) (i64.load $guest offset=128 (local.get $frame))))
+    (if (i32.and (i64.eq (local.get $n) (local.get $budget))
+                 (i64.eqz (i64.load $guest offset=992 (local.get $frame))))
+      (then (if (call $mayEnter (local.get $frame)) (then (return (i32.const 1))))))
+    (global.set $prefix (local.get $n))
+    (global.set $prefixEpoch (local.get $epoch))
+    (i32.const 2))
+
   (func (export "runWarm") (param $frame i64) (param $budget i64)
       (param $epoch i64) (param $pc i64) (result i64)
     (if (i32.eqz (call $mayEnter (local.get $frame))) (then (return (i64.const 0))))

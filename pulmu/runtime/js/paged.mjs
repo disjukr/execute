@@ -11,6 +11,7 @@ import { FRAME_BYTES, PC, CODE_SELECTORS, DATA_BASES, STOP, FAULT, LOCK, LOCK_MA
 
 export const READ = 1, WRITE = 2, EXECUTE = 4, EXECUTE_FAULT = 10;
 const MASK = ~4095n;
+const BUDGET_LIMIT = 1n << 64n;
 const NEXT = 1n, TRUNCATED = 2n, CODE_CHANGED = 9n, PROMOTE = 22n;
 export const DEOPT = 24n;
 const GUARD = 25n, SPLIT = 26n, X87_GUARD = 27n;
@@ -266,6 +267,9 @@ export class PageSpace {
     this.#vm = new WebAssembly.Instance(module).exports;
     this.page = this.#vm.page;
     this.codeVersion = this.#vm.epoch;
+    // The normal page service has one epoch source. Keep a custom
+    // provider (including an override in a subclass) authoritative.
+    if (this.epoch === PageSpace.prototype.epoch) this.epoch = this.codeVersion;
   }
 
   reserve(offset, length) {
@@ -410,6 +414,7 @@ export class PagedCpu {
   #warmGroups;
   #templates = new Map();
   #linked;
+  #runSlice;
   #baseline;
   #offload;
   #demand;
@@ -505,6 +510,7 @@ export class PagedCpu {
       sample: this.#measured ? options.sampleClock : undefined,
       paths, pricePaths: this.#autoPasses, price: this.#timed && options.promoteAfter === undefined,
     });
+    if (this.#linked && !options.trace) this.#runSlice = this.#engine.runSlice;
     if (space.decodeControl) this.#engine.useDecodeCache(space.decodeControl);
     if (this.#linked && shared === VERSIONED_LOCKS && space.tagOffset && !options.soleThread)
       space.bindCpuLease?.(this.#engine.useMappingLease, this.#engine.releaseMappingLease);
@@ -2969,7 +2975,23 @@ export class PagedCpu {
   get warmChain() { return this.#linked ? this.#engine.runWarm : undefined; }
 
   run(budget, advanced, generation) {
-    if (budget < 0n || budget >= (1n << 64n)) throw new RangeError("Invalid instruction budget");
+    if (budget < 0n || budget >= BUDGET_LIMIT) throw new RangeError("Invalid instruction budget");
+    // The native runner can supply a linked prefix. Direct callers
+    // can use the same table and epoch check before looking up JS
+    // page objects. Leave every partial slice to the normal handback.
+    if (advanced === undefined && this.#runSlice && budget && !this.#candidates?.changed &&
+        this.#space.epoch === this.#env.version) {
+      const state = this.#runSlice(this.#frame, budget);
+      if (state === 1) return budget;
+      if (state === 2) {
+        advanced = unsigned(this.#engine.slicePrefix());
+        generation = this.#engine.sliceEpoch();
+      }
+    }
+    return this.#resume(budget,advanced,generation);
+  }
+
+  #resume(budget, advanced, generation) {
     if (advanced !== undefined && (advanced < 0n || advanced > budget))
       throw new RangeError("Invalid linked instruction count");
     const installing = this.#pending.size > 0;
