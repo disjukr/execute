@@ -18,6 +18,15 @@ const programs={
   bytes:"l: 0fb606 3c61 72 @keep 3c7a 77 @keep 2c20 keep: 8807 46 47 81fe00086000 72 @more be00006000 bf00086000 more: 49 75 @l",
   shorts:"l: 0fb706 663355fc 668917 668945fc 83c602 83c702 81fe00086000 72 @more be00006000 bf00086000 more: 49 75 @l",
   stream:"l: 0fb606 01c2 8807 46 47 49 75 @l",
+  // Three observable stores through EDI. A merged proof must account
+  // for real overlap before moving the last source read above a store.
+  fields:"l: 8b06 334604 8907 8b4608 035604 895704 894708 83c60c 83c70c 81fe00046000 72 @next be00006000 bf00086000 next: 49 75 @l",
+  // Independent binary32 inputs. Interleaved integer updates keep
+  // live values across expression boundaries and two public labels.
+  cells:"c7030000c03f c743040000003f c74308000080bf l: d903 d84b04 40 d84308 d95b0c eb @tail tail: d903 42 d94308 40 dec1 d95b10 49 75 @l",
+  // Three separate x87 groups on the first arm. Each of them can
+  // update one previously empty cell without shifting the other seven.
+  floats:"c7030000c03f c743040000003f c74308000080bf l: d903 d84b04 d84308 d95b0c d903 d84b04 d84308 d95b10 d903 d84b04 d84308 d95b14 eb @tail tail: 49 75 @l",
   // Controls for ALU, SSE and branch dispatch.
   flags:"l: 01d0 11c2 39d0 72 @small 31c2 eb @next small: 31d0 next: 49 75 @l",
   pairs:"l: 0f1006 0f104e10 0f57c1 0f1107 83c620 83c710 81fe00086000 72 @next be00006000 bf00086000 next: 49 75 @l",
