@@ -1809,7 +1809,7 @@ pub fn emit(
   // the multi-base one-shot blocks from the repeating bodies.
   let private_spans : Map[Int32, Bool] = Map([])
   let mut private_checks_saved = 0
-  let repair_segments = Map([])
+  let private_segments = Map([])
   let invariant_records = if pe32 &&
     !optimize &&
     !traced &&
@@ -1829,26 +1829,29 @@ pub fn emit(
       if (!shared || split_repair) && !repeats {
         continue
       }
-      // A repaired loop must keep the original segmented steps on a
-      // miss. Limit this projection and its guards to the private arm.
-      let (b, mask) = if split_repair {
-        @optimize.flat_block(b, true)
-      } else {
-        (b, 0)
-      }
       if !split_repair &&
         repeats &&
         @optimize.invariant_record32(b.steps) is Some(group) {
         result[i] = group
         c.leased = true
-      } else if @optimize.private_body32(b) is Some((plan, saved, ordered)) {
+        continue
+      }
+      // A repair and a three-instruction scan can retain segmented
+      // operands. Project them only on the guarded private arm, keeping
+      // the original steps available on a miss.
+      let (b, mask) = if split_repair || (repeats && b.steps.length() == 3) {
+        @optimize.flat_block(b, true)
+      } else {
+        (b, 0)
+      }
+      if @optimize.private_body32(b) is Some((plan, saved, ordered)) {
         if !repeats {
           private_spans[i] = ordered
           private_checks_saved += saved
         }
         bodies[i] = plan
         if mask != 0 {
-          repair_segments[i] = mask
+          private_segments[i] = mask
         }
         c.leased = true
       }
@@ -2368,7 +2371,7 @@ pub fn emit(
         vectors,
         private32=pe32,
         ordered=ordered.unwrap_or(false),
-        segments=repair_segments.get(index).unwrap_or(0),
+        segments=private_segments.get(index).unwrap_or(0),
       )
       hoisted += lifted
       loop_packs += packs

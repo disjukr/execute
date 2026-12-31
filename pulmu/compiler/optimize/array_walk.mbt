@@ -163,7 +163,10 @@ fn walk_spans(
   // Split distant displacements into separate page probes. Keep the
   // compact limits on one-shot blocks and existing pointer walks.
   let displaced = private32 && !once
-  guard steps.length() >= 4 &&
+  // Even a single advancing operand can reuse its translation across
+  // the full page. A value-dependent cursor needs multiple fields to
+  // pay for probing again at the next header.
+  guard steps.length() >= (if displaced { 3 } else { 4 }) &&
     steps.length() <= (if partial { 192 } else if displaced { 80 } else { 20 }) &&
     (once || private32 || steps.any(s => !s.stores.is_empty())) else {
     return None
@@ -212,7 +215,7 @@ fn walk_spans(
       }
     }
   }
-  guard checks >= (if private32 && !once { 2 } else { 3 }) &&
+  guard checks >= (if per_trip { 2 } else if displaced { 1 } else { 3 }) &&
     checks <= (if partial { 48 } else if displaced { 16 } else { 8 }) else {
     return None
   }
