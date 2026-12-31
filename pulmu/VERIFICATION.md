@@ -824,6 +824,24 @@ node dev/bench-pulmu-calls.mjs --runtime DIR --abi live --prepared --leaf-only -
 - [로컬 선언](compiler/backend/wasm/encoding.mbt)은 호출 규약과 독립적으로 물리 번호 순서를 유지한다. 한 식 안에서만 SSA 번호를 해석하고 식을 닫으면 저장 위치만 재사용한다. [실행 검사](../lib/tests/pulmu-moonbit.mjs) `guarded binary32`에서 ADD·SUB·역방향 SUB, 피연산자 중복과 저장 후 재사용, 비활성 슬롯이 곱을 요구할 때의 제외를 확인한다. `x87ProductLocals`는 정적으로 선택한 위치의 수다.
 - `vtyped415`(`63863e85e534`)에서 집중 156개, Wasm 185개, GC와 네이티브 각 183개, Node 898개와 도구 66개가 통과했다. [입력 범위 단계](#single-bounds)와 같은 녹화·강제 예산·실기 검사를 반복했다. 양쪽 메모리 조건에서 Tier 1·헬테이커 보간·간접 호출은 그대로다. 범용과 고정 각각 25개씩, 호출 320개, 중첩 20개가 바뀌었다. [V8 및 실행 결과](PROGRESS.md#single-product).
 
+<a id="borrow-arg"></a>
+
+### P8.4 · 독립 진입에서 같은 페이지의 인자 읽기
+
+- [분석](compiler/optimize/float_leaf.mbt)은 [기존 증명](compiler/optimize/leaf_pages.mbt)이 있는 읽기만 고른다. 스택에서 읽은 포인터가 이번 호출에서 번역한 페이지를 가리키는지, 읽기 권한과 범위가 맞는지 검사한다. 주소의 일치 조건을 만족하지 않으면 해당 주소를 직접 확인한다. [방출기](compiler/backend/wasm/float_leaf.mbt)는 인자 한 번의 표본을 주소와 계산에 사용한다. 같은 물리 주소에 대한 다른 매핑의 권한을 대신할 수 없다. 호출 간에 데이터나 검증 결과를 넘기지 않는다.
+- [`Whole x87 function`](../lib/tests/pulmu-moonbit.mjs)은 두 반환, 예산 1부터 반환 직후, 태그 유무와 두 세대 마스크를 교차한다. 변위 80·4092의 읽기 성공, 24의 쓰기 겹침, 4094의 페이지 분할, 읽기 전용 변경과 재허용을 확인한다. 쓰기 금지 시 같은 인스턴스에서 정밀 실행과 재개를 합쳐 4명령, PC +11이다.
+- [보조 스레드](../lib/tests/pulmu-moonbit-worker.mjs)가 다른 가상 주소에서 같은 물리 페이지에 3.0f를 쓴다. 주 실행기가 포인터를 읽고 검사를 끝내기 전으로 시점을 고정한다. 그래프 완료 횟수 0, 재개 포함 18명령, 참조 프레임·데이터 일치와 소유권 해제를 확인한다.
+- `vleaf427`(`f14e2a06d178`)에서 집중 160개, Wasm 185개, GC·네이티브 각 183개, Node 898개와 도구 66개가 통과했다. [입력 범위 비교](#single-bounds)와 같은 전체 재생과 강제 이탈을 통과했다. 양쪽 메모리에서 Tier 1·경로 고정·간접 호출의 해시가 같다. 범용은 벡터 4개, 호출 320개, 중첩 20개의 모듈이 바뀌었다. [시간과 생성 코드](PROGRESS.md#borrow-arg).
+- [두 게임 비교](PROGRESS.md#proof-games)는 빌드 4개를 교대해 게임별 16회를 검증했다. 조향 키를 포함한 HUD 표본 2,576개가 모두 기준과 일치했다.
+
+<a id="local-liveness"></a>
+
+### P8.5 · 실제 분기에서 로컬 생존 범위 확인
+
+- [진단 실행](../dev/profile-pulmu-cycle.mjs)에 `PULMU_TRACE_LOCALS=1`을 지정하면 `proof.json`의 `inspection[].operations.{cold,warm}.live`에 기록한다. [실행 경로 추적](../dev/pulmu-local-trace.mjs)은 원본과 같은 입력에서 프레임과 페이지를 검사하는 별도 사본만 사용한다. V8 표본과 시간 측정에는 원래 Wasm을 쓴다.
+- 완료 명령 수별로 실행한 `local.get/set/tee`를 역순으로 읽고, 정의보다 앞서 읽힐 로컬의 최대 동시 개수를 계산한다. `peak`와 `peakByType`은 매개변수 슬롯을 제외하며 `peakWithParams`에는 매개변수도 들어간다. Wasm 피연산자 스택과 V8 레지스터는 제외한다. 한 창에서 진입 횟수가 하나가 아니면 `skipped`로 분리한다.
+- 서로 다른 정의가 도착한 읽기 지점을 합류로 센다. `copies`는 서로 다른 로컬 사이에서 바로 이어진 get 또는 tee와 set 또는 tee다. `viaCopy`는 이 복사가 마지막 정의인 합류 지점의 읽기 횟수다. 기계어 이동 여부는 [V8 보고서](../dev/report-pulmu-v8.mjs)에서 별도로 본다. [단위 검사](../dev/report-pulmu-v8.test.mjs)는 분기별 대입·루프 역간선·반복 진입·초기화와 선택한 함수의 범위를 확인한다. `7113a804`에 대해 진단 도구 68개가 통과했다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
