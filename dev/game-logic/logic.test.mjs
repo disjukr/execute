@@ -10,7 +10,7 @@ function load(name) {
   return new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
 }
 
-const ht=load("helltaker");
+const ht=load("helltaker"),tm=load("trackmania");
 test("Player.Update prioritizes horizontal input and checks will only on an accepted direction",()=>{
   for(const args of [[0,0,0,0],[1,1,0,0],[1,0,1,0],[1,0,0,1]])
     assert.deepEqual(ht.input(...args,0,1,1),[0,0,0,args[0]]);
@@ -34,6 +34,59 @@ test("Waiter and Hurt can resume in either order",()=>{
     const both=[w>0 && w<50?Math.max(0,w-2):w,0.5];
     assert.deepEqual(ht.waiterResume(...ht.spiked(w),0),both);
     assert.deepEqual(ht.spiked(ht.waiterResume(w,0,0)[0]),both);
+  }
+});
+
+test("vehicle callback extracts two vectors and copies only the observed ranges",()=>{
+  const mem=new Uint8Array(tm.memory.buffer);
+  for(const [fn,src,dst,len,clear] of [[tm.takeVectors,0x818,4096,24,true],
+    [tm.afterContactsHeader,0x3a0,0x2f8,168,false],[tm.afterContactsEntry,0x1d0,0x16c,100,false]]) {
+    for(let i=0;i<mem.length;i++) mem[i]=(i*17+3)%251;
+    const expected=mem.slice();
+    expected.copyWithin(dst,src,src+len);
+    if(clear) expected.fill(0,src,src+len);
+    fn(0,4096);
+    assert.deepEqual(mem,expected);
+  }
+});
+
+test("overlap includes touching boxes and rejects in z,y,x order",()=>{
+  const v=new Float32Array(tm.memory.buffer);
+  v.set([0,0,0,1,1,1,2,2,2,1,1,1]);
+  assert.equal(tm.separation(0,24),-1);
+  for(let i=0;i<3;i++) {
+    v[i+6]=-3;
+    assert.equal(tm.separation(0,24),i);
+  }
+});
+
+test("plane short circuit, equality and binary32 rounding",()=>{
+  const v=new Float32Array(tm.memory.buffer);
+  v.set([0,1,0,-2,0,1,0]);
+  assert.deepEqual(tm.plane(0,16,65536),[0,-1]);
+  v[5]=3;
+  for(const speed of [0,0.5,1,2]) {
+    v.set([0,-speed,0],7);
+    assert.deepEqual(tm.plane(0,16,28),[speed>=1?2:1,1]);
+  }
+  const f=Math.fround;
+  let seed=7;
+  for(let i=0;i<4096;i++) {
+    for(let j=0;j<10;j++) {
+      seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+      v[j]=seed/2**27-16;
+    }
+    const dot=k=>f(f(f(v[1]*v[k+1])+f(v[0]*v[k]))+f(v[2]*v[k+2]));
+    const d=f(dot(4)+v[3]);
+    assert.deepEqual(tm.plane(0,16,28),[d<0?0:-dot(7)>=d?2:1,d]);
+  }
+});
+
+test("projected face distinguishes degenerate, outside, edge and reversed orientation",()=>{
+  assert.equal(tm.face(1,1,2,2,0,0,10,1),-1);
+  for(const [x,y,out] of [[-1,0,0],[0,1,1],[0.75,0.25,1],[1,1,0],[10,1,-1]]) {
+    assert.equal(tm.face(1,0,0,1,x,y,10,1),out);
+    assert.equal(tm.face(0,1,1,0,x,y,10,1),out);
   }
 });
 
