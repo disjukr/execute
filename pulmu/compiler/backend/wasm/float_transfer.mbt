@@ -1,6 +1,47 @@
 // SPDX-License-Identifier: MIT
 
 ///|
+/// An open spine can enter at a CALL block and end on its consumer.
+/// Re-decode the complete callee on the subscribed image. The observed
+/// RET and branch weights only nominate this graph.
+fn open_transfer(
+  blocks : Array[@cfg.Block],
+  edges : Array[@ir.LoopEdge],
+  pages : Map[UInt64, @ir.Image],
+) -> (@optimize.FloatLeaf, Int32)? {
+  let n = blocks.length()
+  guard n >= 3 &&
+    edges.length() == n &&
+    edges[0].transfer is Direct &&
+    edges[n - 1].transfer is Exit &&
+    edges[n - 2].transfer is Return &&
+    blocks[0].steps.last() is Some(call) &&
+    @cfg.call(call) &&
+    @cfg.fixed_target(call) is Some(target) &&
+    blocks[1].pc == target &&
+    blocks[n - 1].pc == call.next &&
+    // The consumer can return to its own caller. That outer RET
+    // publishes the actual popped PC. Only the inner RET is forwarded.
+    blocks[n - 1].steps.last() is Some(last) &&
+    !@cfg.call(last) &&
+    @trace.called_function(pages, blocks) is Some(body) &&
+    pages.get(target & 0xfffffffffffff000UL) is Some(page) else {
+    return None
+  }
+  let (flat, mask, _) = @baseline.prepare_region(
+    body,
+    page,
+    None,
+    flat_data=true,
+  )
+  guard (mask & @optimize.CS_LIMIT_GUARD) != 0 &&
+    @optimize.float_transfer(blocks[0], flat, blocks[n - 1]) is Some(plan) else {
+    return None
+  }
+  Some((plan, mask))
+}
+
+///|
 /// Try a complete direct call before the ordinary group wrapper.
 /// Reading a fresh sparse frame is essential for independently callable
 /// labels. A guard miss tail-calls the wrapper with its original ABI.
@@ -61,7 +102,8 @@ fn Code::transfer_entry(
         members[i].pc,
         false,
         None,
-        transfer=Some((first + i, group.count)),
+        check_epoch=true,
+        count_crossings=if group.count { Some(first + i) } else { None },
       )
       found = true
     }

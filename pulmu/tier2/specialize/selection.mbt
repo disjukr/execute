@@ -71,7 +71,21 @@ pub fn select_pass(
     returns &&
     x87 &&
     blocks.length() > 0 &&
-    blocks[0].steps.any(step => step.x87 is Some(_)) &&
+    (
+      blocks[0].steps.any(step => step.x87 is Some(_)) ||
+      (
+      // A single direct CALL can supply the floating-point entry.
+      // The consumer must close this open path at the actual return site.
+        budget == 3 &&
+        calls == 1 &&
+        blocks.length() >= 3 &&
+        blocks[0].steps.last() is Some(call) &&
+        @cfg.call(call) &&
+        @cfg.fixed_target(call) == Some(blocks[1].pc) &&
+        blocks[1].steps.any(step => step.x87 is Some(_)) &&
+        blocks[blocks.length() - 1].pc == call.next
+      )
+    ) &&
     (
       (budget == 5 && edges is None && calls == 0) ||
       (

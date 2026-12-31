@@ -889,7 +889,7 @@ pub fn emit(
   count_passes~ : Bool = false,
   loop_bodies~ : Int32 = 0,
   float_functions~ : Int32 = 0,
-  cycle_pages~ : Map[UInt64, @ir.Image]? = None,
+  path_pages~ : Map[UInt64, @ir.Image]? = None,
   function_pages~ : Map[UInt64, @ir.Image]? = None,
   call_state~ : Int32 = 0,
   cycle_limit~ : Int32 = 1,
@@ -1152,8 +1152,7 @@ pub fn emit(
   // The checked footprint and the x87 graph come from exactly the
   // same function. A traced path can include the caller and omit
   // some interior labels. Only its verified entry page may fill them.
-  let (leaf, segments) = if call_state == 2 &&
-    float_functions != 0 &&
+  let checked_transfer = float_functions != 0 &&
     optimize &&
     paged &&
     pe32 &&
@@ -1168,11 +1167,23 @@ pub fn emit(
     !defer_tags &&
     parameters == 0 &&
     series is None &&
-    (segments & @optimize.CS_LIMIT_GUARD) != 0 &&
-    loop_edges is Some(edges) {
+    (segments & @optimize.CS_LIMIT_GUARD) != 0
+  let open_call = if independent &&
+    checked_transfer &&
+    across &&
+    call_group is None &&
+    loop_edges is Some(edges) &&
+    path_pages is Some(pages) {
+    open_transfer(blocks, edges, pages)
+  } else {
+    None
+  }
+  let (leaf, segments) = if open_call is Some((plan, mask)) {
+    (Some(plan), segments | mask)
+  } else if call_state == 2 && checked_transfer && loop_edges is Some(edges) {
     if attempt == 18 &&
       edges.is_empty() &&
-      cycle_pages is Some(pages) &&
+      path_pages is Some(pages) &&
       cycle_callee(blocks, pages) is Some((complete, mask)) &&
       @optimize.float_cycle(complete, edges, limit=cycle_limit, automatic=true)
       is Some(plan) {
@@ -1459,7 +1470,13 @@ pub fn emit(
   }
   let preface = if leaf is Some(plan) && local_body is None {
     c.sparse = Some(FixedArray::make(@ir.SLOTS, 1))
-    c.float_leaf(plan, blocks[0].pc, float_functions == 2, rejoin)
+    c.float_leaf(
+      plan,
+      blocks[0].pc,
+      float_functions == 2,
+      rejoin,
+      check_epoch=open_call is Some(_),
+    )
     c.sparse = None
     c.bytes.length()
   } else {

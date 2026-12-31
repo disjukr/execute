@@ -767,7 +767,7 @@ pub fn compile(
       },
       call_state~,
       cycle_limit~,
-      cycle_pages=if private_path && requested {
+      path_pages=if private_path && requested {
         Some(region_pages)
       } else {
         None
