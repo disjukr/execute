@@ -189,3 +189,55 @@ fn Code::leaf_late(
     c.op(0x0b)
   }
 }
+
+///|
+fn Code::leaf_displace(
+  c : Code,
+  s : LoopSnapshot,
+  i : Int32,
+  interval : Int32,
+  depth : Int32,
+) -> Unit {
+  // Keep one displaced read in the spare indexed-word slot.
+  // The writer word doubles as the empty marker: the claim
+  // already validates all reads on that stripe.
+  c.with_index(0x23, c.epoch_global.to_int())
+  c.raw(b"\x45")
+  c.get(s.active)
+  c.lit(1UL << i)
+  c.raw(b"\x83\x50\x45\x71\x04\x40")
+  let spare = s.words.length() - 1
+  let (old, previous) = s.words[spare]
+  let (word, stamp) = s.words[i]
+  let distinct = c.distinct_stripe(s, i)
+  c.get(old)
+  c.get(s.words[s.writers[0]].0)
+  c.raw(b"\x52\x04\x40")
+  c.lit(1UL)
+  c.set(s.active + 1)
+  if c.count_aborts {
+    // A page turn is internal. Count its trip on re-entry.
+    let slot = c.imported_globals() + 1
+    c.with_index(0x23, slot)
+    c.raw(b"\x42\x01\x7d")
+    c.with_index(0x24, slot)
+  }
+  c.with_index(0x0c, depth + 2 + distinct.to_int())
+  c.op(0x0b)
+  c.get(word)
+  c.set(old)
+  c.get(stamp)
+  c.set(previous)
+  if distinct {
+    c.op(0x0b)
+  }
+  c.get(s.active)
+  c.lit((1UL << i).lnot())
+  c.op(0x83)
+  c.set(s.active)
+  c.op(0x0b)
+  // A later probe, alias or version check might fail after
+  // clobbering the old host pointer. Do not leave a valid tag.
+  c.lit(0x100000000UL)
+  c.set(interval)
+}

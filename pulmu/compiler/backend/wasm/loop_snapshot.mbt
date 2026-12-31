@@ -151,13 +151,16 @@ fn Code::loop_validate(
 ) -> Unit {
   let count = s.writers.length()
   for i, pair in s.words {
-    if s.writers.contains(i) || (!indexed && i + 1 == s.words.length()) {
+    let spare = i + 1 == s.words.length() && s.active >= 0
+    if s.writers.contains(i) ||
+      (!indexed && !spare && i + 1 == s.words.length()) {
       continue
     }
     let (word, stamp) = pair
     // Never read a word or stamp from an untaken branch. Its local
     // may contain a perfectly valid address from an earlier trip.
-    let conditional = if deferred is Some((initial, active)) &&
+    let conditional = if !spare &&
+      deferred is Some((initial, active)) &&
       (initial & (1UL << i)) == 0UL {
       c.get(active)
       c.lit(1UL << i)

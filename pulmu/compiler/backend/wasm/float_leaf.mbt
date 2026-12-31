@@ -588,6 +588,8 @@ fn Code::float_leaf(
       c.leaf_window(plan, w, snapshot, ready)
       if batch is Some(b) {
         c.batch_begin(b, plan, homes, shortest)
+        c.get(snapshot.words[snapshot.writers[0]].0)
+        c.set(snapshot.words[n].0)
       }
       c.raw(b"\x03\x40\x02\x40")
     } else if pinned != 0UL {
@@ -701,7 +703,16 @@ fn Code::float_leaf(
     snapshot,
     false,
     None,
-    deferred=initial.map(bits => (bits, homes.active)),
+    deferred=initial.map(bits => {
+      (
+        if batch is Some(_) {
+          bits & plan.pinned_spans
+        } else {
+          bits
+        },
+        homes.active,
+      )
+    }),
   )
   let mut open = 0UL
   if window is Some(w) && batch is None {

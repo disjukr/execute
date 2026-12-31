@@ -174,28 +174,7 @@ fn Code::loop_spans(
     let depth = fail + (interval >= 0).to_int()
     if snapshot is Some(s) {
       if interval >= 0 && s.active >= 0 {
-        // One version per active span. Before replacing a sampled
-        // page, finish the prefix still covered by the old version.
-        c.with_index(0x23, c.epoch_global.to_int())
-        c.raw(b"\x45")
-        c.get(s.active)
-        c.lit(1UL << i)
-        c.raw(b"\x83\x50\x45\x71\x04\x40")
-        c.lit(1UL)
-        c.set(s.active + 1)
-        if c.count_aborts {
-          // A page turn is internal. Count its trip on re-entry.
-          let slot = c.imported_globals() + 1
-          c.with_index(0x23, slot)
-          c.raw(b"\x42\x01\x7d")
-          c.with_index(0x24, slot)
-        }
-        c.with_index(0x0c, depth + 1)
-        c.op(0x0b)
-        // A later probe, alias or version check might fail after
-        // clobbering the old host pointer. Do not leave a valid tag.
-        c.lit(0x100000000UL)
-        c.set(interval)
+        c.leaf_displace(s, i, interval, depth)
       }
       if definitions is Some((plan, _)) &&
         !plan.pages.is_empty() &&
