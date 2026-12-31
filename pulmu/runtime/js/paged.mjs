@@ -2,7 +2,6 @@
 import { adaptivePulmuCall, inlinePulmuCall, pulmuInlineHeat, pulmuCallChoice, pulmuCallPolicies, pulmuFunctionBits, pulmuPassRequest, pulmuPassResult, validPulmuCallResult } from "../../tier3/specialize/function-options.mjs";
 import { Compiler, VERSIONED_LOCKS } from "./compiler.mjs";
 import { baselineProfile, bindEngine, keepPage } from "./engine.mjs";
-import { pulmuGraphResult } from "../../tier2/graph.mjs";
 import { BaselineDemand } from "../../tier1/baseline/demand.mjs";
 import { PassDemand } from "../../tier3/promotion/budget.mjs";
 import { passSite, priorPass, passReceipt, recordPass } from "../../tier3/promotion/feedback.mjs";
@@ -439,9 +438,6 @@ export class PagedCpu {
   #loopBodies = false;
   #autoPasses = false;
   #measured = false;
-  #graphWork;
-  #graphsPending = 0;
-  #graphStats;
   #trials = 0;
   #reverted = 0;
   #prefixRestored = 0;
@@ -513,15 +509,7 @@ export class PagedCpu {
     const paths = !!(this.#offload && options.pages?.hotPaths);
     this.#autoPasses = !!(paths && options.pages.autoPasses && epochAddress &&
       shared===VERSIONED_LOCKS && !options.soleThread);
-    if (options.tier2 && this.#offload && epochAddress && shared===VERSIONED_LOCKS && !options.soleThread) {
-      const work = options.regionAfter ?? 131072;
-      if (!Number.isSafeInteger(work) || work < 1) throw RangeError("Invalid Tier 2 work threshold");
-      this.#graphWork = BigInt(work);
-      this.#graphStats = {cfgNominated:0,cfgDeferred:0,cfgProtected:0,cfgTooWide:0,
-        cfgRequested:0,cfgResponses:0,cfgInvalid:0,cfgStale:0,cfgInstalled:0,cfgUpgraded:0,
-        cfgRestored:0,cfgBlocks:0,cfgSteps:0,cfgBytes:0,cfgWorkerMs:0,cfgQueueMs:0,cfgInstallMs:0};
-    }
-    if ((this.#autoPasses || this.#graphWork) && this.#measured) this.#promotionRows = new Map();
+    if (this.#autoPasses && this.#measured) this.#promotionRows = new Map();
     this.#loopBodies = !!((this.#autoPasses || options.loopBodies) && paths && this.#warmGroups && this.#longMode &&
       shared===VERSIONED_LOCKS && !options.soleThread);
     this.#timed = !!(this.#linked && (paths || options.pages?.promotions) && options.promotionClock !== false);
@@ -532,7 +520,6 @@ export class PagedCpu {
       sample: this.#measured ? options.sampleClock : undefined,
       paths, pricePaths: this.#autoPasses, price: this.#timed && options.promoteAfter === undefined,
     });
-    if (this.#graphWork) this.#engine.useRegions(this.#graphWork);
     if (this.#linked && !options.trace) this.#runSlice = this.#engine.runSlice;
     if (space.decodeControl) this.#engine.useDecodeCache(space.decodeControl);
     if (this.#linked && shared === VERSIONED_LOCKS && space.tagOffset && !options.soleThread)
@@ -620,7 +607,7 @@ export class PagedCpu {
       }
       // A usage snapshot also accounts for private entries replaced
       // or evicted before a single instruction was dispatched to them.
-      if (!calls && !(usage && (sample.pathTiming || sample.graphTiming || sample.callGroup))) continue;
+      if (!calls && !(usage && (sample.pathTiming || sample.callGroup))) continue;
       const count = this.#measured && Number(unsigned(this.#engine.jitMetric(i, 5)));
       const {body,crossings,...row}=sample;
       if (this.#promotionRows && sample.tier === 1 && this.#engine.pairMetric) {
@@ -648,8 +635,6 @@ export class PagedCpu {
             paths.reasons.map(([name,counter])=>[name,Number(counter.value)]))}),
         };
       }
-      if (row.graphTiming && retired)
-        row.graphTiming = {...row.graphTiming, firstMs:Number(unsigned(this.#engine.jitMetric(i, 8))) / 1e6};
       if (row.pathTiming && retired)
         row.pathTiming = {...row.pathTiming, firstMs:Number(unsigned(this.#engine.jitMetric(i, 8))) / 1e6};
       result.push({ ...row, instance: i, calls, retired,
@@ -773,7 +758,7 @@ export class PagedCpu {
       trials:this.#trials, reverted:this.#reverted, prefixRestored:this.#prefixRestored,
       redundant:this.#redundant, linkFailures:this.#linkFailures,
       joinsRequested:this.#joinsRequested, joinsInstalled:this.#joinsInstalled, joinCompileMs:this.#joinCompileMs,
-      ...this.#graphStats, ...this.#passStats, ...this.#paths};
+      ...this.#passStats, ...this.#paths};
     // The browser sums these flat counters across the CPU's modes.
     for (const [reason, row] of Object.entries(this.#retries)) {
       result[reason+"Exits"] = row.exits;
@@ -1087,10 +1072,7 @@ export class PagedCpu {
   #claim(start, base, region, entry, dense) {
     const previous = region.entries.get(start);
     if (!this.#canClaim(previous, entry) || this.#hostBlock(start, base, region)) return false;
-    if (entry.tier === 3 && previous?.cfgSource) {
-      (entry.baselines ??= new Map()).set(start,previous.baselines.get(start));
-      ++this.#graphStats.cfgUpgraded;
-    } else if (entry.tier === 3 && previous?.tier === 1) {
+    if (entry.tier === 3 && previous?.tier === 1) {
       // Page validation still covers the baseline's dependencies.
       // Templates need the original private arguments. A joined body
       // can be anchored on a different page even at the same offset.
@@ -1156,7 +1138,7 @@ export class PagedCpu {
     const entry = { tier: artifact.tier, rank: artifact.rank ?? artifact.tier };
     if (artifact.splitRepair) entry.splitRepair = true;
     const run = this.#instantiate(artifact.module, optional, entry,
-      artifact.tier === 1 && (this.#graphWork || this.#options.pages?.hotPaths || region.channel?.promote));
+      artifact.tier === 1 && (this.#options.pages?.hotPaths || region.channel?.promote));
     if (!run) {
       for (const offset of artifact.starts) {
         if (!Number.isInteger(offset) || offset < 0 || offset >= 4096) continue;
@@ -1619,7 +1601,7 @@ export class PagedCpu {
         // Two live baselines nominate the path. Other owners may
         // already have installed a private entry. Their retained
         // counters can guide discovery, never increase the forecast.
-        const source = binding?.tier === 1 ? binding : binding?.cfgSource ?? binding?.proposal?.source ?? binding?.retry;
+        const source = binding?.tier === 1 ? binding : binding?.proposal?.source ?? binding?.retry;
         if (!source?.observer || !source.blocks || binding.joining ||
             source === one || source === two || extra.has(binding)) return false;
         extra.set(binding, pc);
@@ -2026,7 +2008,7 @@ export class PagedCpu {
         // Its later replacement must not cancel an unrelated result.
         const used = new Set(selected.map(row => row.owner));
         for (const binding of extra.keys()) {
-          const source = binding.tier === 1 ? binding : binding.cfgSource ?? binding.proposal?.source ?? binding.retry;
+          const source = binding.tier === 1 ? binding : binding.proposal?.source ?? binding.retry;
           if (!used.has(source)) extra.delete(binding);
         }
       } else extra = undefined;
@@ -2269,7 +2251,7 @@ export class PagedCpu {
       }
       return;
     }
-    if (one?.proposal || two?.proposal || one?.cfgSource || two?.cfgSource) {
+    if (one?.proposal || two?.proposal) {
       const left = pathSource(one), right = pathSource(two);
       if (!left?.observer || !right?.observer || left===right || left.run===right.run ||
           left.rejectedPeer!==undefined || right.rejectedPeer!==undefined) return;
@@ -2278,7 +2260,7 @@ export class PagedCpu {
       // slice before borrowing an older observation for a new pair.
       if (one === left) this.#observeHandoff(left,a,b);
       return () => {
-        if (left.joining || right.joining) (this.#candidates ??= new PathCandidates()).watch(a,b);
+        if (left.joining || right.joining) this.#candidates.watch(a,b);
         else this.#singleEntry(a,b,left,right,[...new Set([a,b,...left.blocks,...right.blocks])]);
       };
     }
@@ -2448,7 +2430,7 @@ export class PagedCpu {
     } else if (callers && this.#measured) {
       entry.callGroups=plan ? new Map(plan.roots.map((pc,index)=>[pc,{index}])) : callers;
     }
-    const profile = tier === 1 && (this.#graphWork || this.#options.pages?.hotPaths ||
+    const profile = tier === 1 && (this.#options.pages?.hotPaths ||
       (chunks.size > 1 && chunks.get(a & MASK).channel?.promote));
     const run = sibling?.run ?? this.#instantiate(mod, origin !== undefined, entry, profile);
     // Retain no live observation owners in the installed group.
@@ -2500,7 +2482,6 @@ export class PagedCpu {
       // Preserve the owner and relocation of each recovery point.
       const label = entryLabel(layout, pc, origin ?? base, this.#longMode);
       if (path) {
-        if (region.entries.get(pc)?.cfgSource) ++this.#graphStats.cfgUpgraded;
         entry.baselines.set(pc, baselineBinding(old, base));
         // At most one second chance per original entry. Keep no extra
         // code snapshot and never transfer feedback to another CPU.
@@ -2588,88 +2569,6 @@ export class PagedCpu {
         if (blocks.has(to)) edges.push(unsigned(this.#engine.regionEdge(i)), to);
       }
     }
-  }
-
-  // A nomination belongs to one public binding. A stable pair or a
-  // call group can win the same PC while this worker is still busy.
-  #promoteGraph(pc) {
-    const origin = pc & MASK, owner = this.#regions.get(origin);
-    const source = owner?.entries.get(pc);
-    if (source?.tier !== 1 || !source.blocks || source.bound || source.rank > 1) return;
-    const stats = this.#graphStats;
-    ++stats.cfgNominated;
-    const row = this.#promotionRows?.get(pc);
-    promotionEvent(row,"cfgNominated");
-    if (source.joining || source.requested || this.#graphsPending >= 4 ||
-        (this.#baseline.depth?.() ?? 0) >= 8) {
-      ++stats.cfgDeferred;
-      this.#engine.deferGraph(pc,this.#graphWork);
-      return;
-    }
-    // Some multi-page baselines already have a proved complete-call
-    // fast path. Replacing it with ordinary blocks would lose that work.
-    if (source.observer && WebAssembly.Module.customSections(source.observer.module,"pulmu:t1fast").length) {
-      ++stats.cfgProtected;
-      return;
-    }
-    const chunks = new Map([[origin,owner]]);
-    const roots = [...new Set([pc,...source.blocks])];
-    if (roots.length > 128) {
-      ++stats.cfgTooWide;
-      return;
-    }
-    for (const start of roots) {
-      const base = start & MASK;
-      if (chunks.has(base)) continue;
-      const other = this.#regions.get(base);
-      if (!other || owner.dependencies?.get(base) !== other.code || chunks.size >= 8) {
-        ++stats.cfgTooWide;
-        return;
-      }
-      chunks.set(base,other);
-    }
-    const message = this.#regionJob(origin,chunks,roots,source.edges ?? [],"tier2");
-    message.queueTime = true;
-    const requestedMs = this.#measured && this.#options.sampleClock();
-    ++stats.cfgRequested;
-    ++this.#graphsPending;
-    promotionEvent(row,"cfgRequested");
-    this.#compileRegion(origin,chunks,message,result=>{
-      if (owner.entries.get(pc) !== source) {
-        ++stats.cfgStale;
-        return;
-      }
-      const begin = performance.now();
-      const entry = {tier:2,rank:2,cfgSource:source,
-        baselines:new Map([[pc,baselineBinding(source,origin)]])};
-      const run = this.#instantiate(result.module,true,entry);
-      if (!run) {
-        ++stats.cfgInvalid;
-        return;
-      }
-      entry.run = run;
-      const layout = entryLayout(result.module);
-      owner.failures?.delete(pc);
-      owner.entries.set(pc,entry,false);
-      // The source remains the exact recovery binding and evidence
-      // for Tier 3. Do not publish any of the interior labels.
-      this.#engine.markJit(origin,pc,run,0n,2,false,!!this.#options.pages?.hotPaths,
-        entryLabel(layout,pc,origin,this.#longMode),!!entry.polls);
-      promotionEvent(row,"cfgInstalled");
-      const sample = this.#note(pc,2,"cfg",run,result.wasmBytes,layout);
-      const {blocks,steps} = result.graph;
-      if (sample && this.#measured) sample.graphTiming = {
-        requestedMs,installedMs:this.#options.sampleClock(),blocks,steps,
-        compileMs:result.compileMs,queueMs:result.queueMs,
-      };
-      ++stats.cfgInstalled;
-      stats.cfgBlocks += blocks;
-      stats.cfgSteps += steps;
-      stats.cfgBytes += result.wasmBytes ?? 0;
-      const ms = performance.now()-begin;
-      stats.cfgInstallMs += ms;
-      this.#options.onInstall?.({base:origin,tier:2,starts:[Number(pc-origin)],ms});
-    },()=>{ --this.#graphsPending; });
   }
 
   // One private subscription per joined body. Use the triggering page
@@ -2888,19 +2787,7 @@ export class PagedCpu {
         if (!selection) { release({unsupported:true}); return; }
         result={...result,selection};
       }
-      if (message.tier === "tier2") {
-        const counters = this.#graphStats;
-        ++counters.cfgResponses;
-        if (!result?.cache) counters.cfgWorkerMs += result?.compileMs ?? result?.elapsed ?? 0;
-        counters.cfgQueueMs += result?.queueMs ?? 0;
-        const graph = pulmuGraphResult(message,result);
-        if (!graph) {
-          ++counters.cfgInvalid;
-          release(result);
-          return;
-        }
-        result = {...result,graph};
-      } else if (!result?.module || (message.directCalls
+      if (!result?.module || (message.directCalls
         ? !validPulmuCallResult(message,result.module,starts)
         : message.callLoop || message.hotPath
         ? starts?.length !== 1 || (starts[0] !== message.entries[0] &&
@@ -2914,7 +2801,6 @@ export class PagedCpu {
         if (!active) return;
         release();
         if (this.#currentChunks(chunks)) install(result);
-        else if (message.tier === "tier2") ++this.#graphStats.cfgStale;
       }});
     };
     try { ticket = this.#baseline(message, receive); }
@@ -2922,7 +2808,7 @@ export class PagedCpu {
   }
 
   #baselineAdvice(request, promote) {
-    if (this.#graphWork || this.#options.pages?.hotPaths) request.advice = "returns";
+    if (this.#options.pages?.hotPaths) request.advice = "returns";
     else if (promote) request.advice = true;
     // REP STOSB can spend most of its time inside a single entry, without
     // producing the sampled edges required to request a Tier 3 path.
@@ -2974,7 +2860,6 @@ export class PagedCpu {
     else this.#engine.markJit(base, pc, run, 0n, 1, false, false, 0, !!retry?.polls);
     if (retry) this.#engine.retryPair(base, pc, retry.rejectedPeer);
     this.#note(pc, 1, displaced ? "replaced" : "fallback", run);
-    if (entry.cfgSource) ++this.#graphStats.cfgRestored;
     if (!displaced) ++this.#repairs;
     return true;
   }
@@ -2987,7 +2872,7 @@ export class PagedCpu {
     const entry = region.entries.get(pc);
     // A deoptimizing Tier 4 update loop can take the same recurrent
     // split as Tier 3. The repair keeps the original installation rank.
-    if (!entry || (!split && entry.tier < 2 && !entry.bound)) return;
+    if (!entry || (!split && entry.tier < 3 && !entry.bound)) return;
     // A two-page body already checks both mappings. A later operand
     // fault in an x87 expression only needs precise instruction replay.
     if (entry.splitRepair && split && expression === undefined) return;
@@ -3232,7 +3117,7 @@ export class PagedCpu {
         let once;
         if (fact) {
           const owner = this.#regions.get(source & MASK);
-          if (!replaced && owner?.epoch === epoch && [2,3].includes(owner.entries.get(source)?.tier)) {
+          if (!replaced && owner?.epoch === epoch && owner.entries.get(source)?.tier === 3) {
             if (retry) {
               ++retry.facts;
               if (source !== fallback) ++retry.redirected;
@@ -3405,11 +3290,6 @@ export class PagedCpu {
         const observed = entry.observer && observedTransfers(entry.observer);
         region.channel.promote(Number(pc - base), hints, forecast, header, observed);
       }
-    }
-    // Direct Tier 1 -> 3 nominations have first use of the worker pool.
-    if (this.#graphWork) for (let i = this.#engine.graphCount(); i; --i) {
-      const pc = this.#engine.takeGraph();
-      if (pc !== -1n) this.#promoteGraph(unsigned(pc));
     }
     return retired;
   }

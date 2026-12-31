@@ -5,7 +5,7 @@ import {cpus} from "node:os";
 import {join} from "node:path";
 import {parseArgs} from "node:util";
 import {measureHelltaker,measurementOptions} from "./helltaker-frames.mjs";
-import {cpuModes, launchOrder, prepareEngine, graphPolicy, promotionPolicy} from "./bench-cpu.mjs";
+import {cpuModes, launchOrder, prepareEngine, promotionPolicy} from "./bench-cpu.mjs";
 import {configureStudy,studyModes} from "./pulmu-reuse.mjs";
 import {appServer} from "./windows-apps.mjs";
 import {helltakerInputs} from "./windows-helltaker.mjs";
@@ -110,7 +110,7 @@ async function main() {
       console.log("Round",i+1,"of",count,label);
       changed=true;
       const tier3=promotionPolicy(mode);
-      const inputs={...data,manifest:{...data.manifest,tier2:graphPolicy(mode),tier3}};
+      const inputs={...data,manifest:{...data.manifest,tier3}};
       const app=appServer(root,inputs,override,study?.assets);
       const beforeRepeat=replay && (()=>app.setAsset("server-worker.js",replay));
       const reports=await measureHelltaker(app,{...options,out:dir,beforeRepeat,study},sample);

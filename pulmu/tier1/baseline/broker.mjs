@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-import { validPulmuGraph } from "../../tier2/graph.mjs";
 import { pulmuFunctionBits, validPulmuCalls, validPulmuPlan } from "../../tier3/specialize/function-options.mjs";
 import { pulmuPageKey, samePulmuPage } from "../../runtime/memory/page-key.mjs";
 
@@ -122,11 +121,10 @@ export function createPulmuBaselineBroker(compile,notify=postPulmuUpdate) {
     const job={};
     jobs.set(id,job);
     function finish({module,starts,elapsed,compileMs,wasmBytes,cache,queueMs,missing,waitingForLabels,
-        tier,deopt,unsupported,refusal}={}) {
+        unsupported,refusal}={}) {
       if (jobs.get(id)!==job) return;
       jobs.delete(id);
       notify(worker,{kind:"pulmuBaseline",id,module,starts,elapsed,compileMs,wasmBytes,cache,
-        ...(request.tier==="tier2" && {tier,deopt,unsupported}),
         ...(request.countPasses && unsupported && {unsupported:true,refusal}),
         ...(missing && {missing,waitingForLabels}), ...(queueMs!==undefined && {queueMs})});
     }
@@ -159,7 +157,6 @@ export function createPulmuBaselineBroker(compile,notify=postPulmuUpdate) {
       }
     }
     const {bytes,longMode,maximum,shared,entries,hints,installed}=request;
-    if (request.tier==="tier2" && !validPulmuGraph(request)) return finish();
     const page=pulmuPageKey(bytes,longMode,maximum,shared);
     const profile=(request.advice==="returns" ? "/returns" : request.advice===true ? "/profile" : "")+
       (request.byteFills===true ? "/fill" : "");
@@ -181,7 +178,7 @@ export function createPulmuBaselineBroker(compile,notify=postPulmuUpdate) {
           !(request.advice instanceof Uint32Array) || !request.weights.length ||
           request.weights.length > 128 || request.weights.length !== request.advice.length))
         return finish();
-      const path = request.tier==="tier2" ? "cfg-v1" : request.hotPath || request.loopBody
+      const path = request.hotPath || request.loopBody
         ? [request.loopBody ? "body-"+request.loopBody : request.callLoop ? "paths" : "path",request.pairCount??0,
           request.weights.join(","),request.advice.join(",")].join("/")
         : request.callLoop ? "loop" : "region";
@@ -194,7 +191,7 @@ export function createPulmuBaselineBroker(compile,notify=postPulmuUpdate) {
       const key=[variant,page.key,+!!request.atomicEpoch,layout.join(","),entries.join(","),
         request.edges.join(","),installed?.join(",")].join("/")+profile;
       const baseline=request.tier==="tier1";
-      job.ticket=compile({...request,kind:"pulmuPageCompile",key,tier:request.tier ?? "tier3",
+      job.ticket=compile({...request,kind:"pulmuPageCompile",key,tier:baseline?"tier1":"tier3",
         reason:baseline?"hot":"promote",rva:Number(entries[0])},finish);
       return;
     }

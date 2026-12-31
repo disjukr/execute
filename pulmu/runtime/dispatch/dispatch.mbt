@@ -61,7 +61,6 @@ pub fn may_enter(address : UInt64) -> Bool {
   !plan.trace &&
   assessed.is_empty() &&
   ready.is_empty() &&
-  graphs.ready.is_empty() &&
   pairs.is_empty()
 }
 

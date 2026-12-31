@@ -880,7 +880,6 @@ pub fn emit(
   x87~ : Map[UInt64, Int32]? = None,
   region_order~ : Map[UInt64, Int32]? = None,
   record_returns~ : Bool = false,
-  private_cfg~ : Bool = false,
   loop_edges~ : Array[@ir.LoopEdge]? = None,
   fold_region~ : Bool = false,
   prune_stores~ : Bool = false,
@@ -3419,8 +3418,7 @@ pub fn emit(
     } else {
       None
     },
-    cfg=if private_cfg { Some(blocks) } else { None },
-    regional=private_cfg || region_order is Some(_),
+    regional=region_order is Some(_),
     // A short block with an unconditional cross-page successor
     // reaches check_transition before another label can run. Require
     // that property at every entry, not just at the first root.

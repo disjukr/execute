@@ -21,7 +21,6 @@ function delta(after,before,key) {
 export function promotionStage({cache,promotion:p}) {
   if (!p) return "unknown";
   if (p.promoted) return "promoted";
-  if (p.cfgInstalled) return "cfg";
   if (p.merged) return "merged";
   if (cache==="fallback" || cache==="replaced") return cache;
   if (!p.eligible) return "ineligible";
@@ -199,7 +198,7 @@ function barrier({stage}) {
   if (stage.startsWith("spine") || stage==="multipleStops") return "spine";
   if (["ineligible","replaced","fallback"].includes(stage)) return "inactive";
   if (["passPrice","callPrice","pending","replacement"].includes(stage)) return "admission";
-  if (stage==="merged" || stage==="promoted" || stage==="cfg" || stage==="suppressed") return stage;
+  if (stage==="merged" || stage==="promoted" || stage==="suppressed") return stage;
   return "other";
 }
 
@@ -214,12 +213,6 @@ function summary(entries,bindings) {
     const parts=bindings.filter(e=>active.has(id(e)));
     if (Math.abs(ms-sum(parts))>1e-6) throw Error("Lost baseline time");
     result.promotions=groups(parts,e=>e.stage);
-    // Keep sampled handoff readiness independent of an earlier CFG
-    // admission. Promotions and their counterfactual barriers overlap.
-    const graph=parts.filter(e=>e.stage==="cfg");
-    if (graph.length) result.beforeGraph=groups(graph,e=>promotionStage({
-      ...e,promotion:{...e.promotion,cfgInstalled:0},
-    }));
     result.cache=groups(parts,e=>e.cache??"baseline");
     const short=new Set(rows.filter(e=>e.retired<16*e.calls).map(id));
     result.layout=layout(parts);

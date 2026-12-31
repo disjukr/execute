@@ -191,7 +191,7 @@ export class Compiler {
     bindTemplates = false, planRegion = false, splitRepair = false, callLoop = false, hotPath = false, pairCount = 0,
     foldRegion = false, pruneStores = false, arrayWalks = false, extendExit = false, frameCells = false, floatArms = false, loopBodies = false, fpFunctions = false, byteFills = false, passBudget = 0, countPasses = false, directCalls = false, callPrefix = false, callRoots = 1, callChain = false, indirectCall = false } = {}) {
     const vm = this.#vm;
-    if (tier !== 1 && tier !== 2 && tier !== 3 && tier !== 4) throw RangeError("Unknown Pulmu compilation tier");
+    if (tier !== 1 && tier !== 3 && tier !== 4) throw RangeError("Unknown Pulmu compilation tier");
     if (hints) for (const hint of hints) vm.applyBaselineHint(hint);
     if (weights && vm.applyWeight) for (const weight of weights) vm.applyWeight(weight);
     if (vm.applyAdvice) {

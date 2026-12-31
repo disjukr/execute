@@ -13,12 +13,11 @@ callModes.set("auto-priced-call","call");
 callModes.set("auto-priced-return","return");
 callModes.set("auto-priced-return-share","return");
 callModes.set("auto-indirect-share","adaptive");
-callModes.set("auto-indirect-share-no-cfg","adaptive");
 for(const policy of pulmuCallPolicies.slice(4)) {
   callModes.set("auto-"+policy,policy);
   callModes.set("auto-"+policy+"-share",policy);
 }
-export const cpuModes=["tier0","sync","module","worker","cfg","loop","paths","auto","auto-no-cfg","promote","aot","full","desktop","profile","profile-aot",...callModes.keys(),...studyModes];
+export const cpuModes=["tier0","sync","module","worker","loop","paths","auto","promote","aot","full","desktop","profile","profile-aot",...callModes.keys(),...studyModes];
 
 // Rotate a balanced Latin square. For an odd number of engines the
 // reversed second square balances immediate predecessor effects.
@@ -28,15 +27,10 @@ export function launchOrder(engines,round) {
   return n%2 && Math.floor(round/n)%2 ? order.reverse() : order;
 }
 
-export function graphPolicy(mode) {
-  if (mode==="cfg") return true;
-  if (mode.endsWith("-no-cfg")) return false;
-}
-
 export function promotionPolicy(mode) {
   // Exercise the default of the tested runtime, including its DLL packs.
   if (mode==="desktop") return undefined;
-  if (callModes.has(mode) || mode==="auto-no-cfg") return "auto";
+  if (callModes.has(mode)) return "auto";
   if (mode==="loop" || mode==="paths" || mode==="auto") return mode;
   return ["promote","full","profile","profile-aot",...studyModes].includes(mode);
 }
@@ -46,7 +40,7 @@ export function parseEngine(spec) {
   if (!parts || !cpuModes.includes(parts[2])) throw Error("Expected --engine NAME=MODE=DIR");
   const [,label,mode,limit,path]=parts;
   const maxWorkers=limit && Number(limit);
-  if (limit && (!Number.isSafeInteger(maxWorkers) || !["worker","cfg","loop","paths","auto","auto-no-cfg","promote","aot","full","desktop","profile","profile-aot",...callModes.keys()].includes(mode)))
+  if (limit && (!Number.isSafeInteger(maxWorkers) || !["worker","loop","paths","auto","promote","aot","full","desktop","profile","profile-aot",...callModes.keys()].includes(mode)))
     throw Error("Invalid compiler worker limit");
   return {label,mode,maxWorkers,path};
 }
@@ -98,13 +92,13 @@ export function prepareEngine(spec) {
     const entry="const jit = {";
     if (src.split(entry).length!==2 || !readFileSync(file("run.js"),"utf8").includes("options.jit?.directCalls"))
       throw Error("Runtime lacks direct-call experiments");
-    const share=mode.replace(/-no-cfg$/,"").endsWith("-share");
+    const share=mode.endsWith("-share");
     if (share && !readFileSync(file("run.js"),"utf8").includes("options.jit?.shareCallers"))
       throw Error("Runtime lacks shared direct-call entries");
     const priced=mode.startsWith("auto-priced-");
     if (priced && !readFileSync(file("run.js"),"utf8").includes("options.jit?.priceCalls"))
       throw Error("Runtime lacks call admission controls");
-    const indirect=mode.startsWith("auto-indirect-");
+    const indirect=mode==="auto-indirect-share";
     if (indirect && !readFileSync(file("run.js"),"utf8").includes("options.jit?.indirectCalls"))
       throw Error("Runtime lacks guarded indirect calls");
     const experiment=" directCalls:"+JSON.stringify(callModes.get(mode))+"," +

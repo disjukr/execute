@@ -95,7 +95,6 @@ pub fn discover(
   neighbor~ : ((UInt64) -> @ir.Image?)? = None,
   continuation~ : UInt64? = None,
   restore~ : ((@ir.Image, UInt64) -> Unit)? = None,
-  close_function~ : Bool = false,
   installed~ : Map[UInt64, Bool] = Map([]),
 ) -> Array[Block] {
   let starts : Map[UInt64, Bool] = Map([])
@@ -112,9 +111,7 @@ pub fn discover(
     source.contains(pc) && (!paged || pc - source.base < 4096UL)
   }
   fn enqueue(pc : UInt64) -> Unit {
-    if starts.contains(pc) ||
-      installed.contains(pc) ||
-      (close_function && work.length() >= 128) {
+    if starts.contains(pc) || installed.contains(pc) {
       return
     }
     let window = if can_enter(image, pc) {
@@ -180,9 +177,6 @@ pub fn discover(
         enqueue(pc)
         break
       }
-      if close_function && decoded.length() >= 1024 {
-        break
-      }
       let step = source.step(pc) catch { _ => break }
       decoded[pc] = step
       if step.branches {
@@ -191,15 +185,7 @@ pub fn discover(
             // On a synchronous baseline request only join destinations
             // already repeated by this interpreter. A cold edge returns
             // the architectural PC to the normal interpreter or link path.
-            // A private CFG also closes unvisited conditional arms.
-            // Keep unrelated functions out. The initial worklist
-            // already includes the callee and continuation of any
-            // call contained in the original body.
-            if close_function && call(step) && dst != step.next {
-              continue
-            }
-            if !close_function &&
-              observed is Some(counts) &&
+            if observed is Some(counts) &&
               dst - image.base < 4096UL &&
               !(counts.get(dst) is Some(n) && n.val >= 2) {
               continue
@@ -235,9 +221,7 @@ pub fn discover(
       })
     }
   }
-  if !close_function &&
-    neighbor is Some(_) &&
-    blocks.any(b => !can_enter(image, b.pc)) {
+  if neighbor is Some(_) && blocks.any(b => !can_enter(image, b.pc)) {
     keep_cycles(blocks, image.base)
   } else {
     blocks

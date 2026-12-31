@@ -201,7 +201,7 @@ export type PulmuEvent = {group:number; pid:number} & (
   | {kind:"pulmuPack"; name:string; extra:boolean; compressed:number; size:number; elapsed:number}
   /** One physical job in the shared pool (pid 0), independent of the
    * number of subscribers. Elapsed excludes queueing and disk reads. */
-  | {kind:"pulmuJob"; elapsed:number; promotion:boolean; tier:"tier1"|"tier2"|"tier3";
+  | {kind:"pulmuJob"; elapsed:number; promotion:boolean; tier:"tier1"|"tier3";
      costMs?:number; savedMs?:number;
      metrics?:PulmuMetrics; subscribers?:number; sourceBytes?:number;
      outcome:"built"|"restored"|"unsupported"|"failed"|"unchanged"|"cancelled"|"abandoned"}
@@ -292,9 +292,6 @@ export type PulmuEvent = {group:number; pid:number} & (
        promotion?:Record<string,number>;
        callGroup?:{policy:string; target:string; site:string; size:number; visits:number;
          via?:string; prefix?:number; direct?:number; resumed?:number};
-       /** A private Tier 2 graph has a single entry and no preferred path. */
-       graphTiming?:{requestedMs:number; installedMs:number; firstMs?:number; blocks:number;
-          steps:number; compileMs?:number; queueMs?:number};
        /** Worker-local times. A short call that retired nothing has no firstMs.
         * Each block records PC, instructions, primary successor and side arm. */
        pathTiming?:{installedMs:number; firstMs?:number; closed:boolean; blocks:[string,number,string,number][];
@@ -348,9 +345,7 @@ interface LaunchOptions {
   locale?: ExecuteLocale;
   /** Pace D3D9 beyond a frame budget in ms. PE32 auto-detects sustained slow rendering. False keeps wall time. */
   d3d9FrameBudgetMs?: number | false;
-  /** Enable cost-driven, single-entry CFG optimization. Defaults on with automatic Tier 3. */
-  tier2?: boolean;
-  /** Select passes per path (default), force page promotion (true), test paths or PE32 loops, or disable Tier 3 (false). */
+  /** Select passes per path (default), force page promotion (true), test paths or PE32 loops, or disable promotion (false). */
   tier3?: boolean | "loop" | "paths" | "auto";
   onPulmu?: (event: PulmuEvent) => void;
   audioState?: EventTarget;
@@ -379,7 +374,6 @@ export async function runExecutable(
     assetsURL = "./execute-runtime/",
     locale: requestedLocale,
     d3d9FrameBudgetMs,
-    tier2,
     tier3,
     onPulmu,
     audioState,
@@ -529,7 +523,6 @@ export async function runExecutable(
       d3d9FrameBudgetMs: d3d9FrameBudgetMs ?? (x86 ? "auto" : undefined),
       d3d11,
       runtimeVulkan: !x86,
-      tier2,
       tier3,
       onPulmu,
       runtimeD3D11: preview,

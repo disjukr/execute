@@ -29,10 +29,6 @@ export function captureBodyTimes({session,capturedMs,threads,entries}) {
     })),
     counts:entries.filter(e=>e.calls!==undefined && (e.tier==="tier1" || e.tier==="tier2" || e.tier==="tier3"))
       .map(e=>[e.thread,e.instance,e.tier,e.pc,+e.calls,+e.retired,+e.misses,+e.shortBudget]),
-    graphs:entries.filter(e=>e.graphTiming && e.tier==="tier2").map(e=>({
-      thread:e.thread,instance:e.instance,pc:e.pc,body:e.bodyId,bytes:e.bodyBytes,
-      calls:+e.calls,retired:+e.retired,...e.graphTiming,
-    })),
     // The optional q global belongs to a body, even if several
     // bindings refer to it. Keep it independent of timing samples.
     // Each caller binding owns two edge counters. Keep the binding
@@ -216,12 +212,6 @@ export function bodyTimes(end,start) {
     const counts=work.get([row.thread,row.tier,row.pc].join("/"));
     entries.push({...row,...counts,sampledNs:ns,estimatedMs:corrected*basis.factor,percent:100*corrected/basis.ns});
   }
-  const priorGraphs=new Map(start?.graphs?.map(e=>[key(e),e]));
-  const graphs=(end.graphs??[]).map(e=>{
-    const prev=priorGraphs.get(key(e));
-    if (prev && (prev.pc!==e.pc || prev.body!==e.body)) throw Error("CPU graph identity changed");
-    return {...e,prior:!!prev,calls:delta(e,prev,"calls"),retired:delta(e,prev,"retired")};
-  });
   const functions=intervalFunctions(end,start);
   const priorCalls=new Map(start?.callGroups?.map(e=>[key(e),e]));
   const callGroups=(end.callGroups??[]).map(e=>{
@@ -233,7 +223,6 @@ export function bodyTimes(end,start) {
     return {...e,direct,resumed};
   });
   return {tierSchema:2,fromMs:start?.capturedMs??0,toMs:end.capturedMs,totals,blocks,
-    ...(graphs.length && {graphs}),
     ...(functions.length && {functions}),
     ...(callGroups.length && {callGroups}),
     entries:entries.sort((a,b)=>b.estimatedMs-a.estimatedMs)};

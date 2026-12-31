@@ -19,7 +19,6 @@ priv struct Entry {
   tier : Int32
   polls : Bool
   mut remaining : UInt64
-  mut graph_left : UInt64
   mut trial : @promotion.Trial?
   mut samples_left : Int32
   mut prefix : PrefixWatch?
@@ -119,7 +118,6 @@ pub fn register_page(
       tier: 4,
       polls: false,
       remaining: 0UL,
-      graph_left: 0UL,
       trial: None,
       samples_left: -1,
       prefix: None,
@@ -214,11 +212,6 @@ pub fn register_entry(
     } else {
       remaining
     },
-    graph_left: if joined {
-      old.unwrap().graph_left
-    } else {
-      graphs.threshold
-    },
     trial: next_trial(old, joined, tier),
     prefix: None,
     samples_left: if observe {
@@ -310,7 +303,6 @@ pub fn clear_pages() -> Unit {
   timing.start = -1.0
   timing.sampled = -1.0
   ready.clear()
-  graphs.ready.clear()
   pages.clear()
   next_slot.val = 1
   free_slots.clear()

@@ -27,18 +27,6 @@ test("archived paths never become CFG samples and old timer indices are rejected
   assert.throws(()=>bodyTimes({...snapshot,tierSchema:undefined}),/tier schema/);
 });
 
-test("Tier 2 interval graphs include unused installs and subtract prior work",()=>{
-  const entry={thread:"a",instance:6,tier:"tier2",pc:"4096",bodyId:3,bodyBytes:512,
-    calls:4,retired:32,misses:0,shortBudget:0,graphTiming:{requestedMs:3,installedMs:4,blocks:3,steps:7}};
-  const at=(capturedMs,...entries)=>captureBodyTimes({session:"cpu",capturedMs,threads:[],entries});
-  const begin=at(5,entry);
-  const end=at(8,{...entry,calls:7,retired:80},{...entry,instance:7,bodyId:4,calls:0,retired:0});
-  const {graphs}=bodyTimes(end,begin);
-  assert.deepEqual(graphs.map(e=>[e.body,e.prior,e.calls,e.retired,e.blocks,e.steps]),
-    [[3,true,3,48,3,7],[4,false,0,0,3,7]]);
-  assert.throws(()=>bodyTimes(at(9,{...entry,bodyId:7}),begin),/graph identity/);
-});
-
 test("profile snapshots retain nomination evidence separately from the public PC",()=>{
   const stats={},send=collectPulmu(stats);
   send({kind:"pulmuStats",group:1,pid:2,tid:3,
@@ -644,8 +632,6 @@ test("pass comparisons rotate tiers, discard warmup and keep a paired set of tra
     {tier:"tier3",changed:1,wasmBytes:2,live:2,compilerMs:7},
     {tier:"tier4",changed:0,wasmBytes:2,live:2,compilerMs:5},
   ]});
-  const perEntry=comparePasses(["x"],"tier2",1,()=>({wasm:Uint8Array.of(0),metrics:{timings:{}}}));
-  assert.deepEqual(perEntry.rows.map(row=>row.tier),["tier2","tier1","tier3","tier4"]);
   assert.throws(() => comparePasses(["x"],"tier4",1,() => null),/No packed/);
 });
 

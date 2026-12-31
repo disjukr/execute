@@ -56,7 +56,6 @@ export function createProcessor(module, core, memory, maximum, location, options
         versionedLocks: true, soleThread: privateCpu, execution,
         baseline: options.jit?.baseline, baselineStats, sampleClock:trace ? () => performance.now() : undefined,
         adaptiveBaseline: options.jit?.adaptiveBaseline ?? true,
-        tier2: options.jit?.tier2 === true,
         resumeTier1: options.jit?.resumeTier1 ?? false,
         loopBodies: options.jit?.loopBodies ?? false,
         fpFunctions: options.jit?.fpFunctions ?? false,

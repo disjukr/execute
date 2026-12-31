@@ -100,7 +100,7 @@ export const pulmuWorkerModules = [
   "runtime/memory/page-key.mjs", "runtime/memory/page-cache.mjs", "runtime/profile/history.mjs",
   "tier3/promotion/profile.mjs", "tier3/promotion/feedback.mjs",
   "tier4/profile/selection.mjs", "tier4/pack/lookup.mjs", "runtime/js/pages.mjs",
-  "tier2/graph.mjs", "tier3/specialize/function-options.mjs", "tier1/baseline/broker.mjs", "runtime/js/scheduler.mjs",
+  "tier3/specialize/function-options.mjs", "tier1/baseline/broker.mjs", "runtime/js/scheduler.mjs",
 ];
 
 function inlineModule(file) {
@@ -123,8 +123,7 @@ export function pulmuRunnerSources(processImage) {
     "tier1/baseline/demand.mjs", "tier3/trace/demand.mjs", "runtime/js/paged.mjs",
   ].map(inlineModule);
   // Keep shared pass selection in both generated programs and in the build key.
-  runtime[0] = inlineModule("tier2/graph.mjs") + "\n" +
-    inlineModule("tier3/specialize/function-options.mjs") + "\n" + runtime[0];
+  runtime[0] = inlineModule("tier3/specialize/function-options.mjs") + "\n" + runtime[0];
   const optimizer = read(join(import.meta.dirname, "optimize.mjs"));
   const build = createHash("sha256").update("pulmu:memory64:pages:v3")
     .update(processImage).update(runtime[0]).update(optimizer).digest("hex");

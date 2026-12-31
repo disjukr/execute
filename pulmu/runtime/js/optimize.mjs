@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 import { Compiler } from "./compiler.mjs";
-import { validPulmuGraph } from "../../tier2/graph.mjs";
 import { pulmuPassBudget, pulmuPassResult, validPulmuCalls, validPulmuPlan } from "../../tier3/specialize/function-options.mjs";
 
 // Keep only the current upload in each of 64 slots. No live guest
@@ -50,9 +49,7 @@ export function createPulmuOptimizer(module, {foldRegion = false, pruneStores = 
     const {bytes, entries, maximum, longMode, shared, measure, hints, weights, installed,
       tier: requested, windows, edges, atomicEpoch, inputHash, advice, callLoop, hotPath, pairCount, loopBody,
       fpFunctions: requestedFunctions, passPlan} = job;
-    const graph = requested === "tier2";
-    if (graph ? !validPulmuGraph(job) :
-        requested!==undefined && requested!=="tier1" && requested!=="tier3") return {unsupported:true};
+    if (requested!==undefined && requested!=="tier1" && requested!=="tier3") return {unsupported:true};
     const byteFills = fills || (requested === "tier1" && !longMode && job.byteFills === true);
     if ((job.directCalls || job.callPrefix || job.callRoots!==undefined || job.callChain!==undefined || job.indirectCall!==undefined || job.inlineHeat!==undefined) && (!validPulmuCalls(job) || foldRegion || pruneStores || walks ||
         extendExit || frameCells || floatArms || loopBodies || fpFunctions || byteFills))
@@ -66,14 +63,13 @@ export function createPulmuOptimizer(module, {foldRegion = false, pruneStores = 
     const at = offset => BigInt.asUintN(width, base + BigInt(offset));
     // A promoted graph can carry exactly the same observations as its
     // baseline. Direct callers predating explicit tiers still use hints.
-    const tier = graph ? 2 : requested === "tier3" ? 3 : requested === "tier1" ? 1 : hints ? 1 : 3;
+    const tier = requested === "tier3" ? 3 : requested === "tier1" ? 1 : hints ? 1 : 3;
     // Keep the profiled Tier 1 bytecode and its counters fixed in replay.
     const arrayWalks = walks === "tier3" ? tier === 3 : walks;
     let wasm, cachedSteps=0;
     if (windows) {
       const pages = windows.map(({delta,length}) => ({base:at(delta),length}));
       wasm = compiler.compileRegion(bytes, pages, edges.map(at), entries.map(at), maximum,
-        graph ? {shared,longMode,atomicEpoch,tier} :
         {shared,longMode,atomicEpoch,tier,installed:installed?.map(at),advice,weights,callLoop,hotPath,pairCount,foldRegion,pruneStores,arrayWalks,extendExit,frameCells,floatArms,byteFills,
           passBudget:passPlan && pulmuPassBudget(passPlan),countPasses:job.countPasses===true,
           directCalls:job.directCalls,callPrefix:job.callPrefix,callRoots:job.callRoots,callChain:job.callChain,indirectCall:job.indirectCall,inlineHeat:job.inlineHeat,
@@ -88,7 +84,7 @@ export function createPulmuOptimizer(module, {foldRegion = false, pruneStores = 
     if (!wasm) {
       const hints = windows && (hotPath || callLoop) && compiler.missingLabels(width, base);
       const refusal = hotPath && job.countPasses && compiler.pathRefusal();
-      return { unsupported: true, ...((hotPath || graph) && {elapsed:performance.now()-start}),
+      return { unsupported: true, ...(hotPath && {elapsed:performance.now()-start}),
         ...(refusal && {refusal}), ...hints };
     }
     const emitted = performance.now();

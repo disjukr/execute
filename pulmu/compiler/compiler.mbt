@@ -298,27 +298,11 @@ pub fn compile(
     mark(0, 0)
   }
   let regional = !region_pages.is_empty()
-  let private_cfg = tier == 2 &&
-    regional &&
-    paged &&
-    relocate &&
-    deopt &&
-    sharing == 2 &&
-    region_atomic.val &&
-    region_pages.length() <= 8 &&
-    !product.entries.is_empty() &&
-    product.entries[0] - session.image.base < 4096UL &&
-    product.entries.length() <= 128 &&
-    product.installed.is_empty() &&
-    path_kind == 0 &&
-    experiments == 0 &&
-    advice is None &&
-    weights is None
   let mut region_order = None
   if regional {
-    // Tier 2 may discover cold arms on the subscribed pages. Other
-    // requests can only follow a cross-page branch into a named label.
-    // An instruction may end in a fetch suffix but never start in it.
+    // Entries give all block boundaries. A cross-page branch can only
+    // select another one of those blocks, never the suffix used to decode
+    // a split instruction or a new path in an adjacent snapshot.
     let roots = Map([])
     for index, pc in product.entries {
       roots[pc] = index
@@ -332,7 +316,7 @@ pub fn compile(
     }
     product.observed = Some(Map([]))
     product.neighbor = Some(fn(pc) {
-      if private_cfg || roots.contains(pc) {
+      if roots.contains(pc) {
         region_pages.get(pc & 0xfffffffffffff000UL)
       } else {
         None
@@ -362,7 +346,6 @@ pub fn compile(
       paged~,
       observed=product.observed,
       restore~,
-      close_function=private_cfg,
       neighbor=product.neighbor,
       continuation=product.continuation,
       installed=product.installed,
@@ -522,9 +505,6 @@ pub fn compile(
     spine_stop.val = Unspecified
   }
   let blocks = match series {
-    _ if private_cfg =>
-      @graph.select(discover(product.entries), product.entries[0])
-    _ if tier == 2 => []
     _ if (transfer != 0 || chain || indirect || pair) && members is None => []
     _ if independent || members is Some(_) =>
       // A broad leaf can have many tiny conditional arms. Sharing it
@@ -654,7 +634,7 @@ pub fn compile(
     }
     if (series is None || block.pc - session.image.base >= 4096UL) &&
       (
-        (!requested && !independent && !private_cfg && members is None) ||
+        (!requested && !independent && members is None) ||
         (block.root && alternate != Some(block.pc))
       ) {
       product.starts.push(block.pc)
@@ -742,16 +722,9 @@ pub fn compile(
       x87~,
       region_order~,
       record_returns=tier == 1 && (path_kind & 4) != 0,
-      // No privileged direction. All arms participate in region SSA,
-      // retaining normal fuel, checked transfers and precise exits.
-      private_cfg~,
-      loop_edges=if private_cfg {
-        Some([])
-      } else {
-        route.map(path => path.edges)
-      },
-      fold_region=private_cfg || (private_path && (path_kind & 1024) != 0),
-      prune_stores=private_cfg || (private_path && (path_kind & 2048) != 0),
+      loop_edges=route.map(path => path.edges),
+      fold_region=private_path && (path_kind & 1024) != 0,
+      prune_stores=private_path && (path_kind & 2048) != 0,
       array_walks=(path_kind & 4096) != 0,
       byte_fills=(experiments & 1) != 0,
       count_passes=members is None && (experiments & 16) != 0,
@@ -815,7 +788,7 @@ pub fn compile(
       frame_cells=private_path && (path_kind & 16384) != 0,
       defer_tags=private_path && (path_kind & 65536) != 0,
       cache~,
-      optimize=tier >= 2,
+      optimize=tier >= 3,
       measure~,
       epoch_address=process_epoch.val,
       epoch_global=regional && region_atomic.val,

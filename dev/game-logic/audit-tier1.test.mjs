@@ -13,15 +13,9 @@ test("rotation estimates follow install time, thread and decoded step counts",()
 });
 
 const common={thread:"one",tier:"tier1",image:"program",calls:10,retired:60};
-test("a private CFG can precede a stable pair and has its own admission stage",()=>{
-  const promotion={eligible:1,cfgRequested:1,edges:2,self:0};
-  assert.equal(promotionStage({promotion}),"fewEdges");
-  assert.equal(promotionStage({promotion:{...promotion,cfgInstalled:1}}),"cfg");
-});
-
-test("tail excludes the most expensive entries of all JIT tiers before classifying",()=>{
+test("tail excludes the most expensive entries of both tiers before classifying",()=>{
   const rows=Array.from({length:100},(_,i)=>({...common,pc:String(i),samples:10,
-    estimatedMs:i+10,tier:["tier1","tier2","tier3"][i%3]}));
+    estimatedMs:i+10,tier:i%3?"tier3":"tier1"}));
   const other=[{...common,pc:"0",tier:"tier3",estimatedMs:1,samples:2},
     {...common,pc:"200",estimatedMs:3,samples:1}];
   const {after100}=audit({entries:other.concat(rows)});
