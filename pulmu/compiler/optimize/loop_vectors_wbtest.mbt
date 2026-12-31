@@ -1,6 +1,27 @@
 // SPDX-License-Identifier: MIT
 
 ///|
+/// Each aligned operand must stay aligned on every preflighted trip.
+/// A relative displacement is measured from the start of its span.
+test "PE32 packed walks reject misaligned recurrences and incompatible offsets" {
+  // MOVDQA xmm0,[esi+8], MOVDQU [edi],xmm0. Only the load is aligned.
+  let copy = b"\x66\x0f\x6f\x46\x08\xf3\x0f\x7f\x07"
+  let next = b"\x83\xc6\x10\x83\xc7\x10\x49\x75\xee"
+  let b = ssa_block(0UL, copy + next, [0UL, 18UL])
+  let (plan, _, _) = private_body32(b).unwrap()
+  assert_eq(plan.aligned.length(), 1)
+  assert_eq(plan.aligned[0], 0)
+  assert_eq(plan.stores.length(), 2)
+  assert_eq(plan.stores[1].offset, 8)
+  let odd = b"\x83\xc6\x08\x83\xc7\x10\x49\x75\xee"
+  assert_true(private_body32(ssa_block(0UL, copy + odd, [0UL, 18UL])) is None)
+  let both = b"\x66\x0f\x6f\x0e" +
+    copy +
+    b"\x83\xc6\x10\x83\xc7\x10\x49\x75\xea"
+  assert_true(private_body32(ssa_block(0UL, both, [0UL, 22UL])) is None)
+}
+
+///|
 test "pack only terminal binary32 trees with adjacent, ordered destinations" {
   // Use scalar integer inputs rather than an indexed array.
   let nodes : Array[@ir.Node] = []
@@ -20,6 +41,7 @@ test "pack only terminal binary32 trees with adjacent, ordered destinations" {
     writes: [],
     guards: [],
     cells: Map([]),
+    aligned: Map([]),
     reused: 0,
     forwarded: 0,
     eliminated: 0,
