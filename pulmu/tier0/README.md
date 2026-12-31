@@ -19,3 +19,49 @@ Heat and estimated cost drive [baseline compilation](../tier1/README.md).
 While a worker compiles, Tier 0 can keep executing. Faults and budget stops
 return the committed frame to the caller. The [reference interpreter](../reference/interpreter/)
 runs only in tests.
+
+### Prepared i386 operands
+
+For an ordinary 32-bit memory operand, preparation records the register
+numbers, scale and displacement. The high half of the displacement word
+points to a segment slot in the frame. The [generated loop](../compiler/backend/wasm/tier0.mbt)
+adds base, scaled index and displacement modulo 2³², then adds the live
+full-width segment base. This works even when a second thread reuses the
+record with a different FS. LEA skips the segment addition. Absolute
+accumulator moves use the decoded address width. A memory PUSH or CALL
+reads its source using the old ESP, which matters when it aliases the
+destination. CALL checks the target before changing the stack.
+
+Two operations amortize memory checks while keeping instruction boundaries.
+
+* [Consecutive transfers](prepare/batch.mbt) can move up to 16 adjacent
+  dwords between one ordinary cached page and the general registers.
+  The loop checks the remaining budget before calling the adapter.
+  On shared mappings the adapter stages loads and verifies the
+  generation before publishing, or holds the stripe during the transfer.
+  A changed address base, a segment change, or an explicit PUSH ESP or
+  POP ESP ends the group.
+  A wrapped offset can cross 2³² even inside an unaligned segment.
+  On wrap, a short budget, or a failed page check the first instruction
+  runs on its own. RET still reads and checks its target separately.
+* A [repeating block](../compiler/backend/wasm/tier0_loop.mbt) can keep
+  the first page translation and lock across a bounded number of trips.
+  The initial range only predicts a useful page. Each access computes
+  the current effective address, including any index changed by an
+  earlier instruction. Leaving the page releases the stripe before the
+  ordinary memory path takes over.
+
+### Comparing two engines
+
+From the repository root, supply two process builds or Pulmu Wasm images.
+
+```sh
+node dev/bench-pe32.mjs --before build/old --after build/new --tier0 --synthetic --cuts --mode exclusive
+```
+
+Repeat with `--mode shared` and `--mode checked` to separate use of a
+private mapping from shared or fully checked memory. Each engine warms
+its own prepared records. An independent trace counts handler attempts
+outside the timed repetitions. A single retired instruction can involve
+both inline work and a handler attempt. The JIT-only options `--slots`
+and `--split-repair` are incompatible with `--tier0`.

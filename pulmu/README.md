@@ -795,6 +795,12 @@ Overlapping blocks share records by byte offset. The [code snapshot](runtime/dis
 owns these records until invalidation, including when individual entries
 have been promoted. A record holds no frame pointer or translated address.
 
+The [i386 tape](tier0/README.md#prepared-i386-operands) wraps the complete
+32-bit offset before adding the current segment base. Consecutive dword
+transfers can share one page check. A short slice or an address wrap
+resumes one instruction at a time. Use [paired interpreter runs](tier0/README.md#comparing-two-engines)
+to compare execution time and count handler attempts separately.
+
 A short slice can stop between any two instructions, including a flag
 definition and its conditional jump. A fault leaves the PC at the first
 unretired instruction. A write through an executable alias ends the slice
