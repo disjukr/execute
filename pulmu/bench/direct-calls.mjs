@@ -413,7 +413,9 @@ export function callGaps(timings,results,reference) {
 // A recorded CALL and its matching RET must both be present. The
 // consumer length is supplied separately so an adjacent unrelated
 // call cannot be counted as part of this callee.
-function callIntervals(part,events,caller,via,target,consumer,tail,kind="call",alternate) {
+// Complete recorded calls are also the unit of comparison for a
+// baseline that already contains all the observed callee blocks.
+export function callIntervals(part,events,caller,via,target,consumer,tail,kind="call",alternate) {
   const ranges=[],extended=via!==undefined;
   let entry=-1,inside=false,armed=false,leaf;
   for(let i=0;i<part.retired;++i) {
