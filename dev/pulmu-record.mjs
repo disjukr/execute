@@ -30,6 +30,9 @@ function recordProcess(name, image, compiler, execution, space, maximum, images,
     return retired;
   }
   return function run(machine, frame, budget, compat, advanced, epoch) {
+    // Use the same scheduling boundary as the uninstrumented worker.
+    // Recordings from older builds only have the exact-budget API.
+    const resume = compat && machine.runQuantum ? machine.runQuantum : machine.run;
     const stage = Atomics.load(control,0);
     if (current !== stage) {
       current = stage;
@@ -60,7 +63,7 @@ function recordProcess(name, image, compiler, execution, space, maximum, images,
       // guest scheduler or crossing a fault or a service boundary.
       let pc = state[PC], range = selected(pc);
       while (!range && ranges.length && stride && budget >= stride + 256n) {
-        const n = machine.run(stride);
+        const n = resume.call(machine,stride);
         prefix += charge(n);
         if (n !== stride || state[STOP]) return prefix;
         budget -= n;
@@ -73,7 +76,7 @@ function recordProcess(name, image, compiler, execution, space, maximum, images,
           stage:stages[stage], thread:String(tid), retiredBefore:String(position), wide:!compat, parts:[]};
       }
     }
-    if (!sample) return prefix + charge(machine.run(budget, advanced, epoch));
+    if (!sample) return prefix + charge(resume.call(machine,budget,advanced,epoch));
     const {retired, stop, slice} = recordSlice(compiler, {
       space, frame, maximum, execution, longMode:!compat, session,
       lock:state[LOCK], lockMask:state[LOCK_MASK], versionedLocks:true,
@@ -95,7 +98,7 @@ function recordProcess(name, image, compiler, execution, space, maximum, images,
       next = performance.now() + (slice && slice.retired >= 256 ? 450 : 170);
     }
     if (stop || retired === budget) return prefix + charge(retired);
-    return prefix + charge(retired + machine.run(budget - retired));
+    return prefix + charge(retired + resume.call(machine,budget-retired));
   };
 }
 
@@ -174,8 +177,9 @@ export function instrumentRecording(runtime, assets, game, {
     JSON.stringify(spacing)+","+JSON.stringify(pages)+","+(stride ?? 0)+"n);");
   // Let all initial slice entries reach the sampler, even on warm pages.
   edit("if (!trace && machine.warmChain) {","if (false) {");
-  edit("try { retired = machine.run(budget, advanced, epoch); }",
-    "try { retired = record(machine, frame, budget, compat, advanced, epoch); }");
+  const quantum = "retired = compat ? machine.runQuantum(budget, advanced, epoch) : machine.run(budget, advanced, epoch);";
+  edit(source.includes(quantum) ? quantum : "retired = machine.run(budget, advanced, epoch);",
+    "retired = record(machine, frame, budget, compat, advanced, epoch);");
   assets.set(target,Buffer.from(source));
   target = "server-worker.js";
   source = (assets.get(target) ?? readFileSync(join(runtime,"assets",target))).toString();
