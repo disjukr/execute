@@ -186,12 +186,23 @@ pub fn loop_body(
 
 ///|
 /// The private PE32 backend has no version snapshot or floating-point
-/// recovery. Packed integer operations have no such dependencies. Prove that every access is a fixed field and that the
-/// whole trip can run without a trap or a helper after the page probes.
+/// recovery. Packed integer operations have no such dependencies.
+/// Prove that every access is a fixed field and that the whole trip
+/// can run without a trap or a helper after the page probes.
 pub fn private_body32(block : @cfg.Block) -> (LoopBody, Int32, Bool)? {
   let once = !block.successors.contains(block.pc)
-  guard walk_spans(block.steps, false, true, private32=true, once~)
-    is Some(walk) &&
+  let candidate = match
+    walk_spans(block.steps, false, true, private32=true, once~) {
+    Some(plan) => Some(plan)
+    // A read-only traversal can replace its index on every backedge.
+    // Bound the extra SSA work and only admit complete single trips.
+    None if !once &&
+      block.steps.length() <= 24 &&
+      block.steps.all(s => s.stores.is_empty()) =>
+      walk_spans(block.steps, false, true, private32=true, per_trip=true)
+    None => None
+  }
+  guard candidate is Some(walk) &&
     !walk.partial &&
     form_body(block, walk, false, false) is Some(body) else {
     return None

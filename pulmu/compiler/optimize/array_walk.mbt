@@ -157,6 +157,7 @@ fn walk_spans(
   independent : Bool,
   private32~ : Bool = false,
   once~ : Bool = false,
+  per_trip~ : Bool = false,
 ) -> ArrayWalk? {
   // A PE32 loop can traverse separate static arrays with one cursor.
   // Split distant displacements into separate page probes. Keep the
@@ -164,7 +165,7 @@ fn walk_spans(
   let displaced = private32 && !once
   guard steps.length() >= 4 &&
     steps.length() <= (if partial { 192 } else if displaced { 80 } else { 20 }) &&
-    (once || steps.any(s => !s.stores.is_empty())) else {
+    (once || private32 || steps.any(s => !s.stores.is_empty())) else {
     return None
   }
   let changes : FixedArray[(Int32, Int32)?] = FixedArray::make(@ir.PC, None)
@@ -218,6 +219,28 @@ fn walk_spans(
   // Each part begins at its only faultable instruction. Share the
   // ordinary integer and SSE work between hits and misses.
   let parts = baseline(steps)
+  // A load can choose the next record. Rebuild addresses in terms of
+  // this trip's inputs, so e.g. a shift of an index before the first
+  // load is visible to each subsequent field. With forwarding disabled
+  // fuse preserves every check in order, even for dead loads. Use this
+  // graph only for the proof. The original parts still define effects.
+  let header = if per_trip {
+    guard private32 && !once && !partial && steps.all(s => s.stores.is_empty()) else {
+      return None
+    }
+    let (trip, _) = fuse(
+      steps,
+      0,
+      steps.length(),
+      FixedArray::make(@ir.SLOTS, any_bits),
+      None,
+    )
+    let probes = trip.step.nodes.filter(n => n is Check(_, _, _, _))
+    guard probes.length() == checks else { return None }
+    Some((trip.step, probes))
+  } else {
+    None
+  }
   let mut next = @ir.SLOTS
   for part in parts {
     next = next.max(@ir.SLOTS + part.step.nodes.length())
@@ -283,8 +306,20 @@ fn walk_spans(
           return None
         }
       }
-      guard array_field(steps, changes, part.start, s, a, once~, displaced~)
-        is Some((terms, narrow, d, advance)) else {
+      let proof = if header is Some((trip, probes)) {
+        guard covered < checks &&
+          probes[covered] is Check(addr, n, align, false) &&
+          n == width &&
+          align == aligned else {
+          return None
+        }
+        // No address may depend on data loaded during this trip.
+        // A zero stride forces a new set of probes at every back edge.
+        array_field(steps, changes, 0, trip, addr, once=true, displaced~)
+      } else {
+        array_field(steps, changes, part.start, s, a, once~, displaced~)
+      }
+      guard proof is Some((terms, narrow, d, advance)) else {
         // A varying index can depend on an earlier load or a store
         // through another mapping. Keep that access in program order.
         if partial && !write {
@@ -342,11 +377,12 @@ fn walk_spans(
   }
   // A missed guard still pays for the preheader. Avoid a speculative
   // prefix for sparse fields or an entirely invariant set of bases.
-  // A private PE32 walk amortizes even one probe per field over the
-  // following trips. It must account for every check up front.
+  // A fixed-stride private PE32 walk can amortize even one probe per
+  // field over multiple trips. A per-trip proof has to save a probe
+  // within one iteration. Both must cover all accesses.
   // A straight-line block must save a probe relative to its scalar
   // path. Single-span records already have a cheaper specialized path.
-  guard (once || distance > 0) &&
+  guard (once || distance > 0 || (per_trip && covered > spans.length())) &&
     ((private32 && !once) || (spans.length() >= 2 && spans.length() < covered)) &&
     (covered == checks || (covered >= 4 && 2 * covered >= checks)) else {
     return None
