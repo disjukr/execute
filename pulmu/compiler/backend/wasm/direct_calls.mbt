@@ -277,25 +277,27 @@ fn Code::group_edge(
 }
 
 ///|
+fn Code::increment_crossing(c : Code, slot : Int32) -> Unit {
+  let index = c.imported_globals() + slot
+  c.with_index(0x23, index)
+  c.lit(1UL)
+  c.op(0x7c)
+  c.with_index(0x24, index)
+}
+
+///|
 fn Code::count_crossing(c : Code, group : CallGroup, back : Bool) -> Unit {
   if group.count {
     // One pair of counters per caller. A validated crossing is a
     // dispatch avoided, even if the next entry exhausts its budget.
-    fn increment(slot : Int32) -> Unit {
-      let index = c.imported_globals() + slot + back.to_int()
-      c.with_index(0x23, index)
-      c.lit(1UL)
-      c.op(0x7c)
-      c.with_index(0x24, index)
-    }
     if group.aliases.is_empty() {
-      increment(group.current)
+      c.increment_crossing(group.current + back.to_int())
     } else {
       for i, pc in group.aliases {
         c.with_index(0x20, group.sender)
         c.address(pc)
         c.raw(b"\x51\x04\x40")
-        increment(2 * i)
+        c.increment_crossing(2 * i + back.to_int())
         c.op(0x0b)
       }
     }

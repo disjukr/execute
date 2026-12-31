@@ -785,7 +785,11 @@ fn profiled_slots(
 }
 
 ///|
-fn Code::guard_segments(c : Code, segments : Int32) -> Unit {
+fn Code::guard_segments(
+  c : Code,
+  segments : Int32,
+  fallback~ : Bool = false,
+) -> Unit {
   if segments != 0 {
     let code_limit = (segments & @optimize.CS_LIMIT_GUARD) != 0
     let data_bases = segments & 15
@@ -809,6 +813,10 @@ fn Code::guard_segments(c : Code, segments : Int32) -> Unit {
       if code_limit {
         c.op(0x72)
       }
+    }
+    if fallback {
+      c.raw(b"\x0d\x00")
+      return
     }
     c.raw(b"\x04\x40")
     c.get(BUDGET)
@@ -1286,21 +1294,7 @@ pub fn emit(
     probe=outline && stripes is (Pair | Window),
   )
   if short_access && call_group is Some(group) && group.requested >= 17 {
-    c.typed = Some({
-      words: [],
-      active: None,
-      word_ops: 0,
-      folded_words: 0,
-      stack_uses: 0,
-      saved_loads: 0,
-      reduced: None,
-      reals: group.requested >= 18,
-      graph: None,
-      real_loads: 0,
-      real_ops: 0,
-      real_bits: 0,
-      real_stores: 0,
-    })
+    c.typed = Some(TypedLocals::new(reals=group.requested >= 18))
   }
   // Use the PE32 stack group only when its fast arm can probe the
   // private low index. Keep ordinary scalar moves in smaller modules.
@@ -3308,6 +3302,22 @@ pub fn emit(
     parameters == 0 &&
     local_body is Some((plan, _, _)) {
     c.short_entry(plan, blocks[0].pc, segments)
+  } else if call_group is Some(group) &&
+    group.requested is (4 | 14) &&
+    !group.chain &&
+    group.indirect is None &&
+    group.prefix.is_empty() &&
+    group.aliases.is_empty() &&
+    optimize &&
+    paged &&
+    shared &&
+    versioned &&
+    deopt &&
+    pe32 &&
+    epoch_global &&
+    image is Some(source) &&
+    (segments & @optimize.CS_LIMIT_GUARD) != 0 {
+    c.transfer_entry(group, blocks, segments, source)
   } else {
     None
   }

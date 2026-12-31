@@ -890,7 +890,9 @@ fn Code::finish(
     functions.payload(helper)
   }
   if call_group is Some(group) {
-    let first = imported + total - extra
+    // The optional speculative entry follows all pieces and the
+    // ordinary wrapper. It must not change links between the pieces.
+    let first = imported + start + helpers.length()
     let mut at = main_end
     for i, piece in group.pieces {
       for (owner, offset, target) in group.links {
@@ -912,7 +914,16 @@ fn Code::finish(
     for offset in fast.probe_calls {
       fast.bytes[offset] = probe_index.to_byte()
     }
-    fast.with_index(0x12, imported)
+    // A direct group's public entry is its wrapper, not its private
+    // callee. Ordinary loop entries still fall back to the main body.
+    fast.with_index(
+      0x12,
+      if extra > 0 {
+        imported + total - 2
+      } else {
+        imported
+      },
+    )
     fast.op(0x0b)
     let (body, _) = fast.entry_body(
       false,

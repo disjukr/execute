@@ -449,6 +449,7 @@ fn Code::float_leaf(
   count : Bool,
   rejoin : UInt64?,
   exit_depth~ : Int32 = 0,
+  transfer~ : (Int32, Bool)? = None,
 ) -> Unit {
   c.publish_word()
   c.raw(b"\x02\x40")
@@ -557,9 +558,6 @@ fn Code::float_leaf(
     late~,
     roots=if plan.share_stamps { plan.pages } else { [] },
   )
-  if plan.prefix is None && plan.pages.is_empty() && plan.span_masks.is_empty() {
-    c.loop_spans(plan.spans, Some(snapshot), None, anchors=Some(plan.reads))
-  }
   if c.typed is Some(temps) && temps.reals {
     c.begin_reals(temps, plan)
   }
@@ -571,8 +569,10 @@ fn Code::float_leaf(
     Some(leaf_scope(plan.flow, plan.span_masks))
   }
   let ready = FixedArray::make(plan.nodes.length(), false)
-  if plan.prefix is None &&
-    (!plan.pages.is_empty() || !plan.span_masks.is_empty()) {
+  if plan.prefix is None {
+    // A caller can compute a pointer (for example base + 4 * index)
+    // even if there are no optional reads or page reuse proofs. Its
+    // SSA definition needs the same aliases as the rest of the leaf.
     // A pointer read from an argument uses the same sampled stack
     // word for the address proof and the graph. No data or pointer
     // is shared with a previous or a subsequent invocation.
@@ -695,7 +695,7 @@ fn Code::float_leaf(
   // This one snapshot spans the caller, the call instruction and
   // the callee. The code epoch must still match while every input
   // generation is live. A miss can still own an earlier trip's stripe.
-  if plan.prefix is Some(_) {
+  if plan.prefix is Some(_) || transfer is Some(_) {
     c.raw(b"\x23\x00\xfe\x11\x03\x00")
     c.get(EPOCH)
     c.op(0x52)
@@ -944,6 +944,12 @@ fn Code::float_leaf(
   // Do not materialize the cold arm's frame inputs or save unchanged
   // registers in its common epilogue. The return target is already in
   // PC. Budget exhaustion takes precedence over the external transfer.
+  // Only a completely committed transfer has avoided both dispatches.
+  // A failed speculation leaves the ordinary wrapper to charge its own.
+  if transfer is Some((slot, true)) {
+    c.increment_crossing(slot)
+    c.increment_crossing(slot + 1)
+  }
   if !c.returning_stop() {
     c.get(FRAME)
   }

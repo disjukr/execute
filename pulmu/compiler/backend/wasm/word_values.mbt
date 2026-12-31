@@ -21,6 +21,25 @@ priv struct TypedLocals {
 }
 
 ///|
+fn TypedLocals::new(reals~ : Bool) -> TypedLocals {
+  {
+    words: [],
+    active: None,
+    word_ops: 0,
+    folded_words: 0,
+    stack_uses: 0,
+    saved_loads: 0,
+    reduced: None,
+    reals,
+    graph: None,
+    real_loads: 0,
+    real_ops: 0,
+    real_bits: 0,
+    real_stores: 0,
+  }
+}
+
+///|
 fn Code::typed_slot(c : Code, kind : Int32) -> Int32 {
   let id = c.next_local
   match c.typed_layout {
