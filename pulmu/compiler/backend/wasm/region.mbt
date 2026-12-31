@@ -1468,7 +1468,27 @@ pub fn emit(
     // the existing diagnostic counters without a caller prefix.
     c.arm_steps = plan.counts
   }
-  let preface = if leaf is Some(plan) && local_body is None {
+  let preface = if split_repair &&
+    pe32 &&
+    versioned &&
+    shared &&
+    !batch &&
+    !across &&
+    parameters == 0 &&
+    series is None &&
+    @optimize.repair_leaf(blocks[0]) is Some((plan, mask)) {
+    // This projection applies only to the speculative return. On
+    // failure dispatch the unmodified repair at the original PC.
+    c.raw(b"\x02\x40")
+    c.guard_segments(mask, fallback=true)
+    c.sparse = Some(FixedArray::make(@ir.SLOTS, 1))
+    c.typed = Some(TypedLocals::new(reals=true))
+    c.float_leaf(plan, blocks[0].pc, false, None)
+    c.typed = None
+    c.sparse = None
+    c.op(0x0b)
+    c.bytes.length()
+  } else if leaf is Some(plan) && local_body is None {
     c.sparse = Some(FixedArray::make(@ir.SLOTS, 1))
     c.float_leaf(
       plan,

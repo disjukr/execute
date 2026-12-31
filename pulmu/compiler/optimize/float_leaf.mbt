@@ -88,6 +88,7 @@ priv struct LeafBuilder {
   bases : Map[Int32, (Int32, Int32)]?
   more_paths : Bool
   long_calls : Bool
+  output_buffers : Bool
   blocks : Map[UInt64, @cfg.Block]
   spans : Array[ArraySpan]
   reads : Map[Int32, (Int32, Int32)]
@@ -225,7 +226,11 @@ fn LeafBuilder::access(
       (form.row.bias <= 0xffffffffUL && form.row.terms.all(x => x == 0UL))
     ) &&
     state.origin(step, address) is Some((root, d)) &&
-    (!write || root == @ir.SP) &&
+    (
+      !write ||
+      root == @ir.SP ||
+      (g.output_buffers && root >= 0 && root < @ir.PC)
+    ) &&
     d <= 0x7fffffff - bytes else {
     return None
   }
@@ -787,6 +792,7 @@ fn begin_leaf(
   long_calls~ : Bool = false,
   track_inputs~ : Bool = false,
   check_ranges~ : Bool = false,
+  output_buffers~ : Bool = false,
 ) -> (LeafBuilder, LeafState) {
   let g : LeafBuilder = {
     v: {
@@ -798,6 +804,7 @@ fn begin_leaf(
     original: Map([]),
     more_paths,
     long_calls,
+    output_buffers,
     bases: if pointers {
       Some(Map([]))
     } else {
