@@ -41,9 +41,9 @@
       (i32.const 0) (i32.const 0) (i32.const 0) (local.get $polls)) (local.get $body)))
 
   (func (export "markJoined") (param $base i64) (param $pc i64) (param $body funcref)
-      (param $origin i64) (param $label i32) (param $polls i32)
+      (param $origin i64) (param $label i32) (param $polls i32) (param $review i32)
     (call $publish (call $entry (local.get $base) (local.get $pc) (local.get $origin)
-      (i64.extend_i32_u (local.get $label)) (i64.const 0) (i32.const 1)
+      (i64.extend_i32_u (local.get $label)) (i64.extend_i32_u (local.get $review)) (i32.const 1)
       (i32.const 0) (i32.const 1) (i32.const 1) (local.get $polls)) (local.get $body)))
 
   (func (export "markBound") (param $base i64) (param $pc i64) (param $body funcref)

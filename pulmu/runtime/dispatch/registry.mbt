@@ -207,7 +207,14 @@ pub fn register_entry(
       tier
     },
     remaining: if joined {
-      old.unwrap().remaining
+      // A join may arm a one-time review for a call now hidden
+      // inside the graph. Never restart an existing countdown.
+      let previous = old.unwrap()
+      if previous.tier == 1 && previous.remaining == 0UL {
+        remaining
+      } else {
+        previous.remaining
+      }
     } else {
       remaining
     },

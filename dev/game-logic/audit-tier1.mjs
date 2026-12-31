@@ -34,6 +34,7 @@ export function promotionStage({cache,promotion:p}) {
   for (const key of ["pending","passPrice","callPrice","pages","fewVisits","noRows","unobserved",
     "considered","mergeJob","suppressed","sameBody","peerTier","missingPeer"])
     if (p[key]) return key;
+  if (p.reviewed) return "reviewed";
   if (p.pairs) return "otherPair";
   if (!p.edges) return "noEdges";
   if (p.edges===p.self) return "self";
@@ -193,7 +194,7 @@ function frameClass({slots}) {
 // Use the same short-entry and multi-PC sets as the full report. A
 // shared body can have only one of its entries in a given category.
 function barrier({stage}) {
-  if (["noEdges","fewEdges","dispersed"].includes(stage)) return "sampling";
+  if (["noEdges","fewEdges","dispersed","reviewed"].includes(stage)) return "sampling";
   if (stage.startsWith("spine") || stage==="multipleStops") return "spine";
   if (["ineligible","replaced","fallback"].includes(stage)) return "inactive";
   if (["passPrice","callPrice","pending","replacement"].includes(stage)) return "admission";

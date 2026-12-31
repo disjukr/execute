@@ -436,6 +436,7 @@ export class PagedCpu {
   #retries;
   #timed = false;
   #loopBodies = false;
+  #reviewCalls = false;
   #autoPasses = false;
   #measured = false;
   #trials = 0;
@@ -861,6 +862,7 @@ export class PagedCpu {
   invalidate() {
     for (const region of this.#regions.values()) this.#close(region);
     this.#regions.clear();
+    this.#reviewCalls = false;
     this.#candidates = undefined;
     this.#templates.clear();
     this.#pending.clear();
@@ -1941,6 +1943,18 @@ export class PagedCpu {
     });
   }
 
+  // Confirm a public callee, continuation and matching RET in the
+  // current Tier 1 observations. Scheduling an internal job never
+  // gives it credit for removing an external dispatch.
+  #retainedCall(owner, rows, lookup) {
+    if (owner.internalCall) return;
+    const offer = internalCall(rows, owner, site => this.#callTarget(site, true), lookup);
+    if (!offer) return;
+    const {head, site} = offer;
+    owner.internalCall = true;
+    this.#singleEntry(head, site, owner, owner, [...new Set([head, site, ...owner.blocks])]);
+  }
+
   // A private job can reuse both baselines' public boundaries. The
   // first stable transfer supplies a seed on either ISA. The optional
   // PE32 layout can also use the original unprofiled loop policy.
@@ -1986,14 +2000,8 @@ export class PagedCpu {
         }
         if (!this.#longMode && (this.#autoPasses || (this.#options.internalCalls &&
             pulmuFunctionBits(this.#options.fpFunctions, false, true)))) {
-          for (const owner of [one, two]) {
-            if (owner.internalCall) continue;
-            const offer = internalCall(rows, owner, site => this.#callTarget(site, true), lookup);
-            if (!offer) continue;
-            const {head, site} = offer;
-            owner.internalCall = true;
-            this.#singleEntry(head, site, owner, owner, [...new Set([head, site, ...owner.blocks])]);
-          }
+          this.#retainedCall(one, rows, lookup);
+          this.#retainedCall(two, rows, lookup);
         }
         counts = [first, second];
         const demand = this.#pathDemand ??= new TransferDemand();
@@ -2463,6 +2471,19 @@ export class PagedCpu {
         entry.indirect.set(base, prior ? Uint32Array.from(new Set([...prior, ...edges])) : edges);
       }
     }
+    // Joining a CALL and RET can remove the last visible transfer.
+    // Only arm a public head with a possible cross-page E8. The byte
+    // check is a scheduling hint, never evidence for code generation.
+    if (tier === 1 && this.#autoPasses && !this.#longMode && entry.edges &&
+        this.#options.pages.promotions === false && this.#options.pages.callLoops &&
+        entry.observer &&
+        chunks.size > 1 && blocks.length <= 128 && this.#engine.promotionDue) {
+      for (const site of blocks) {
+        const head = this.#callTarget(site, true);
+        if (head !== undefined && (head & MASK) !== (site & MASK) && blocks.includes(head))
+          (entry.reviews ??= new Set()).add(head);
+      }
+    }
     // Preserve numeric votes only for a watched join. Never hold the
     // retiring Wasm instance or reassign feedback from borrowed PCs.
     const previous = tier === 1 && entry.observer && one.observer && two.observer &&
@@ -2516,10 +2537,15 @@ export class PagedCpu {
       } else {
         const baseline = old.baselines?.get(pc);
         if (baseline) (entry.baselines ??= new Map()).set(pc, baseline);
-        this.#engine.markJoined(base, pc, run, origin ?? base, label, !!entry.polls);
+        // Use the dispatcher's existing retired-instruction counter.
+        // Each such PC pays for at most one review per joined binding.
+        const review = entry.reviews?.has(pc) ? 8 * 1024 * 1024 : 0;
+        this.#engine.markJoined(base, pc, run, origin ?? base, label, !!entry.polls, review);
+        if (review) this.#reviewCalls = true;
       }
       region.entries.set(pc, entry, false);
       const sample = this.#note(pc, tier, path ? "path" : "joined", run, size, layout);
+      if (entry.reviews?.has(pc)) promotionEvent(this.#promotionRows?.get(pc), "reviewing");
       if (sample?.body && entry.completions) sample.body.completions = entry.completions;
       if (sample && callers) {
         const {visits,site,size,prefix,bid,spent,sponsor,index,indirect}=callers.get(pc);
@@ -3298,11 +3324,22 @@ export class PagedCpu {
         });
       if (borrowed) for (const submit of borrowed) submit();
     }
-    if (this.#linked && this.#options.pages && (this.#loopBodies || this.#options.pages.promotions !== false)) {
+    if (this.#linked && this.#options.pages &&
+        (this.#loopBodies || this.#reviewCalls || this.#options.pages.promotions !== false)) {
       for (let i = this.#engine.hotCount(); i; --i) {
         const pc = unsigned(this.#engine.takeHot());
         const base = pc & MASK, region = this.#regions.get(base);
         const entry = region?.entries.get(pc);
+        if (entry?.reviews?.has(pc)) {
+          if (!this.#engine.promotionDue(pc)) continue;
+          entry.reviews.delete(pc);
+          promotionEvent(this.#promotionRows?.get(pc), "reviewed");
+          if (!entry.joining && !entry.internalCall) {
+            const {rows} = this.#transferRows(pc, pc, entry, entry);
+            this.#retainedCall(entry, rows, at => this.#regions.get(at & MASK)?.entries.get(at));
+          }
+          continue;
+        }
         if (entry?.tier !== 1 || (!entry.loopBody && !region.channel?.promote)) continue;
         const costMs=this.#engine.promotionEstimate(pc,0);
         const forecast=costMs ? {costMs,savedMs:this.#engine.promotionEstimate(pc,1)} : undefined;

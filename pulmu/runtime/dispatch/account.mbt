@@ -305,6 +305,15 @@ pub fn take_hot() -> UInt64 {
 }
 
 ///|
+/// Queued PCs can outlive the binding that earned the review.
+/// A fresh join at the same PC must finish its own countdown.
+#export_name("promotionDue")
+pub fn promotion_due(pc : UInt64) -> Bool {
+  pages.get(pc & 0xfffffffffffff000UL) is Some(page) &&
+  page.entries.get(pc) is Some({ tier: 1, remaining: 0UL, .. })
+}
+
+///|
 #export_name("pairCount")
 pub fn pair_count() -> Int32 {
   pairs.length() / 2

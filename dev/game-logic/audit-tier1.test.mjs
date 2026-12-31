@@ -92,6 +92,10 @@ test("shared body costs are split across barriers without counting a PC twice",(
 test("incoming handoffs do not imply an outgoing nomination",()=>{
   const stage=(extra,cache)=>promotionStage({promotion:{eligible:1,edges:8,self:0,...extra},cache});
   assert.equal(stage({incoming:2,edges:6}),"fewEdges");
+  assert.equal(stage({reviewing:1,edges:0}),"noEdges");
+  assert.equal(stage({reviewing:1,reviewed:1,edges:0}),"reviewed");
+  assert.equal(stage({reviewed:1,pathJob:1,unsupported:1}),"unsupported");
+  assert.equal(stage({reviewed:1,promoted:1}),"promoted");
   assert.equal(stage({incoming:2,edges:0}),"noEdges");
   assert.equal(stage({self:8}),"self");
   assert.equal(stage({passPrice:2,pairs:1,considered:2}),"passPrice");

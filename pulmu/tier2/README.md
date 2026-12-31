@@ -54,6 +54,17 @@ path through both endpoints. It may stop at an unconditional exit
 from the original pair. The broker keys this boundary separately.
 A deferred call loop keeps its seeds available for a later join.
 
+A PE32 Tier 1 join can hide both a cross-page CALL and its RET from
+the edge sampler. Under automatic selection, a possible direct callee
+in such a join gets one review after about eight million instructions
+at its public entry. The dispatcher uses its usual promotion balance
+and leaves any unspent credit intact. A queued PC cannot spend a new
+binding's balance. The CPU checks the current RET votes, continuation
+and public owner before submitting the existing retained-call job.
+The worker verifies the actual code. This job gets no credit for
+eliminating a dispatch inside the joined body. Profiles record
+`reviewing` when armed and `reviewed` when the balance is consumed.
+
 For the experimental policy, the [candidate tracker](promotion/candidates.mjs)
 keeps the original entry, branch and return observations behind each
 private binding. A new stable transfer or a larger Tier 1 body can
