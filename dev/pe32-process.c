@@ -196,6 +196,26 @@ NOINLINE static U tokens(void) {
     return s;
 }
 
+/* Scatter weighted votes into two histograms. Keep every update
+ * observable through the final scan, including 16-bit wraparound. */
+static unsigned short hits[1024];
+static U totals[1024];
+
+NOINLINE static U bins(void) {
+    for (U i = 0; i < 1024; i++) hits[i] = 65000;
+    for (U j = 0; j < 256; j++) {
+        for (U i = 0; i < N; i++) {
+            U k = (a[i] + j) & 1023;
+            ++hits[k];
+            if (a[i] & 1024) totals[k] += i;
+            else totals[k] ^= j;
+        }
+    }
+    U s = 0;
+    for (U i = 0; i < 1024; i++) s = (s * 31 + hits[i]) ^ totals[i];
+    return s;
+}
+
 /* Three short callbacks with a data-dependent destination. Keep
  * the indirect call in both the PE and its checksum reference. */
 typedef U (*Action)(const struct Item *, U);

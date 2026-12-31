@@ -34,6 +34,13 @@ const programs={
   bytes:"l: 0fb606 3c61 72 @keep 3c7a 77 @keep 2c20 keep: 8807 46 47 81fe00086000 72 @more be00006000 bf00086000 more: 49 75 @l",
   shorts:"l: 0fb706 663355fc 668917 668945fc 83c602 83c702 81fe00086000 72 @more be00006000 bf00086000 more: 49 75 @l",
   stream:"l: 0fb606 01c2 8807 46 47 49 75 @l",
+  // A branch selects which counter to update. Exercise byte, word and
+  // dword fields, including a carry into the next arithmetic operation.
+  bins:"l: 0fb606 46 3c40 72 @small 66ff0447 eb @next small: fe0447 next: 49 75 @l",
+  votes:"l: 0fb606 46 a801 74 @down 011487 eb @next down: 311487 next: 11c2 49 75 @l",
+  // The same page is eligible for private reads, but an explicit LOCK
+  // and an implicit one on XCHG must keep the ordered path.
+  atomic:"l: 0fb606 46 a801 74 @swap f0011487 eb @next swap: 871487 next: 49 75 @l",
   // The sum and sentinel scan each read one dword per trip. The final
   // dword ends on a page boundary.
   sum:"l: 0316 83c604 81fe00106000 72 @l be00006000 eb @l",
