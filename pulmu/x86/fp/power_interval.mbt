@@ -53,8 +53,8 @@ fn fraction_round(
   guard shift <= 46 && e >= -16382 && e < 16383 else { return (0UL, 0UL) }
   let tail = lo << shift
   let distance = tail & (TOP - 1UL)
-  // 16384 units before normalization conservatively cover both
-  // series errors below, including the 224-bit reference's tail.
+  // 16384 units before normalization cover the power and trig
+  // series bounds, including the 224-bit reference's tail.
   let radius = 16384UL << shift
   guard distance > radius && distance < TOP - radius else { return (0UL, 0UL) }
   let head = if shift == 0 { hi } else { (hi << shift) | (lo >> (64 - shift)) }

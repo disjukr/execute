@@ -22,6 +22,8 @@ pub fn calculate(
       op == @fp.LOG1P ||
       op == @fp.EXP2M1 {
       power_result(desc, x, xh, y, yh, ctrl)
+    } else if op == @fp.SIN || op == @fp.COS {
+      @fp.x87_trig(desc, x, xh, y, yh, ctrl)
     } else {
       @fp.x87(desc, x, xh, y, yh, ctrl)
     }
