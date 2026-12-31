@@ -56,9 +56,10 @@ fn Code::unlock(
   word : Int32,
   scratch~ : Int32 = STAMP,
   stamp~ : Int32 = STAMP,
+  paired~ : Bool = false,
 ) -> Unit {
   self.get(word)
-  if self.short_access && self.versioned && !self.locals.is_empty() {
+  if !paired && self.short_access && self.versioned && !self.locals.is_empty() {
     self.get(stamp)
     self.op(0x10)
     self.drop_calls.push(self.bytes.length())
@@ -69,7 +70,7 @@ fn Code::unlock(
     // Saturate at the last even generation. An optimistic reader must
     // never accept an old snapshot after a counter wrap, even if parked.
     self.lit(0xfffffffffffffffeUL)
-    if self.short_access {
+    if !paired && self.short_access {
       // Only one word is held. The successful exchange returned its
       // previous even generation. No other writer can advance it yet.
       self.get(stamp)
@@ -159,6 +160,18 @@ fn Code::acquire_pair(self : Code, a : Int32, b : Int32) -> Unit {
   self.op(0)
   self.set(LOCK_HIGH)
   self.set(LOCK_LOW)
+}
+
+///|
+/// The ordered pair helper returns stripe addresses. Read the current
+/// odd generations before release even on a short-access path. The two
+/// locks are independent of any batch owned before the copy.
+fn Code::release_pair(c : Code) -> Unit {
+  c.get(LOCK_HIGH)
+  c.raw(b"\x50\x45\x04\x40")
+  c.unlock(LOCK_HIGH, paired=true)
+  c.op(0x0b)
+  c.unlock(LOCK_LOW, paired=true)
 }
 
 ///|

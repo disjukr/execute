@@ -1767,7 +1767,7 @@ pub fn emit(
   } else {
     plans
   }
-  let bulk_moves : Map[Int32, Int32] = Map([])
+  let bulk_moves : Map[Int32, (Int32, Int32)] = Map([])
   if pe32 &&
     paged &&
     (short_access || split_repair) &&
@@ -1781,8 +1781,8 @@ pub fn emit(
     image is Some(snapshot) {
     for i, b in blocks {
       if !(plans is Some(flow) && !flow[i].guards.is_empty()) &&
-        repeat_move32(snapshot, b) is Some(width) {
-        bulk_moves[i] = width
+        repeat_move32(snapshot, b) is Some(pair) {
+        bulk_moves[i] = pair
         c.leased = true
       }
     }
@@ -2430,12 +2430,16 @@ pub fn emit(
     }
     let depth = link_depth + (body is Some(_)).to_int()
     if cycle &&
-      bulk_moves.get(index) is Some(width) &&
+      bulk_moves.get(index) is Some((width, read)) &&
       body is None &&
       array is None &&
       motion is None {
-      c.block_budget(1, depth, checked is Some(_))
-      c.repeat_move32(terminal, width, depth)
+      // A linked predecessor can defer exhaustion only to a checked
+      // block. Other one-step entries already have positive fuel.
+      if checked is Some(guards) && guards[index] {
+        c.block_budget(1, depth, true)
+      }
+      c.repeat_move32(terminal, width, read, depth)
     } else if array is Some(plan) {
       array_loops += 1
       c.block_budget(block.steps.length(), depth, checked is Some(_))

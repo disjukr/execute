@@ -3,7 +3,7 @@
 ///|
 /// Only a complete legacy repeat instruction on its own backedge.
 /// Check the original bytes before schedules or masks simplify its IR.
-fn repeat_move32(image : @ir.Image, b : @cfg.Block) -> Int32? {
+fn repeat_move32(image : @ir.Image, b : @cfg.Block) -> (Int32, Int32)? {
   guard !image.long_mode &&
     b.steps is [s] &&
     s.branches &&
@@ -28,7 +28,21 @@ fn repeat_move32(image : @ir.Image, b : @cfg.Block) -> Int32? {
     ((b.pc + ins.len.to_uint64()) & 0xffffffffUL) == s.next else {
     return None
   }
-  Some(ins.bits / 8)
+  let width = ins.bits / 8
+  let store = s.stores[0]
+  guard store.bytes == width &&
+    store.offset == 0 &&
+    store.address >= @ir.SLOTS &&
+    s.nodes[store.address - @ir.SLOTS] is Check(_, w, false, true) &&
+    w == width else {
+    return None
+  }
+  for i, node in s.nodes {
+    if node is Check(_, n, false, false) && n == width {
+      return Some((width, @ir.SLOTS + i))
+    }
+  }
+  None
 }
 
 ///|
@@ -57,63 +71,167 @@ fn Code::string_page32(
 }
 
 ///|
-/// Translate both streams with a live exclusive mapping lease. On a
-/// miss the original instruction handles the next element at the same
-/// PC. No helper or external call may intervene before the bulk copy.
+/// Overlapping elements must be read completely before their store.
+fn Code::copy_elements(
+  c : Code,
+  width : Int32,
+  src : Int32,
+  dst : Int32,
+  backwards : Int32,
+  stride : Int32,
+  offset : Int32,
+) -> Unit {
+  // The first and final element addresses are already checked.
+  // A negative stride underflows after offset zero, ending this loop.
+  c.lit(0UL - width.to_uint64())
+  c.lit(width.to_uint64())
+  c.get(backwards)
+  c.raw(b"\xa7\x1b")
+  c.set(stride)
+  c.get(MOVE_ADDRESS)
+  c.lit(width.to_uint64())
+  c.op(0x7d)
+  c.lit(0UL)
+  c.get(backwards)
+  c.raw(b"\xa7\x1b")
+  c.set(offset)
+  c.raw(b"\x03\x40")
+  c.get(dst)
+  c.get(offset)
+  c.op(0x7c)
+  c.get(src)
+  c.get(offset)
+  c.op(0x7c)
+  c.mem(0x31 + 2 * width.ctz(), 0, 0)
+  c.mem(0x3c + width.ctz(), 0, 0)
+  c.get(offset)
+  c.get(stride)
+  c.op(0x7c)
+  c.tee(offset)
+  c.get(MOVE_ADDRESS)
+  c.raw(b"\x54\x0d\x00\x0b")
+}
+
+///|
+/// A short positive distance in the direction of travel means a later
+/// load must see the *new* bytes. Compare physical addresses including
+/// aliases. The entire range stays protected through the last store.
+fn Code::copy_stream(
+  c : Code,
+  width : Int32,
+  src : Int32,
+  dst : Int32,
+  distance : Int32,
+  backwards : Int32,
+  left : Int32,
+  size : Int32,
+) -> Unit {
+  c.get(src)
+  c.get(dst)
+  c.op(0x7d)
+  c.get(dst)
+  c.get(src)
+  c.op(0x7d)
+  c.get(backwards)
+  c.raw(b"\xa7\x1b")
+  c.tee(distance)
+  c.get(MOVE_ADDRESS)
+  c.op(0x5a)
+  c.get(distance)
+  c.raw(b"\x50\x72\x04\x40")
+  c.get(dst)
+  c.get(src)
+  c.get(MOVE_ADDRESS)
+  c.raw(b"\xfc\x0a\x00\x00\x05")
+  c.copy_elements(width, src, dst, backwards, left, size)
+  c.op(0x0b)
+}
+
+///|
+/// Copy complete elements starting at a legacy REP instruction. The
+/// private branch validates both streams up front. If that probe fails,
+/// retain both translations from one committed scalar iteration.
 fn Code::repeat_move32(
   c : Code,
   step : @ir.Step,
   width : Int32,
+  read : Int32,
   depth : Int32,
 ) -> Unit {
   let shift = width.ctz()
-  let src = c.slot(@ir.SLOTS)
-  let dst = c.slot(@ir.SLOTS + 1)
-  let backwards = c.slot(@ir.SLOTS + 2)
-  let delta = c.slot(@ir.SLOTS + 3)
-  c.raw(b"\x02\x40\x02\x40")
+  // Keep these locals distinct from the two embedded scalar checks.
+  let base = @ir.SLOTS + step.nodes.length()
+  let src = c.slot(base)
+  let dst = c.slot(base + 1)
+  let backwards = c.slot(base + 2)
+  let delta = c.slot(base + 3)
+  let locked = c.slot(base + 4)
+  let distance = c.slot(base + 5)
+
+  fn begin_chunk() -> Unit {
+    c.guard_segments((1 << 3) | 1, fallback=true) // DS and ES
+    c.value(@ir.REST)
+    c.lit(1024UL)
+    c.op(0x83)
+    c.set(backwards)
+    c.value(1)
+    c.raw(b"\xa7\xad")
+    c.tee(FIRST)
+    c.raw(b"\x50\x0d\x00")
+    c.get(FUEL)
+    c.bound_count()
+    c.lit(@ir.PUBLISH_INTERVAL)
+    c.bound_count()
+  }
+  // Outer to inner labels are done, ready to copy and scalar restart.
+  c.raw(b"\x02\x40\x02\x40\x02\x40")
   c.indexed_guard()
-  // Only the live private arm can drop a prior writer batch. Keep
-  // ordinary scalar batching intact when another thread owns the map.
-  c.guard_segments((1 << 3) | 1, fallback=true) // DS and ES
-  c.publish_word()
-  c.value(@ir.REST)
-  c.lit(1024UL)
-  c.op(0x83)
-  c.set(backwards)
-  c.value(1)
-  c.raw(b"\xa7\xad")
-  c.tee(FIRST)
-  c.raw(b"\x50\x0d\x00")
-  c.get(FUEL)
-  c.bound_count()
-  c.lit(@ir.PUBLISH_INTERVAL)
-  c.bound_count()
+  begin_chunk()
   c.string_page32(6, src, width, backwards)
   c.string_page32(7, dst, width, backwards)
-  // A small positive distance in the direction of travel means a
-  // later read needs the *new* bytes. Cap the chunk before the first
-  // such read, using physical addresses even for virtual aliases.
-  // An overlap inside one element takes the scalar path.
-  c.get(dst)
-  c.get(src)
-  c.op(0x7d)
-  c.tee(delta)
-  c.raw(b"\x50\x45\x04\x40")
-  c.lit(0UL)
-  c.get(delta)
-  c.op(0x7d)
-  c.get(delta)
-  c.get(backwards)
-  c.raw(b"\xa7\x1b")
-  if shift > 0 {
-    c.lit(shift.to_uint64())
-    c.op(0x88)
-  }
-  c.bound_count()
-  c.op(0x0b)
   c.get(FIRST)
   c.raw(b"\x50\x0d\x00")
+  c.lit(0UL)
+  c.set(locked)
+  c.raw(b"\x0c\x01\x0b")
+
+  // Keep the physical pointers from the two Check nodes available
+  // after the scalar step. An outlined move returns the value alone.
+  let outline = c.outline
+  c.outline = false
+  c.step(step, depth + 2, 1)
+  c.outline = outline
+  if c.shared {
+    c.raw(b"\x02\x40")
+    begin_chunk()
+    // The completed scalar step translated both operands. Exclude
+    // a split and every later byte outside either mapping.
+    for ptr in [src, dst] {
+      c.get(c.slot(if ptr == src { read } else { step.stores[0].address }))
+      c.tee(ptr)
+      c.lit(4095UL)
+      c.op(0x83)
+      c.set(MOVE_ADDRESS)
+      c.string_bound(width, backwards, tail=true)
+    }
+    c.get(FIRST)
+    c.raw(b"\x50\x0d\x00")
+    c.lit(0UL - width.to_uint64())
+    c.lit(width.to_uint64())
+    c.get(backwards)
+    c.raw(b"\xa7\x1b")
+    c.set(delta)
+    for ptr in [src, dst] {
+      c.get(ptr)
+      c.get(delta)
+      c.op(0x7c)
+      c.set(ptr)
+    }
+    c.lit(1UL)
+    c.set(locked)
+    c.raw(b"\x0c\x01\x0b")
+  }
+  c.raw(b"\x0c\x01\x0b")
   c.get(FIRST)
   if shift > 0 {
     c.lit(shift.to_uint64())
@@ -136,10 +254,30 @@ fn Code::repeat_move32(
     c.set(ptr)
   }
   c.op(0x0b)
-  c.get(dst)
-  c.get(src)
-  c.get(MOVE_ADDRESS)
-  c.raw(b"\xfc\x0a\x00\x00")
+  // Drop a previous batch before taking the sorted physical pair.
+  // No service, exit or further probe is allowed while it is held.
+  c.publish_word()
+  if c.shared {
+    c.get(locked)
+    c.raw(b"\xa7\x04\x40")
+    c.acquire_pair(src, dst)
+    c.op(0x0b)
+  }
+  c.copy_stream(
+    width,
+    src,
+    dst,
+    distance,
+    backwards,
+    c.slot(base + 6),
+    c.slot(base + 7),
+  )
+  if c.shared {
+    c.get(locked)
+    c.raw(b"\xa7\x04\x40")
+    c.release_pair()
+    c.op(0x0b)
+  }
   for reg in [6, 7] {
     c.value(reg)
     c.get(delta)
@@ -157,7 +295,5 @@ fn Code::repeat_move32(
   c.raw(b"\x50\x04\x40")
   c.address(step.next)
   c.set(VALUE + @ir.PC)
-  c.raw(b"\x0b\x0c\x01\x0b")
-  c.step(step, depth + 1, 1)
-  c.op(0x0b)
+  c.raw(b"\x0b\x0b")
 }
