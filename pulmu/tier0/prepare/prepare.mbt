@@ -152,6 +152,7 @@ fn encode_scalar(
 pub fn encode(
   ins : @x86.Instruction,
   next : UInt64,
+  pe32~ : Bool,
 ) -> (UInt64, UInt64, UInt64) {
   let n = ins.len
   let general = (@tape.encode(@tape.HANDLER, n), 0UL, 0UL)
@@ -159,6 +160,29 @@ pub fn encode(
     return general
   }
   match ins.op {
+    // Keep the original 11 FOP bits even when a different ModR/M
+    // byte selects the same memory operation. The low slot indicates
+    // a pop after a successful store.
+    X87(Load(Real(a, @fp.F32)), code) if pe32 && prepared_address(a) =>
+      (
+        @tape.encode(@tape.FLD32, n, mode=mode(a), width=4, detail=code),
+        bias(a, next),
+        0UL,
+      )
+    X87(Store(Real(a, @fp.F32), pop, false), code) if pe32 &&
+      prepared_address(a) =>
+      (
+        @tape.encode(
+          @tape.FST32,
+          n,
+          a=pop.to_int(),
+          mode=mode(a),
+          width=4,
+          detail=code,
+        ),
+        bias(a, next),
+        0UL,
+      )
     SignedProduct(Reg(dst), Reg(lhs), Reg(rhs)) =>
       (
         @tape.encode(

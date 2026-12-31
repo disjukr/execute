@@ -155,7 +155,13 @@ pub const CALL_MEM32 = 48
 pub const TRANSFER32 = 49
 
 ///|
-pub const COUNT = 50
+pub const FLD32 = 50
+
+///|
+pub const FST32 = 51
+
+///|
+pub const COUNT = 52
 
 ///|
 /// Integer detail bits. The low three select the calculation independently

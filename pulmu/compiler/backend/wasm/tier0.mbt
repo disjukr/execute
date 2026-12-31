@@ -213,8 +213,7 @@ fn Code::t_access(
   c : Code,
   write : Bool,
   slow : Int32,
-  stack~ : Bool = false,
-  dword~ : Bool = false,
+  fixed~ : Int32 = 0,
 ) -> Unit {
   fn call(index : Int32) -> Unit {
     c.get(FRAME)
@@ -228,8 +227,8 @@ fn Code::t_access(
     c.set(STOP)
     c.set(T_DATA)
   }
-  if stack {
-    call(if dword { 2 } else { 3 })
+  if fixed != 0 {
+    call(if fixed == 4 { 2 } else { 3 })
   } else {
     c.raw(b"\x02\x40")
     c.t_leased_access(write)
@@ -243,7 +242,7 @@ fn Code::t_access(
     call(1)
     c.raw(b"\x0b\x0b\x0b")
   }
-  let slow = if stack { slow } else { slow + 1 }
+  let slow = if fixed != 0 { slow } else { slow + 1 }
   c.get(STOP)
   c.raw(b"\x50\x45\x04\x40")
   c.get(STOP)
@@ -259,7 +258,7 @@ fn Code::t_access(
     c.raw(b"\x42\x09\x7e")
     c.set(STOP)
   }
-  if !stack {
+  if fixed == 0 {
     c.op(0x0b)
   }
 }
@@ -293,7 +292,7 @@ fn Code::t_stack32(c : Code, op : Int32, slow : Int32) -> Unit {
   // Read it before any target validation or stack adjustment.
   if op is (@tape.PUSH_MEM32 | @tape.CALL_MEM32) {
     c.t_address()
-    c.t_access(false, slow, stack=true, dword=true)
+    c.t_access(false, slow, fixed=4)
   }
   if call {
     if op == @tape.CALL32 {
@@ -324,7 +323,7 @@ fn Code::t_stack32(c : Code, op : Int32, slow : Int32) -> Unit {
   c.t_read(@ir.DATA_BASES + 2)
   c.op(0x7c)
   c.set(T_ADDR)
-  c.t_access(!pop, slow, stack=true, dword=true)
+  c.t_access(!pop, slow, fixed=4)
   if op == @tape.RETURN32 {
     c.t_target32(T_DATA, slow)
     c.get(T_DATA)
@@ -352,7 +351,7 @@ fn Code::t_push(c : Code, slow : Int32) -> Unit {
   c.t_read(@ir.SP)
   c.raw(b"\x42\x08\x7d")
   c.set(T_ADDR)
-  c.t_access(true, slow, stack=true)
+  c.t_access(true, slow, fixed=8)
   c.save(@ir.SP, T_ADDR)
 }
 
@@ -452,6 +451,12 @@ fn Code::t_action(c : Code, op : Int32, slow : Int32) -> Unit {
       c.set(T_OPERANDS)
       c.with_index(0x0c, slow)
     }
+    @tape.FLD32 | @tape.FST32 =>
+      if @ir.x87_observation() {
+        c.with_index(0x0c, slow)
+      } else {
+        c.t_x87_memory(op == @tape.FLD32, slow)
+      }
     @tape.TRANSFER => c.t_transfer(slow)
     @tape.TRANSFER32 => c.t_transfer(slow, narrow=true)
     @tape.ALU => c.t_alu(slow)
@@ -527,7 +532,7 @@ fn Code::t_action(c : Code, op : Int32, slow : Int32) -> Unit {
     }
     @tape.INDIRECT_MEM32 => {
       c.t_address()
-      c.t_access(false, slow, stack=true, dword=true)
+      c.t_access(false, slow, fixed=4)
       c.get(T_DATA)
       c.set(T_NEXT)
     }
@@ -547,7 +552,7 @@ fn Code::t_action(c : Code, op : Int32, slow : Int32) -> Unit {
     @tape.POP | @tape.RETURN => {
       c.t_read(@ir.SP)
       c.set(T_ADDR)
-      c.t_access(false, slow, stack=true)
+      c.t_access(false, slow, fixed=8)
       if op == @tape.RETURN {
         c.t_invalid_target64(T_DATA)
         c.with_index(0x0d, slow)
@@ -575,7 +580,7 @@ fn Code::t_action(c : Code, op : Int32, slow : Int32) -> Unit {
         c.t_operand(1)
       } else if op == @tape.INDIRECT_MEM || op == @tape.CALL_MEM {
         c.t_address()
-        c.t_access(false, slow, stack=true)
+        c.t_access(false, slow, fixed=8)
         c.get(T_DATA)
       } else {
         c.t_get(8)

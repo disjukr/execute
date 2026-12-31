@@ -90,7 +90,7 @@ fn Snapshot::build(
     let (word, a, b) = if next > mask {
       (@tape.encode(@tape.HANDLER, ins.len), 0UL, 0UL)
     } else {
-      @prepare.encode(ins, next)
+      @prepare.encode(ins, next, pe32=!self.wide)
     }
     let op = (word & 255UL).to_int()
     if op == @tape.BRANCH {
@@ -103,7 +103,10 @@ fn Snapshot::build(
       finish_span()
     }
     let mut terminal = false
-    if op == @tape.HANDLER {
+    // The same x87 observations and heat credit must reach a later
+    // baseline even when the tape can complete the common case.
+    if op is (@tape.HANDLER | @tape.FLD32 | @tape.FST32) {
+      complex = true
       if sample {
         match ins.op {
           FloatControl(_, true, false)
@@ -130,10 +133,11 @@ fn Snapshot::build(
           _ => ()
         }
       }
+    }
+    if op == @tape.HANDLER {
       let record = self.bind(at, ins)
       terminal = (record[0] & TERMINAL) != 0UL
       words.push(@frame.words_pointer(record).reinterpret_as_uint().to_uint64())
-      complex = true
     } else {
       words.push(if op is (@tape.GO | @tape.BRANCH) { a & mask } else { a })
     }
