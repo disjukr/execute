@@ -299,6 +299,8 @@ export type PulmuEvent = {group:number; pid:number} & (
     entries?:{pc:bigint; instance?:number; image?:string; rva:number; tier:"tier1"|"tier2"|"aot"; cache?:string;
        /** Routing hint for an offline profile. Never authorizes a translation. */
        pageKey?:string;
+       /** Local replacement of one failed binding. The resume PC can be inside the body. */
+       repair?:{reason:"x87"|"split"|"guard"; fromTier:number; owner:string; failures:number; resume?:string};
        /** Per-thread function and installation order. Reinstalls count as new links. */
        bodyId?:number; bodyBytes?:number; links?:number; linkIndex?:number;
        /** Cumulative automatic promotion evidence for this baseline binding. */

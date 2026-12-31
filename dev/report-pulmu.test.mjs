@@ -10,6 +10,21 @@ import { collectPulmu } from "../lib/tests/pulmu-trace.ts";
 import { comparePasses } from "./pulmu-passes.mjs";
 import {captureBodyTimes,bodyTimes} from "./pulmu-body-times.mjs";
 
+test("a private repair keeps its owner and resume PC across browser snapshots",()=>{
+  const stats={},send=collectPulmu(stats);
+  const repair={reason:"x87",fromTier:1,owner:"256",failures:2,resume:"268"};
+  const entry={pc:256n,tier:"tier1",calls:2n,retired:11n,misses:0n,promotion:{eligible:1}};
+  send({kind:"pulmuStats",group:1,pid:2,tid:3,entries:[
+    {...entry,instance:1,cache:"worker"},
+    {...entry,instance:2,cache:"repair",repair},
+  ]});
+  const entries=JSON.parse(JSON.stringify(stats.pulmuFunctions()));
+  assert.equal("repair" in entries[0],false);
+  assert.deepEqual(entries[1].repair,repair);
+  const {promotions}=captureBodyTimes({threads:[],entries});
+  assert.deepEqual(promotions.map(e=>[e.instance,e.repair]),[[1,undefined],[2,repair]]);
+});
+
 test("profile snapshots retain nomination evidence separately from the public PC",()=>{
   const stats={},send=collectPulmu(stats);
   send({kind:"pulmuStats",group:1,pid:2,tid:3,

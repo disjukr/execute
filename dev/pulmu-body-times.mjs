@@ -9,8 +9,8 @@ export function captureBodyTimes({session,capturedMs,threads,entries}) {
     session,capturedMs,...(traceMode && {traceMode}),
     // Even an untimed binding can receive its first sample after this cut.
     ...(entries.some(e=>e.promotion) && {promotions:entries.filter(e=>e.tier==="tier1")
-      .map(({thread,instance,pc,bodyId,cache,frameInputs,frameOutputs,links,blockCounts,unlinkedBlocks,
-        promotion,timing,calls,retired})=>({thread,instance,pc,bodyId,cache,frameInputs,
+      .map(({thread,instance,pc,bodyId,cache,repair,frameInputs,frameOutputs,links,blockCounts,unlinkedBlocks,
+        promotion,timing,calls,retired})=>({thread,instance,pc,bodyId,cache,...(repair && {repair}),frameInputs,
         frameOutputs,links,blockCounts,unlinkedBlocks,promotion,timing,calls,retired}))}),
     threads:threads.filter(t=>t.timings?.length===21).map(({thread,timings:t})=>({
       thread,clock:t[20],tier1:t[1],tier2:t[2],
