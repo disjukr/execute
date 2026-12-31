@@ -976,7 +976,12 @@ fn LeafBuilder::finish_leaf(
   let limits = if reuse == 14 { g.leaf_bounds() } else { None }
   let span_masks = if lazy_spans { g.branch_inputs() } else { [] }
   let pages = if reuse > 0 {
-    leaf_pages(g.spans, g.reads, span_masks, reuse == 2)
+    let proofs = leaf_pages(g.spans, g.reads, span_masks, reuse == 2)
+    if prefix is None && proofs.all(p => p is None) {
+      []
+    } else {
+      proofs
+    }
   } else {
     []
   }
@@ -1119,5 +1124,8 @@ pub fn float_leaf(
     g.exits.all(e => !e.stores.is_empty()) else {
     return None
   }
-  g.finish_leaf(flow, prefix)
+  // The public entry starts with a fresh mapping reader. Only an
+  // earlier translation in this invocation can supply a second read.
+  // Rebuild every data stamp and interval check on the normal path.
+  g.finish_leaf(flow, prefix, reuse=if prefix is None { 1 } else { 0 })
 }
