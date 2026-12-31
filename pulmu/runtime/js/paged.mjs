@@ -1181,7 +1181,8 @@ export class PagedCpu {
       if (!this.#claim(start, base, region, entry, dense)) continue;
       this.#engine.markJit(base, start, run, threshold, entry.tier, packed, !!entry.blocks,
         layout?.labels?.get(offset) ?? 0, !!entry.polls);
-      this.#note(start, entry.tier, artifact.cache, run, artifact.wasmBytes, layout);
+      const sample = this.#note(start, entry.tier, artifact.cache, run, artifact.wasmBytes, layout);
+      if (sample?.body && entry.completions) sample.body.completions = entry.completions;
     }
     this.#options.onInstall?.({ base, tier: artifact.tier, starts: artifact.starts, ms: performance.now() - begin });
     return true;
