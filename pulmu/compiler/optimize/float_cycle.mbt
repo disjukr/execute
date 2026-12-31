@@ -479,7 +479,13 @@ fn lift_cycles(
       if automatic && limit == 18 {
         // Keep the forced passes independent for differential replay.
         // A failed backwards proof retains the original input checks.
-        return Some({ ..plan, limits: g.leaf_bounds(weighted=true), })
+        return Some({
+          ..plan,
+          limits: g.leaf_bounds(weighted=true),
+          defer_flags: true,
+          hold_stack: true,
+          range_writer: g.range_writer(plan.pinned_spans),
+        })
       }
       return Some(plan)
     }

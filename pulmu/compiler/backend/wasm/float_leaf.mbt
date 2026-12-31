@@ -388,6 +388,13 @@ fn Code::float_leaf(
   // Re-entry after a precision miss, service or budget stop can
   // reuse Wasm locals but must start with invalid translation tags.
   let pages = if plan.cache_pages { homes.active + 2 } else { -1 }
+  let held = c.leaf_writer(plan, pages)
+  let window = if exit_depth > 0 && held >= 0 { plan.window() } else { None }
+  let plan = if window is Some(w) {
+    { ..plan, pinned_spans: w.fixed, }
+  } else {
+    plan
+  }
   if pages >= 0 {
     for i, source in plan.pages {
       if interval_reader(plan, i) {
@@ -447,7 +454,6 @@ fn Code::float_leaf(
   c.lit(0xffffUL)
   c.op(0x52)
   c.trip_abort(TRIP_CONTROL, 0)
-  let held = c.leaf_writer(plan, pages)
   let snapshot = c.loop_snapshot(
     plan.spans,
     pages~,
@@ -484,7 +490,39 @@ fn Code::float_leaf(
   }
   if plan.prefix is Some(p) {
     let pinned = plan.pinned_spans
-    if pinned != 0UL {
+    if window is Some(w) {
+      // The first sample covers all speculative reads, including
+      // the initial equality checks on overwritten stack words.
+      c.loop_spans(
+        plan.spans,
+        Some(snapshot),
+        None,
+        anchors=Some(plan.reads),
+        definitions=Some((plan, ready)),
+        opening=Some(pinned),
+      )
+      for id in w.loads {
+        c.leaf_define(plan, id, ready)
+      }
+      for (a, b) in w.checks {
+        c.leaf_define(plan, a, ready)
+        c.leaf_define(plan, b, ready)
+        c.value(a)
+        c.op(0xa7)
+        c.value(b)
+        c.raw(b"\xa7\x47")
+        c.trip_abort(TRIP_PATH, 0)
+      }
+      // Stack words may change on each trip. Only external inputs
+      // disjoint from every stack store are safe to lift as a group.
+      c.leaf_inputs(plan, ready, mask=Some(pinned & 1UL.lnot()))
+      for id, (i, _) in plan.reads {
+        if i > 0 && (pinned & (1UL << i)) != 0UL {
+          c.leaf_define(plan, id, ready)
+        }
+      }
+      c.raw(b"\x03\x40\x02\x40")
+    } else if pinned != 0UL {
       // Check invariant addresses and their pairwise disjointness on
       // the first trip only. No data or stamp survives publication.
       c.get(homes.count)
@@ -537,7 +575,14 @@ fn Code::float_leaf(
   } else {
     Some(leaf_scope(plan.flow, plan.operand_masks))
   }
-  c.leaf_inputs(plan, ready, mask=initial, fields=inputs)
+  let mask = if window is Some(w) {
+    Some(
+      initial.unwrap_or(0xffffffffffffffffUL) & (w.fixed & 1UL.lnot()).lnot(),
+    )
+  } else {
+    initial
+  }
+  c.leaf_inputs(plan, ready, mask~, fields=inputs)
   for i, out in plan.outputs {
     if out.common {
       let id = out.values[0]
@@ -667,7 +712,10 @@ fn Code::float_leaf(
     if exit_depth > 0 {
       c.lit(9UL)
       c.set(STOP)
-      c.with_index(0x0c, exit_depth + 4)
+      c.with_index(
+        0x0c,
+        exit_depth + 4 + (if window is Some(_) { 2 } else { 0 }),
+      )
     } else {
       c.get(FRAME)
       c.lit(9UL)
@@ -685,7 +733,24 @@ fn Code::float_leaf(
     c.op(0x51)
     c.get(FUEL)
     c.lit(shortest.to_uint64())
-    c.raw(b"\x5a\x71\x0d\x01\x0b\x0b")
+    c.raw(b"\x5a\x71")
+    if window is Some(_) {
+      // Every successful backedge returns to an empty x87 stack
+      // without changing FCW, TOP, sticky PE or exception summary.
+      // Reopen all spans after publishing the shared writer.
+      c.raw(b"\x45\x0d\x00")
+      c.with_index(0x23, c.epoch_global.to_int())
+      c.raw(b"\x45")
+      c.get(held)
+      c.raw(b"\x50\x71\x0d\x03")
+      if !c.arm_steps.is_empty() {
+        c.trip_tick(1)
+      }
+      c.raw(b"\x0c\x01\x0b\x0b")
+    } else {
+      c.raw(b"\x0d\x01")
+    }
+    c.raw(b"\x0b\x0b")
     c.leaf_release(snapshot)
     c.leaf_flags(recovery, seed)
     if exit_depth > 0 {

@@ -374,6 +374,10 @@ fn LeafBuilder::integer(
         // disappear and the original quotient folds to one constant.
         let renamed = map_inputs(n, input)
         match renamed {
+          // After FNSTSW and a byte test the predicate can already
+          // be a single bit. Even parity of 0 or 1 is logical NOT.
+          EvenParity(a) if g.v.bits(a).may <= 1UL =>
+            g.v.binary(Xor, a, g.v.add(Literal(1UL)))
           TrapIf(cond, 17) => {
             guard g.v.constant(cond) == Some(0UL) else { return false }
             g.v.add(Literal(0UL))

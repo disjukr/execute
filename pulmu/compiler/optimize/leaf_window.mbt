@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: MIT
+
+///|
+/// A bounded window may reuse the initial reads until its sole stack
+/// writer publishes. All external stripes remain in the validation set
+/// of every trip. The pairs are low-dword comparisons at window entry.
+pub(all) struct LeafWindow {
+  fixed : UInt64
+  checks : Array[(Int32, Int32)]
+  loads : Array[Int32]
+}
+
+///|
+/// A dword accessed through SP is stable if no reaching store touches
+/// it. An exact overwrite with the same definition on every return can
+/// also be guarded, but an overlapping or optional store cannot.
+fn FloatLeaf::stack_source(p : FloatLeaf, id : Int32) -> Int32? {
+  guard p.reads.get(id) is Some((0, d)) &&
+    p.nodes[id - @ir.SLOTS] is Load(_, _, 4) else {
+    return None
+  }
+  let mut source = id
+  for out in p.outputs {
+    if out.target is Word(0, k) && k < d + 4 && d < k + 4 {
+      guard k == d && out.common else { return None }
+      source = out.values[0]
+    }
+  }
+  Some(source)
+}
+
+///|
+/// Match the actual SSA outputs rather than observations at the
+/// backedge. The first argument may differ from all later ones, so
+/// only use a copied invariant after comparing the incoming value.
+pub fn FloatLeaf::window(p : FloatLeaf) -> LeafWindow? {
+  guard p.hold_stack &&
+    p.range_writer == 0 &&
+    p.spans[0].pointer == @ir.SP &&
+    p.prefix is Some({ extra, .. }) &&
+    extra < 0 &&
+    p.operand_masks.is_empty() else {
+    return None
+  }
+  fn dword(id : Int32) -> Int32 {
+    if id >= @ir.SLOTS &&
+      p.nodes[id - @ir.SLOTS] is Bin(And, x, mask) &&
+      mask >= @ir.SLOTS &&
+      p.nodes[mask - @ir.SLOTS] is Literal(0xffffffffUL) {
+      x
+    } else {
+      id
+    }
+  }
+  let steady = FixedArray::make(@ir.PC, true)
+  let source = FixedArray::makei(@ir.PC, i => i)
+  for out in p.outputs {
+    if out.target is Register(r) && r < @ir.PC {
+      let x = dword(out.values[0])
+      source[r] = if out.values.all(v => dword(v) == x) { x } else { -1 }
+      steady[r] = source[r] == r
+    }
+  }
+  guard steady[@ir.SP] else { return None }
+  let checks = []
+  let loads = []
+  for id, (index, _) in p.reads {
+    if index == 0 && p.stack_source(id) == Some(id) {
+      loads.push(id)
+    }
+  }
+  let mut fixed = 1UL
+  for i, span in p.spans {
+    let bit = 1UL << i
+    guard i > 0 &&
+      span.narrow &&
+      span.rights == 1 &&
+      p.span_masks.all(m => (m & bit) != 0UL) &&
+      !(p.pages[i] is Some(page) && (fixed & (1UL << page.source)) == 0UL) else {
+      continue
+    }
+    match span.terms {
+      [] => ()
+      [(id, 1UL)] => {
+        let value = if id < @ir.PC {
+          source[id]
+        } else if p.stack_source(id) is Some(v) {
+          dword(v)
+        } else {
+          continue
+        }
+        guard value >= 0 &&
+          ((value < @ir.PC && steady[value]) || loads.contains(value)) else {
+          continue
+        }
+        if value != id {
+          checks.push((id, value))
+        }
+      }
+      _ => continue
+    }
+    fixed = fixed | bit
+  }
+  if fixed == 1UL {
+    None
+  } else {
+    Some({ fixed, checks, loads, })
+  }
+}
