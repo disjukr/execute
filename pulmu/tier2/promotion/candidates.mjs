@@ -327,13 +327,26 @@ export function pricePath(shape,lookup,layout,a,b,hit=1,branches,interval=0) {
   return {shape,ends,gain,active,a,b,interval};
 }
 
+// A rotated loop can run through the other head without ever dispatching
+// to its installed body. Count guest steps in omitted blocks, not labels.
+export function bypassedSteps(old,next) {
+  if (old.head===next.head || !old.closed || !next.closed ||
+      !old.labels.has(next.head) || !next.labels.has(old.head)) return;
+  let total=0, omitted=0;
+  for (const {pc,steps} of old.blocks) {
+    total+=steps;
+    if (!next.labels.has(pc)) omitted+=steps;
+  }
+  if (omitted) return {total,omitted};
+}
+
 // A new head can subsume an already installed prefix at the other
 // end of the crossing. Keep unrelated branches and other loops intact.
 // Lowering cost, lost work during delivery, expected exits, and growth
 // of the resident code all charge the challenger, never the incumbent.
 export function replacePath(quote,remaining,setupMs,bytes) {
   const displaced=[];
-  let gain=quote.gain;
+  let gain=quote.gain, bypass=0;
   for (const old of quote.active) {
     const same=old.shape.head===quote.shape.head;
     const pair=(quote.a===old.a && quote.b===old.b) || (quote.a===old.b && quote.b===old.a);
@@ -341,6 +354,10 @@ export function replacePath(quote,remaining,setupMs,bytes) {
     if (!same && !covered && !pair) {
       if (old.shape.closed && quote.ends.size && [...quote.ends].every(([pc,to])=>old.ends.get(pc)===to))
         return;
+      // Several rotations can describe the same work. Debit the
+      // largest lost share even though its public binding survives.
+      const loss=quote.priced && bypassedSteps(old.shape,quote.shape);
+      if (loss) bypass=Math.max(bypass,old.gain*loss.omitted/loss.total);
       continue;
     }
     if (old.shape.closed && !quote.shape.closed) return;
@@ -349,7 +366,7 @@ export function replacePath(quote,remaining,setupMs,bytes) {
     displaced.push(old);
   }
   if (displaced.length || quote.interval>0 || quote.priced) {
-    const savedMs=remaining*gain*1e-6;
+    const savedMs=remaining*(gain-bypass)*1e-6;
     // A second copy of an equal-size body costs no extra residency.
     const growth=Math.max(0,bytes-displaced.reduce((n,x)=>n+x.bytes,0));
     if (!(savedMs>setupMs+growth*1e-6)) return;

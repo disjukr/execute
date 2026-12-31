@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: MIT
 import test from "node:test";
 import assert from "node:assert/strict";
-import {audit,installations,observedBlocks,promotionStage,traffic} from "./audit-tier1.mjs";
+import {audit,installations,observedBlocks,promotionStage,rotations,traffic} from "./audit-tier1.mjs";
+
+test("rotation estimates follow install time, thread and decoded step counts",()=>{
+  const row=(thread,pc,installedMs,blocks)=>({thread,pc,bodyId:installedMs,
+    pathTiming:{installedMs,blocks,closed:true,quote:{gainNs:50}}});
+  const earlier=row("a","20",4,[["20",1],["10",2],["30",7]]);
+  const later=row("a","10",5,[["10",2],["20",1]]);
+  assert.deepEqual(rotations([later,{...earlier,thread:"b"},{},earlier]),[
+    {thread:"a",prior:"20",pc:"10",priorBody:4,bodyId:5,total:10,omitted:7,bypassNs:35,gainNs:50}]);
+});
 
 const common={thread:"one",tier:"tier1",image:"program",calls:10,retired:60};
 test("tail excludes the most expensive entries of both tiers before classifying",()=>{

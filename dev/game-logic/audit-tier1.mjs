@@ -3,6 +3,7 @@
 import {existsSync,readFileSync} from "node:fs";
 import {join} from "node:path";
 import {pathToFileURL} from "node:url";
+import {bypassedSteps} from "../../pulmu/tier2/promotion/candidates.mjs";
 
 const id=row=>row.thread+"/"+row.pc;
 const binding=row=>row.thread+"/"+row.instance;
@@ -173,6 +174,28 @@ export function audit(costs,trace) {
     ...(trace && costs.blocks && {advice:observedBlocks(costs,trace)})};
 }
 
+// Post-run snapshots do not establish that an earlier binding was
+// still live at delivery. Report structural conflicts, never charge
+// the same body time again or infer the admission decision from them.
+export function rotations(entries) {
+  const rows=[], byThread=new Map();
+  for (const {thread,pc,bodyId,pathTiming:t} of entries.filter(e=>e.pathTiming?.closed && e.pathTiming.quote)
+    .sort((a,b)=>a.pathTiming.installedMs-b.pathTiming.installedMs)) {
+    if (!byThread.has(thread)) byThread.set(thread,new Map());
+    const prior=byThread.get(thread);
+    const blocks=t.blocks.map(([pc,steps])=>({pc,steps}));
+    const next={closed:true,head:pc,blocks,labels:new Set(blocks.map(b=>b.pc)),bodyId,quote:t.quote};
+    for (const label of next.labels) {
+      const old=prior.get(label);
+      const loss=old && bypassedSteps(old,next);
+      if (loss) rows.push({thread,prior:label,pc,priorBody:old.bodyId,bodyId,...loss,
+        bypassNs:old.quote.gainNs*loss.omitted/loss.total,gainNs:t.quote.gainNs});
+    }
+    prior.set(pc,next);
+  }
+  return rows;
+}
+
 // These counters span tiers. Keep them outside the per-binding estimate.
 export function traffic(start,end) {
   const before=new Map(start.threads.map(t=>[t.thread,t.transfers]));
@@ -194,6 +217,8 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     const report=audit(read("pulmu-drive-costs.json"),existsSync(join(path,name)) ? read(name) : undefined);
     if (existsSync(join(path,"pulmu-driven.json")))
       report.traffic=traffic(read("pulmu-drive.json"),read("pulmu-driven.json"));
+    if (existsSync(join(path,"pulmu.json")))
+      report.rotations=rotations(read("pulmu.json").entries??[]);
     console.log(JSON.stringify({path,...report}));
   }
 }
