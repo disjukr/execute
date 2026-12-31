@@ -3133,7 +3133,10 @@ export class PagedCpu {
         }
         // Never yield on a guard, a fault, an epoch change or an
         // unproductive entry. A small quantum must still make progress.
-        if (quantum && f[STOP] === DEOPT && !attempted && retired >= 64n && budget-retired <= 64n) {
+        // A long process slice can leave room for an entire profiled
+        // path. A short quantum keeps the smaller scheduling bound.
+        if (quantum && f[STOP] === DEOPT && !attempted && retired >= 64n &&
+            budget-retired <= (budget >= 2048n ? 192n : 64n)) {
           ++this.#shortBudget;
           if (this.#retries) {
             ++this.#retries.budget.yields;

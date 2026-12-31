@@ -278,7 +278,9 @@ about small differences. Worker times overlap and can include stalls.
 
 The PE32 process runner can yield at a committed block boundary once
 it has retired at least 64 instructions and has 64 or fewer left in
-its quantum. The scheduler charges exactly the work done. The next
+its quantum. For quanta of at least 2,048 instructions the remaining
+allowance may be up to 192 instructions, enough for one full profiled
+path. The scheduler charges exactly the work done. The next
 slice starts at the saved PC. `budgetYields` counts these early returns
 and `budgetUnused` sums the unused allowance. `shortBudget` includes
 both yields and actual short-budget retries. Only `runQuantum` can
