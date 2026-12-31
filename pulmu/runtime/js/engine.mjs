@@ -5,9 +5,12 @@
 export function bindEngine(module, env, {
   frame = 0n, shared = false, soleThread = false, linked = !!env.version, heat, trace = false, clock, price = false, sample, paths = false, pricePaths = false,
 } = {}) {
+  // Keep the full boolean trace API. Execution samples count bodies,
+  // preserving the lease and leaving memory counters unavailable.
+  const mode = trace === "execution" ? 2 : Number(!!trace);
   const engine = new WebAssembly.Instance(module, { env: {
     memory: env.memory, page: env.page,
-    sharing: Number(shared), trace: Number(!!trace), chaining: Number(!!linked),
+    sharing: Number(shared), trace: mode, chaining: Number(!!linked),
     sole: Number(!!soleThread && shared === 2 && !!env.tagOffset),
     epochAddress: env.version ? env.epochAddress ?? 0n : 0n, tagOffset: env.tagOffset ?? 0,
     lowPages: shared === 2 && env.tagOffset ? env.lowPages ?? 0n : 0n,
@@ -16,6 +19,8 @@ export function bindEngine(module, env, {
     mappingEpoch: env.mappingEpoch && env.codeCurrent ? env.mappingEpoch : () => 0n,
     heat: heat ?? (() => -1), clock: clock ?? (() => 0), sample: sample ?? (() => 0),
   }}).exports;
+  if (mode === 2 && engine.dispatchTraceMode?.value !== 2)
+    throw Error("This Pulmu engine does not support execution-only tracing");
   engine.bindFrame(frame);
   engine.configure(!!trace, !!heat, -1);
   engine.timing(!!clock, !!price, !!sample, !!paths, !!pricePaths);
@@ -23,7 +28,7 @@ export function bindEngine(module, env, {
   Object.assign(env, { fp, fpMeta, assist, probe, leaseTags });
   env.lowPages ??= 0n;
   for (let i = 0; i < 10; ++i) env["m" + i] = engine["m" + i];
-  if (trace) for (let i = 0; i < 26; ++i) {
+  if (mode === 1) for (let i = 0; i < 26; ++i) {
     const key = "a" + String.fromCharCode(65 + i);
     env[key] = engine[key];
   }

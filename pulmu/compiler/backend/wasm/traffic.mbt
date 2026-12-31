@@ -120,12 +120,19 @@ fn Code::move_locality(c : Code) -> Unit {
 }
 
 ///|
+/// Bit 0 of the adapter trace mode requests movement counters. Body
+/// sampling alone must leave the ordinary adapter and lease enabled.
+fn Code::if_move_trace(c : Code) -> Unit {
+  c.raw(b"\x23\x00\x41\x01\x71\x04\x40")
+}
+
+///|
 /// A region or Tier 0 batch can probe an existing translation while it
 /// owns a stripe. Count only usable page-aligned results as successes.
 /// The counters use private Wasm globals and cannot re-enter the host.
 fn Code::probe_status(c : Code, scratch : Int32) -> Unit {
   c.tee(scratch)
-  c.raw(b"\x23\x00\x04\x40")
+  c.if_move_trace()
   c.get(scratch)
   c.lit(4095UL)
   c.raw(b"\x83\x50\x04\x40")

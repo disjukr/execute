@@ -32,6 +32,10 @@
   (import "adapter" "exclusive" (global $exclusive (mut i32)))
   (import "adapter" "tagOffset" (global $tagOffset i32))
   (global $leaseTags (export "leaseTags") (mut i32) (i32.const 0))
+  ;; 0 off, 1 include move counters, 2 sample execution with private
+  ;; translations. Expose the mode so older engines cannot silently
+  ;; collect a full move trace when the host requests execution samples.
+  (export "dispatchTraceMode" (global $trace))
 
   ;; After normal code validation one CC byte is a complete block.
   ;; All modes share this body. A wrapping PE32 PC still uses the
@@ -76,8 +80,8 @@
           (i32.const 1) (i32.const -2)) (i32.const 1))
       (then
         (global.set $exclusive (i32.const 1))
-        ;; A detailed trace counts every move in the shared adapter.
-        (if (i32.eqz (global.get $trace))
+        ;; Only the move trace needs all moves routed through the adapter.
+        (if (i32.eqz (i32.and (global.get $trace) (i32.const 1)))
           (then (global.set $leaseTags (global.get $tagOffset)))))))
 
   ;; Drop the fast path before publishing the reader. A section or

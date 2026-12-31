@@ -292,7 +292,8 @@ fn move_access(
     c.op(0x0b)
   }
   if measured >= 0 {
-    c.raw(b"\x23\x00\x04\x40\x20\x00\x20\x01\x20\x02")
+    c.if_move_trace()
+    c.raw(b"\x20\x00\x20\x01\x20\x02")
     c.with_index(0x12, measured)
     c.op(0x0b)
   }
@@ -308,7 +309,7 @@ fn move_access(
   fn measure(f : () -> Unit) -> Unit {
     if trace {
       if cache_offset == RUNTIME_TAGS && sole {
-        c.raw(b"\x23\x00\x04\x40")
+        c.if_move_trace()
       }
       f()
       if cache_offset == RUNTIME_TAGS && sole {
