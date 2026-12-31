@@ -42,13 +42,14 @@ export function preparePulmuEntry(module) {
 // A private compiler per background worker, with no guest memory imports.
 // The virtual base is an arbitrary origin. Relocations are applied at run time.
 export function createPulmuOptimizer(module, {foldRegion = false, pruneStores = false, arrayWalks:walks = false,
-  extendExit = false, frameCells = false, floatArms = false, loopBodies = false, fpFunctions = false, byteFills = false} = {}) {
+  extendExit = false, frameCells = false, floatArms = false, loopBodies = false, fpFunctions = false, byteFills:fills = false} = {}) {
   const compiler = new Compiler(module);
   const base = 0x10000000n;
   return function optimize(job) {
     const {bytes, entries, maximum, longMode, shared, measure, hints, weights, installed,
       tier: requested, windows, edges, atomicEpoch, inputHash, advice, callLoop, hotPath, pairCount, loopBody,
       fpFunctions: requestedFunctions, passPlan} = job;
+    const byteFills = fills || (requested === "tier1" && !longMode && job.byteFills === true);
     if ((job.directCalls || job.callPrefix || job.callRoots!==undefined || job.callChain!==undefined || job.indirectCall!==undefined || job.inlineHeat!==undefined) && (!validPulmuCalls(job) || foldRegion || pruneStores || walks ||
         extendExit || frameCells || floatArms || loopBodies || fpFunctions || byteFills))
       return {unsupported:true};

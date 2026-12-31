@@ -158,7 +158,8 @@ export function createPulmuBaselineBroker(compile,notify=postPulmuUpdate) {
     }
     const {bytes,longMode,maximum,shared,entries,hints,installed}=request;
     const page=pulmuPageKey(bytes,longMode,maximum,shared);
-    const profile=request.advice==="returns" ? "/returns" : request.advice===true ? "/profile" : "";
+    const profile=(request.advice==="returns" ? "/returns" : request.advice===true ? "/profile" : "")+
+      (request.byteFills===true ? "/fill" : "");
     if ((request.directCalls || request.callPrefix || request.callRoots!==undefined || request.callChain!==undefined || request.indirectCall!==undefined || request.inlineHeat!==undefined) && !validPulmuCalls(request)) return finish();
     if (request.passPlan && !validPulmuPlan(request)) return finish();
     if (request.windows) {

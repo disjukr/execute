@@ -1367,8 +1367,7 @@ export class PagedCpu {
       forecast={costMs:this.#cost,savedMs:work*16e-6};
     }
     const request = { ...profile, ...input, weights, forecast, maximum:this.#maximum, longMode:this.#longMode, shared, installed };
-    if (this.#options.pages?.hotPaths) request.advice = "returns";
-    else if (region.channel?.promote) request.advice = true;
+    this.#baselineAdvice(request, region.channel?.promote);
     this.#defer(base, region, profile.entries, request, ({module, starts, elapsed = 0, compileMs = elapsed, wasmBytes, cache}) => {
       if (!this.#accept(pc, base, region, { module, starts, wasmBytes, deopt:true, tier:1, compileMs:planMs + compileMs,
         weights:region.channel?.promote ? weights : undefined, sites, indirect, cache }, true)) return false;
@@ -2790,6 +2789,14 @@ export class PagedCpu {
     catch { if (active && !delivered) release(); }
   }
 
+  #baselineAdvice(request, promote) {
+    if (this.#options.pages?.hotPaths) request.advice = "returns";
+    else if (promote) request.advice = true;
+    // REP STOSB can spend most of its time inside a single entry, without
+    // producing the sampled edges required to request a Tier 2 path.
+    if (this.#autoPasses && !this.#longMode) request.byteFills = true;
+  }
+
   #regionJob(origin, chunks, roots, links, tier) {
     const relative = at => BigInt.asIntN(this.#longMode ? 64 : 32, at - origin);
     const entries = roots.map(relative), edges = links.map(relative);
@@ -2802,10 +2809,7 @@ export class PagedCpu {
     const request = {tier, entries, windows, edges, atomicEpoch:!!this.#env.epochAddress,
       maximum:this.#maximum, longMode:this.#longMode,
       shared:this.#options.soleThread ? false : this.#options.shared};
-    if (tier === "tier1") {
-      if (this.#options.pages?.hotPaths) request.advice = "returns";
-      else if (chunks.size > 1 && chunks.get(origin).channel?.promote) request.advice = true;
-    }
+    if (tier === "tier1") this.#baselineAdvice(request, chunks.size > 1 && chunks.get(origin).channel?.promote);
     if (this.#baseline.pageRefs && !this.#options.soleThread) {
       const channels = Array.from(chunks.values(), region => region.channel);
       if (channels.every(channel => channel?.reference)) return {...request, channels};

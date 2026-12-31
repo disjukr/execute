@@ -360,7 +360,8 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 ### DLL 녹화와 REP STOSB의 중단 경계
 
 - [A01 녹화](../dev/graphics-targets.mjs)의 기존 고정 주행에 `--record-pulmu --record-image d3d9.dll --record-page 0xa92e --record-stride 2048`을 더한다. 이미지 이름과 상대 위치로 고른다. 녹화 구간에서만 실행 예산을 나눠 슬라이스 중간의 DLL 진입도 찾는다. 한 구간에 들어가기 전의 작업을 다시 실행하지 않는다. 녹화와 추적은 시간 비교에서 끈다. 개인 녹화는 커밋하지 않는다.
-- [순환 재생](../dev/bench-pulmu-cycle.mjs)에 `--page-loop 0x6790a92e --calculation fill --lengths 1 --limit 4096 --memory shared --byte-fills`와 해당 로컬 녹화를 준다. PC는 실제 녹화에 맞춘다. `--check-cuts --rounds 0 --warmup 0`으로 모든 예산을 따로 검사하고 `exclusive`에서도 반복한다. 기본 컴파일은 개별 바이트로 유지한다. 실험은 비교 쪽의 준비된 T1·일반 T2·경로 고정 T2 모두에 적용한다.
+- [순환 재생](../dev/bench-pulmu-cycle.mjs)에 `--page-loop 0x6790a92e --calculation fill --lengths 1 --limit 4096 --memory shared --byte-fills`와 해당 로컬 녹화를 준다. PC는 실제 녹화에 맞춘다. `--check-cuts --rounds 0 --warmup 0`으로 모든 예산을 따로 검사하고 `exclusive`에서도 반복한다. 재생 대조군은 개별 바이트로 유지한다. 실험은 비교 쪽의 준비된 T1·일반 T2·경로 고정 T2 모두에 적용한다.
+- [실행기](runtime/js/paged.mjs)는 자동 패스가 활성화된 PE32의 T1 페이지와 병합 영역에 범위 쓰기를 요청한다. 단일 명령 안에서 수천 바이트를 써도 T2가 요구하는 다음 진입 표본은 거의 늘지 않는다. [브로커](tier1/baseline/broker.mjs)는 이 요청을 기존 페이지와 별도 키로 관리한다. T2와 64비트 요청은 기존 설정을 유지한다.
 - [직접 구현](bench/fill.wat)은 평탄한 ES와 순방향 PE32, 충분한 ECX, 쓰기 가능한 매핑을 검사하고 페이지별로 채운다. 한 바이트가 한 역방향 간선인 부분만 비교한다. 마지막 완료, 보호 페이지 예외, 코드 변경과 동시 쓰기의 처리는 일반 실행기에 남는다.
 - [생성기](compiler/backend/wasm/string_fill.mbt)는 첫 바이트에서 기존 주소 변환·권한 검사·잠금과 커서 갱신을 거친다. 나머지는 물리 페이지 끝, 게스트 커서 경계, 남은 횟수와 명령 예산, 공유 쓰기 공개 간격의 최솟값으로 제한한다. 코드 별칭이면 첫 쓰기 직후 중단한다. [검사](../lib/tests/pulmu-replay.mjs)는 생성된 `memory.fill` 직전의 범위·잠금과 최대 크기를 확인하고 참조 CPU와 대조한다. i386·AMD64와 주소 크기 변경, ES 기준값, 방향, 0회, 상위 비트, 순환, 보호 페이지와 재개를 포함한다.
 
