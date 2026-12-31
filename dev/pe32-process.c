@@ -154,6 +154,65 @@ NOINLINE static U raster(void) {
     return s;
 }
 
+/* Read a byte stream through an offset pointer. Update a word-sized
+ * counter for each case-folded ASCII character. */
+static unsigned char text[N];
+static unsigned short histogram[256];
+
+NOINLINE static U tokens(void) {
+    for (U i = 0; i < N; i++) text[i] = 32 + (a[i] % 95);
+    U s = 0;
+    for (U j = 0; j < 512; j++) {
+        for (U i = j & 7; i < N; i++) {
+            U c = text[i];
+            if (c - 'A' < 26) c += 'a' - 'A';
+            s += ++histogram[c];
+        }
+    }
+    for (U i = 0; i < 256; i++) s += histogram[i];
+    return s;
+}
+
+/* Three short callbacks with a data-dependent destination. Keep
+ * the indirect call in both the PE and its checksum reference. */
+typedef U (*Action)(const struct Item *, U);
+NOINLINE static U add_weight(const struct Item *p, U s) { return s + p->weight; }
+NOINLINE static U xor_key(const struct Item *p, U s) { return (s ^ p->key) + p->value; }
+NOINLINE static U subtract_value(const struct Item *p, U s) { return s - p->value; }
+static Action volatile actions[] = { add_weight, xor_key, subtract_value, add_weight };
+
+NOINLINE static U callbacks(void) {
+    U s = 0;
+    for (U j = 0; j < 256; j++) {
+        for (U i = 0; i < N; i++) {
+            const struct Item *p = table + i;
+            s = actions[(s + p->next) & 3](p, s);
+        }
+        s += j;
+    }
+    return s;
+}
+
+/* The fractions are exactly representable, including all products
+ * and sums. Signed conversion must truncate toward zero even when
+ * the x87 control word initially selects nearest. */
+static float samples[N];
+
+NOINLINE static U quantize(void) {
+    for (U i = 0; i < N; i++) samples[i] = ((int)(a[i] & 65535) - 32768) * 0.0625f;
+    U s = 0;
+    for (U j = 0; j < 128; j++) {
+        float offset = ((int)j - 64) * 0.25f;
+        for (U i = 0; i < N; i++) {
+            int v = (int)(samples[i] * 1.125f + offset);
+            s = (s << 1) ^ (U)v;
+            b[i] += (U)v;
+        }
+    }
+    for (U i = 0; i < N; i++) s += b[i];
+    return s;
+}
+
 static int checksum(void) {
     setup();
     return (CASE() & 0x3fffffffU) + 1;
