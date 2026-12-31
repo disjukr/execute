@@ -32,11 +32,11 @@ fn nearest64(
   a : UInt64,
   b : UInt64,
   sticky~ : Bool = false,
-) -> (UInt64, UInt64) {
+) -> FPWords {
   let ax = a & 0x7fffffffffffffffUL
   let ay = b & 0x7fffffffffffffffUL
   if !normal_or_zero64(ax) || !normal_or_zero64(ay) {
-    return (0xffffffffffffffffUL, 0UL)
+    return FPWords::new(0xffffffffffffffffUL, 0UL)
   }
   let x = a.reinterpret_as_double()
   let y = b.reinterpret_as_double()
@@ -52,12 +52,12 @@ fn nearest64(
   if az >= 0x7ff0000000000000UL || az <= 0x0010000000000000UL {
     if az == 0UL &&
       (op == ADD || op == SUB || ax == 0UL || (op == MUL && ay == 0UL)) {
-      return (word, 0UL)
+      return FPWords::new(word, 0UL)
     }
-    return (0xffffffffffffffffUL, 0UL)
+    return FPWords::new(0xffffffffffffffffUL, 0UL)
   }
   if sticky {
-    return (word, 0UL)
+    return FPWords::new(word, 0UL)
   }
   let exact = match op {
     ADD => if ax >= ay { z - x == y } else { z - y == x }
@@ -66,7 +66,7 @@ fn nearest64(
     DIV => z * y == x && exact_product(az, ay, ax)
     _ => z * z == x && exact_product(az, az, ax)
   }
-  (word, if exact { 0UL } else { INEXACT.to_uint64() << 16 })
+  FPWords::new(word, if exact { 0UL } else { INEXACT.to_uint64() << 16 })
 }
 
 ///|
@@ -147,7 +147,7 @@ pub fn sticky_result(
   if desc == code(op, F32, F32, F32, sse=true) {
     nearest32(op, a.to_int(), b.to_int(), sticky=true)
   } else if desc == code(op, F64, F64, F64, sse=true) {
-    let (n, _) = nearest64(op, a, b, sticky=true)
+    let { lo: n, .. } = nearest64(op, a, b, sticky=true)
     n
   } else {
     0xffffffffffffffffUL

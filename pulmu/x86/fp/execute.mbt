@@ -203,6 +203,20 @@ pub fn x87_result(
 }
 
 ///|
+/// The two words are returned in Wasm registers on the hot path.
+/// The tuple entry point remains available to callers of apply.
+#valtype
+pub struct FPWords {
+  lo : UInt64
+  hi : UInt64
+}
+
+///|
+fn FPWords::new(lo : UInt64, hi : UInt64) -> FPWords {
+  { lo, hi, }
+}
+
+///|
 /// Return the result bits and a second word containing the optional
 /// extended exponent/sign and the exception and condition-code bits.
 pub fn apply(
@@ -213,10 +227,23 @@ pub fn apply(
   yh : UInt64,
   control : UInt64,
 ) -> (UInt64, UInt64) {
+  let { lo, hi, } = apply_words(desc, x, xh, y, yh, control)
+  (lo, hi)
+}
+
+///|
+pub fn apply_words(
+  desc : Int32,
+  x : UInt64,
+  xh : UInt64,
+  y : UInt64,
+  yh : UInt64,
+  control : UInt64,
+) -> FPWords {
   let op = desc & 31
   if (desc & 16384) == 0 {
     let { lo, hi, .. } = x87_result(desc, x, xh, y, yh, control)
-    return (lo, hi)
+    return FPWords::new(lo, hi)
   }
   if op >= ADD &&
     op <= SQRT &&
@@ -224,25 +251,25 @@ pub fn apply(
     (control & 0x6000UL) == 0UL {
     let packed = nearest32(op, x.to_int(), y.to_int())
     if packed != 0xffffffffffffffffUL {
-      return (packed & 0xffffffffUL, packed >> 32)
+      return FPWords::new(packed & 0xffffffffUL, packed >> 32)
     }
   }
   if op >= ADD &&
     op <= SQRT &&
     desc == code(op, F64, F64, F64, sse=true) &&
     (control & 0x6000UL) == 0UL {
-    let (word, flags) = nearest64(op, x, y)
+    let { lo: word, hi: flags, } = nearest64(op, x, y)
     if word != 0xffffffffffffffffUL {
-      return (word, flags)
+      return FPWords::new(word, flags)
     }
   }
   if desc == code(COPY, I32, I32, F64, sse=true) {
-    return (x.to_int().to_double().reinterpret_as_uint64(), 0UL)
+    return FPWords::new(x.to_int().to_double().reinterpret_as_uint64(), 0UL)
   }
   if desc == code(COPY, F32, F32, F64, sse=true) {
     let magnitude = x.to_int() & 0x7fffffff
     if magnitude == 0 || (magnitude >= 0x00800000 && magnitude < 0x7f800000) {
-      return (
+      return FPWords::new(
         @float.Float::reinterpret_from_int(x.to_int())
         .to_double()
         .reinterpret_as_uint64(),
@@ -258,7 +285,7 @@ pub fn apply(
     let word = result.reinterpret_as_uint().to_uint64()
     let magnitude = word & 0x7fffffffUL
     if source == 0.0 || (magnitude > 0x00800000UL && magnitude < 0x7f800000UL) {
-      return (
+      return FPWords::new(
         word,
         if result.to_double() == source {
           0UL
@@ -285,9 +312,10 @@ pub fn apply(
     } else {
       INEXACT.to_uint64() << 16
     }
-    return (value.reinterpret_as_uint().to_uint64(), status)
+    return FPWords::new(value.reinterpret_as_uint().to_uint64(), status)
   }
-  precise(desc, x, xh, y, yh, control)
+  let (lo, hi) = precise(desc, x, xh, y, yh, control)
+  { lo, hi, }
 }
 
 ///|

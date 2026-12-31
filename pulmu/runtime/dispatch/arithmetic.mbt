@@ -38,7 +38,7 @@ pub fn calculate(
     fp_extra.val = hi
     return lo
   }
-  let (lo, hi) = @fp.apply(desc, x, xh, y, yh, ctrl)
+  let { lo, hi, } = @fp.apply_words(desc, x, xh, y, yh, ctrl)
   if code < 0 {
     // The emitter requested both halves of an SSE binary32 pair.
     return lo | (hi << 32)
@@ -90,10 +90,24 @@ pub fn float4(
   ctrl : UInt64,
 ) -> UInt64 {
   let desc = @fp.code(op, @fp.F32, @fp.F32, @fp.F32, sse=true)
-  let (l0, f0) = @fp.apply(desc, a, 0UL, b, 0UL, ctrl)
-  let (l1, f1) = @fp.apply(desc, a >> 32, 0UL, b >> 32, 0UL, ctrl)
-  let (l2, f2) = @fp.apply(desc, ah, 0UL, bh, 0UL, ctrl)
-  let (l3, f3) = @fp.apply(desc, ah >> 32, 0UL, bh >> 32, 0UL, ctrl)
+  let { lo: l0, hi: f0, } = @fp.apply_words(desc, a, 0UL, b, 0UL, ctrl)
+  let { lo: l1, hi: f1, } = @fp.apply_words(
+    desc,
+    a >> 32,
+    0UL,
+    b >> 32,
+    0UL,
+    ctrl,
+  )
+  let { lo: l2, hi: f2, } = @fp.apply_words(desc, ah, 0UL, bh, 0UL, ctrl)
+  let { lo: l3, hi: f3, } = @fp.apply_words(
+    desc,
+    ah >> 32,
+    0UL,
+    bh >> 32,
+    0UL,
+    ctrl,
+  )
   fp_low.val = l0 | (l1 << 32)
   fp_high.val = l2 | (l3 << 32)
   (f0 | f1 | f2 | f3) >> 16
@@ -230,8 +244,10 @@ pub fn frame_sse(
   if code < 0 {
     let packed = code.lnot()
     if (packed & 16384) != 0 {
-      let (lo, f0) = @fp.apply(packed, a, 0UL, b, 0UL, control)
-      let (hi, f1) = @fp.apply(packed, ah, 0UL, bh, 0UL, control)
+      let { lo, hi: f0, } = @fp.apply_words(packed, a, 0UL, b, 0UL, control)
+      let { lo: hi, hi: f1, } = @fp.apply_words(
+        packed, ah, 0UL, bh, 0UL, control,
+      )
       fp_high.val = hi
       pending_status.val = (f0 | f1) >> 16
       return lo
@@ -244,7 +260,7 @@ pub fn frame_sse(
     pending_status.val = 0UL
     return fast
   }
-  let (result, meta) = @fp.apply(code, a, 0UL, b, 0UL, control)
+  let { lo: result, hi: meta, } = @fp.apply_words(code, a, 0UL, b, 0UL, control)
   pending_status.val = meta >> 16
   result
 }
