@@ -41,6 +41,9 @@ const programs={
   // The same page is eligible for private reads, but an explicit LOCK
   // and an implicit one on XCHG must keep the ordered path.
   atomic:"l: 0fb606 46 a801 74 @swap f0011487 eb @next swap: 871487 next: 49 75 @l",
+  // Copy up to the smaller of available bytes and output capacity.
+  // Advance the in-memory cursor and checksum after each copied byte.
+  consume:"again: c70600000000 c74604c0000000 bf00086000 b900010000 l: 8b06 3b4604 73 @again 0fb6540610 8817 ff06 015608 47 49 75 @l eb @again",
   // The sum and sentinel scan each read one dword per trip. The final
   // dword ends on a page boundary.
   sum:"l: 0316 83c604 81fe00106000 72 @l be00006000 eb @l",

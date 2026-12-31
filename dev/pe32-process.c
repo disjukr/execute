@@ -216,6 +216,33 @@ NOINLINE static U bins(void) {
     return s;
 }
 
+/* Stream a record into caller-provided space. Volatile keeps the
+ * cursor and the running checksum observable between output bytes. */
+struct Reader { volatile U pos, size, sum; unsigned char data[1024]; };
+static struct Reader reader;
+
+NOINLINE static void take(struct Reader *in, unsigned char *dst, U space) {
+    do {
+        if (in->pos >= in->size) break;
+        U value = in->data[in->pos];
+        *dst++ = (unsigned char)value;
+        ++in->pos;
+        in->sum += value;
+    } while (--space);
+}
+
+NOINLINE static U consume(void) {
+    for (U i = 0; i < 1024; i++) reader.data[i] = (unsigned char)a[i];
+    U result = 0;
+    for (U i = 0; i < 1024; i++) {
+        reader.pos = i & 7;
+        reader.size = 1024 - (i & 31);
+        take(&reader, text, 960 + (a[i] & 127));
+        result ^= reader.sum + 31 * reader.pos + text[(i * 5) & 511];
+    }
+    return result;
+}
+
 /* Three short callbacks with a data-dependent destination. Keep
  * the indirect call in both the PE and its checksum reference. */
 typedef U (*Action)(const struct Item *, U);
