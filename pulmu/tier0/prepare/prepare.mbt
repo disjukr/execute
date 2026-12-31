@@ -1,16 +1,28 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-fn flat(a : @x86.Address) -> Bool {
-  a.address_bits == 64 && a.segment is Flat
+fn prepared_address(a : @x86.Address) -> Bool {
+  (a.address_bits == 64 && a.segment is Flat) ||
+  (a.address_bits == 32 && a.segment != Flat && a.base < 8)
 }
 
 ///|
-/// Fold RIP into the constant before recording the address. A simple
-/// base register keeps its native slot number (0..15). Bit 4 marks a
-/// missing base, bit 5 a scaled index, then four index and two scale bits.
+/// A flat address keeps its base register or 16 for no base. A
+/// segmented dword offset uses 24..31 for EAX..EDI or 17 for no base.
+/// Neither can enter a transfer or loop that requires a plain GPR.
+/// Both forms share bit 5 and the six scaled-index bits.
 fn mode(a : @x86.Address) -> Int32 {
-  let base = if a.base < 0 { 16 } else { a.base }
+  let base = if a.address_bits == 32 {
+    if a.base < 0 {
+      @tape.NO_BASE32
+    } else {
+      @tape.BASE32 | a.base
+    }
+  } else if a.base < 0 {
+    16
+  } else {
+    a.base
+  }
   if a.index < 0 {
     base
   } else {
@@ -21,6 +33,11 @@ fn mode(a : @x86.Address) -> Int32 {
 ///|
 fn bias(a : @x86.Address, next : UInt64) -> UInt64 {
   let d = a.displacement.to_int64().reinterpret_as_uint64()
+  if a.address_bits == 32 && @ir.segment_slot(a.segment) is Some(slot) {
+    // Only the low dword contributes to the wrapped offset. The
+    // other half encodes the frame offset, never the current base.
+    return (slot.to_uint64() << 35) | (d & 0xffffffffUL)
+  }
   if a.base == @ir.PC {
     next + d
   } else {
@@ -48,7 +65,7 @@ fn encode_integer(
       detail = detail | @tape.HIGH_LEFT
       i
     }
-    Mem(addr) if flat(addr) && (operation & @tape.FLAGS_ONLY) != 0 => {
+    Mem(addr) if prepared_address(addr) && (operation & @tape.FLAGS_ONLY) != 0 => {
       detail = detail | @tape.MEMORY_LEFT
       base = mode(addr)
       displacement = bias(addr, next)
@@ -67,7 +84,7 @@ fn encode_integer(
       immediate = x
       0
     }
-    Mem(addr) if flat(addr) => {
+    Mem(addr) if prepared_address(addr) => {
       detail = detail | @tape.MEMORY_RIGHT
       base = mode(addr)
       displacement = bias(addr, next)
@@ -109,7 +126,7 @@ fn encode_scalar(
         aux,
       )
     Reg(j) => (@tape.encode(op, n, a=dst, b=j, width=bytes, detail~), 0UL, aux)
-    Mem(addr) if flat(addr) =>
+    Mem(addr) if prepared_address(addr) =>
       (
         @tape.encode(
           op,
@@ -163,7 +180,7 @@ pub fn encode(
         0UL,
         x,
       )
-    SignedProduct(Reg(dst), Reg(lhs), Mem(addr)) if flat(addr) =>
+    SignedProduct(Reg(dst), Reg(lhs), Mem(addr)) if prepared_address(addr) =>
       (
         @tape.encode(
           @tape.PRODUCT,
@@ -177,7 +194,7 @@ pub fn encode(
         bias(addr, next),
         0UL,
       )
-    SignedProduct(Reg(dst), Mem(addr), Imm(x)) if flat(addr) =>
+    SignedProduct(Reg(dst), Mem(addr), Imm(x)) if prepared_address(addr) =>
       (
         @tape.encode(
           @tape.PRODUCT,
@@ -246,7 +263,7 @@ pub fn encode(
         0UL,
         0UL,
       )
-    MoveIf(cc, Reg(i), Mem(a)) if flat(a) =>
+    MoveIf(cc, Reg(i), Mem(a)) if prepared_address(a) =>
       (
         @tape.encode(
           @tape.CMOV,
@@ -347,7 +364,7 @@ pub fn encode(
             0UL,
             0UL,
           )
-        Mem(addr) if flat(addr) =>
+        Mem(addr) if prepared_address(addr) =>
           (
             @tape.encode(
               @tape.VECTOR_LOGIC,
@@ -440,7 +457,7 @@ pub fn encode(
         0UL,
         0UL,
       )
-    Indirect(Mem(a), call) if ins.bits == 64 && flat(a) =>
+    Indirect(Mem(a), call) if ins.bits == 64 && prepared_address(a) =>
       (
         @tape.encode(
           if call {
@@ -458,12 +475,15 @@ pub fn encode(
     Push(Reg(i)) if ins.bits == 64 =>
       (@tape.encode(@tape.PUSH, n, a=i), 0UL, 0UL)
     Pop(Reg(i)) if ins.bits == 64 => (@tape.encode(@tape.POP, n, a=i), 8UL, 0UL)
-    Lea(Reg(i), addr) if ins.bits >= 32 && flat(addr) =>
+    Lea(Reg(i), addr) if ins.bits >= 32 && addr.address_bits >= 32 => {
+      // LEA ignores segment bases. Apply both width limits at the write.
+      let plain = { ..addr, segment: Flat, address_bits: 64, }
       (
-        @tape.encode(@tape.ADDR, n, a=i, mode=mode(addr)),
-        bias(addr, next),
-        @ir.mask(ins.bits),
+        @tape.encode(@tape.ADDR, n, a=i, mode=mode(plain)),
+        bias(plain, next),
+        @ir.mask(ins.bits.min(addr.address_bits)),
       )
+    }
     VectorMove(Xmm(i), Xmm(j), _) =>
       (
         @tape.encode(@tape.WIDE_COPY, n, a=@ir.XMM + 2 * i, b=@ir.XMM + 2 * j),
@@ -471,7 +491,7 @@ pub fn encode(
         0UL,
       )
     VectorMove(Xmm(i), Mem(addr), aligned)
-    | VectorMove(Mem(addr), Xmm(i), aligned) if flat(addr) => {
+    | VectorMove(Mem(addr), Xmm(i), aligned) if prepared_address(addr) => {
       let op = if ins.op is VectorMove(Mem(_), _, _) {
         @tape.WIDE_STORE
       } else {
@@ -489,7 +509,9 @@ pub fn encode(
         0UL,
       )
     }
-    Move(Xmm(i), Mem(addr)) | ScalarMove(Xmm(i), Mem(addr), _) if flat(addr) =>
+    Move(Xmm(i), Mem(addr)) | ScalarMove(Xmm(i), Mem(addr), _) if prepared_address(
+        addr,
+      ) =>
       (
         @tape.encode(
           @tape.LANE_LOAD,
@@ -501,7 +523,9 @@ pub fn encode(
         bias(addr, next),
         0UL,
       )
-    Move(Mem(addr), Xmm(i)) | ScalarMove(Mem(addr), Xmm(i), _) if flat(addr) =>
+    Move(Mem(addr), Xmm(i)) | ScalarMove(Mem(addr), Xmm(i), _) if prepared_address(
+        addr,
+      ) =>
       (
         @tape.encode(
           @tape.STORE,
@@ -513,7 +537,29 @@ pub fn encode(
         bias(addr, next),
         0UL,
       )
-    Move(Mem(addr), Reg(i) | High(i) as src) if flat(addr) =>
+    MoveOffset(offset, segment, store) if segment != Flat &&
+      offset <= 0xffffffffUL => {
+      // A0..A3 encode the displacement without ModRM. It has already
+      // been zero-extended by the decoder, including a 16-bit moffs.
+      let addr : @x86.Address = {
+        base: -1,
+        index: -1,
+        shift: 0,
+        displacement: offset.to_int(),
+        address_bits: 32,
+        segment,
+      }
+      if store {
+        (
+          @tape.encode(@tape.STORE, n, a=0, mode=mode(addr), width=ins.bits / 8),
+          bias(addr, next),
+          0UL,
+        )
+      } else {
+        field(ins, 0, false, Mem(addr), next, ins.bits, false)
+      }
+    }
+    Move(Mem(addr), Reg(i) | High(i) as src) if prepared_address(addr) =>
       (
         @tape.encode(
           @tape.STORE,
@@ -526,7 +572,7 @@ pub fn encode(
         bias(addr, next),
         0UL,
       )
-    Move(Mem(addr), Imm(x)) if flat(addr) =>
+    Move(Mem(addr), Imm(x)) if prepared_address(addr) =>
       (
         @tape.encode(@tape.STORE_IMM, n, mode=mode(addr), width=ins.bits / 8),
         bias(addr, next),
@@ -584,13 +630,13 @@ fn field(
         0UL,
         x,
       )
-    Mem(addr) if flat(addr) && ins.bits >= 32 && !signed =>
+    Mem(addr) if prepared_address(addr) && ins.bits >= 32 && !signed =>
       (
         @tape.encode(@tape.LOAD, n, a=dst, mode=mode(addr), width=bits / 8),
         bias(addr, next),
         0UL,
       )
-    Mem(addr) if flat(addr) =>
+    Mem(addr) if prepared_address(addr) =>
       (
         @tape.encode(
           @tape.FIELD,

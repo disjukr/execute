@@ -143,7 +143,9 @@ fn Block::sample(b : Block) -> Unit {
       | @tape.PUSH_IP => continue
       _ => 45
     }
-    if (index == 32 || index == 33) && ((word >> 32).to_int() & 31) == @ir.SP {
+    let base = @tape.base_reg(word) & 31
+    if (index == 32 || index == 33) &&
+      (base == @ir.SP || base == (@tape.BASE32 | @ir.SP)) {
       counters[44] += 1UL
     }
     counters[index] += 1UL

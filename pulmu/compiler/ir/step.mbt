@@ -375,15 +375,25 @@ fn Step::address(
 }
 
 ///|
-fn Step::segment(self : Step, v : Int32, segment : @x86.Segment) -> Int32 {
+/// The lifter and both kinds of prepared operand address the same
+/// frame. A flat address has no segment contribution.
+pub fn segment_slot(segment : @x86.Segment) -> Int32? {
   match segment {
-    Flat => v
-    ES => self.bin(Add, DATA_BASES, v)
-    CS => self.bin(Add, DATA_BASES + 1, v)
-    SS => self.bin(Add, DATA_BASES + 2, v)
-    DS => self.bin(Add, DATA_BASES + 3, v)
-    FS => self.bin(Add, FS_BASE, v)
-    GS => self.bin(Add, GS_BASE, v)
+    Flat => None
+    ES => Some(DATA_BASES)
+    CS => Some(DATA_BASES + 1)
+    SS => Some(DATA_BASES + 2)
+    DS => Some(DATA_BASES + 3)
+    FS => Some(FS_BASE)
+    GS => Some(GS_BASE)
+  }
+}
+
+///|
+fn Step::segment(self : Step, v : Int32, segment : @x86.Segment) -> Int32 {
+  match segment_slot(segment) {
+    None => v
+    Some(slot) => self.bin(Add, slot, v)
   }
 }
 

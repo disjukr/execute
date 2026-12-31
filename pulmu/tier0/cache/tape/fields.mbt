@@ -16,6 +16,14 @@ pub fn bytes(word : UInt64) -> Int32 {
 }
 
 ///|
+/// Segmented dword addressing occupies base codes that cannot name
+/// a flat GPR. The lower three bits of BASE32 | reg select EAX..EDI.
+pub const BASE32 = 24
+
+///|
+pub const NO_BASE32 = 17
+
+///|
 pub fn base_reg(word : UInt64) -> Int32 {
   (word >> 32).to_int() & 4095
 }

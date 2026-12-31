@@ -33,16 +33,6 @@ pub const FIRST = 8
 pub const CONSTANT = 255
 
 ///|
-fn segment_register(s : @x86.Segment) -> Int32 {
-  match s {
-    Flat => CONSTANT
-    FS => @ir.FS_BASE
-    GS => @ir.GS_BASE
-    _ => @ir.DATA_BASES + tag(segments, s) - 1
-  }
-}
-
-///|
 /// Low four bytes hold base, index, scale plus address width, and
 /// segment slot. The displacement remains a signed dword. Register
 /// contents, segment bases and PC-relative addresses are evaluated
@@ -52,7 +42,11 @@ fn address(
   a : @x86.Address,
   lea~ : Bool = false,
 ) -> Unit {
-  let seg = if lea { CONSTANT } else { segment_register(a.segment) }
+  let seg = if lea {
+    CONSTANT
+  } else {
+    @ir.segment_slot(a.segment).unwrap_or(CONSTANT)
+  }
   out[ADDRESS] = (a.base & 255).to_uint64() |
     ((a.index & 255).to_uint64() << 8) |
     ((a.address_bits | a.shift).to_uint64() << 16) |

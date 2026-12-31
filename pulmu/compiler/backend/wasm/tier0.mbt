@@ -108,20 +108,18 @@ fn Code::t_get(c : Code, shift : Int32) -> Unit {
 }
 
 ///|
-fn Code::t_address(c : Code) -> Unit {
-  // Low four bits select a base, bit 4 suppresses it, bit 5
-  // enables a scaled index. RIP has already been folded into bias.
+fn Code::t_address(c : Code, lea~ : Bool = false) -> Unit {
+  // Keep the original register numbering on flat accesses. RIP
+  // already contributes to the constant part of a flat address.
   c.t_operand(1)
+  c.set(T_ADDR)
   c.t_word(32, 16UL)
   c.raw(b"\x50\x04\x40")
-  c.t_get_mode(32)
-  c.set(T_ADDR)
-  c.raw(b"\x05\x42\x00")
-  c.set(T_ADDR)
-  c.op(0x0b)
   c.get(T_ADDR)
+  c.t_get_mode(32)
   c.op(0x7c)
   c.set(T_ADDR)
+  c.op(0x0b)
   c.t_word(32, 32UL)
   c.raw(b"\xa7\x04\x40")
   c.get(T_ADDR)
@@ -130,6 +128,31 @@ fn Code::t_address(c : Code) -> Unit {
   c.raw(b"\x86\x7c")
   c.set(T_ADDR)
   c.op(0x0b)
+  if !lea {
+    c.t_word(32, 31UL)
+    c.raw(b"\x42\x10\x56\x04\x40")
+    c.t_word(32, 8UL)
+    c.raw(b"\xa7\x04\x40")
+    c.get(T_ADDR)
+    c.get(FRAME)
+    c.t_word(29, 56UL)
+    c.op(0x7c)
+    c.mem(0x29, 3, 0)
+    c.op(0x7c)
+    c.set(T_ADDR)
+    c.op(0x0b)
+    // Trim the entire effective offset before adding the current
+    // full-width segment base, including on a shared tape hit.
+    c.get(T_ADDR)
+    c.raw(b"\xa7\xad")
+    c.get(FRAME)
+    c.t_operand(1)
+    c.raw(b"\x42\x20\x88\x7c")
+    c.mem(0x29, 3, 0)
+    c.op(0x7c)
+    c.set(T_ADDR)
+    c.op(0x0b)
+  }
 }
 
 ///|
@@ -427,7 +450,7 @@ fn Code::t_action(c : Code, op : Int32, slow : Int32) -> Unit {
       c.op(0x0b)
     }
     @tape.ADDR => {
-      c.t_address()
+      c.t_address(lea=true)
       c.t_slot(8)
       c.get(T_ADDR)
       c.t_operand(2)
