@@ -112,6 +112,7 @@ for(const id of ["025","033"]) {
       const info=images[name]={compiler:sha(bytes),bytes:image.length,sha256:sha(image)};
       if(name==="current") {
         info.commits=countCommits(image,directMemory(module,part,false,mode),windows);
+        assert.equal(info.commits.cold,windows.length);
         assert.equal(info.commits.warm,windows.length);
       }
       const probe=linked(module,artifact,part,mode,true);
