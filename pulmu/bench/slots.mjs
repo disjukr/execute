@@ -45,10 +45,10 @@ function instrument({wasm,module}) {
   });
   // Preserve linked entry indices. Losing the section would turn an
   // indexed transfer into a PC lookup even on the same dispatch plan.
-  const layout=WebAssembly.Module.customSections(module,"pulmu:layout");
+  const metadata=["pulmu:layout","pulmu:advice"].flatMap(key=>
+    WebAssembly.Module.customSections(module,key).map(data=>customSection(key,Buffer.from(data))));
   const bytes=assemble(code.join("\n").slice(0,-1)+"\n"+helper+")");
-  return new WebAssembly.Module(Buffer.concat([bytes,
-    ...layout.map(data=>customSection("pulmu:layout",Buffer.from(data)))]));
+  return new WebAssembly.Module(Buffer.concat([bytes,...metadata]));
 }
 
 export function probeSlots(ids,run,windows,audit) {
@@ -64,7 +64,8 @@ export function probeSlots(ids,run,windows,audit) {
     const cpu=run({...id,prepare},true);
     const bins=new BigUint64Array(cpu.cycle.frame.buffer,start,FRAME_BYTES/4);
     bins.fill(0n);
-    for (const w of windows) cpu.window(w,w.budget,w.expected,1);
+    if (windows===null) cpu.pass(); // Full recording, including external writes.
+    else for (const w of windows) cpu.window(w,w.budget,w.expected,1);
     const m=cpu.metrics();
     for (const field of ["calls","jit","tier2","repairs","misses","shortBudget","inputs","outputs"])
       if (m[field]!==audit[index][field]) throw Error(id.name+" probe changed "+field);
