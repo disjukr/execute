@@ -8,13 +8,14 @@ import {benchCycles,directMemory} from "../../pulmu/bench/cycle.mjs";
 import {calculation} from "../../pulmu/bench/calculation.mjs";
 import {pulmuCyclePasses} from "../../pulmu/tier2/specialize/function-options.mjs";
 import {recordedLoop} from "../../pulmu/bench/call-loop.mjs";
+import {a01Loops} from "./a01-cases.mjs";
 
 const bytes=process.argv.includes("--cached")?readFileSync("build/wasm-compare/compiler.wasm"):buildPulmuCompiler();
 const module=new WebAssembly.Module(bytes);
 const sha=b=>createHash("sha256").update(b).digest("hex");
 const load=f=>readFileSync("build/tiers/"+f+".json");
 const profile=load("a01-wide63tr/pulmu");
-const groups=recordedLoop(JSON.parse(profile),0x9cc130n,0x9cec2bn);
+const recorded=recordedLoop(JSON.parse(profile),0x9cc130n,0x9cec2bn);
 const mode=process.argv.includes("--shared")?"shared":"exclusive";
 const matrix=process.argv.includes("--matrix");
 const checkpoints=process.argv.includes("--checkpoints");
@@ -30,7 +31,8 @@ function inspect({part,windows,other}){
     const before=sample();
     for(const w of windows){
       mem.reset(w);
-      const retired=e.f(0n,body.base,mem.epoch,0n,w.budget);
+      const run=()=>e.f(0n,body.base,mem.epoch,0n,w.budget);
+      const retired=mem.scope?mem.scope(run):run();
       sameState({retired,frame:mem.frame,pages:mem.pages},w.expected,"auto counters");
     }
     const after=sample();
@@ -41,9 +43,10 @@ function inspect({part,windows,other}){
 }
 const timing={rounds:31,warmup:384,repeats:128};
 const output={mode,matrix,timing,compiler:sha(bytes),profile:sha(profile),v8:process.versions.v8,rows:[]};
-for(const [name,id,lengths] of [["triangle","020",[58,117,340,341,346,347,352,353]],["plane","022",[58,79]]]){
+for(const {name,id,lengths,owner,control=name} of a01Loops){
   const input=load("a01-diag15-b/segments/"+id);
-  const common={groups,lengths,mode,limit:128,compare:module,autoPasses:true,extra:calculation(name),checkpoints};
+  const groups=owner?recorded:undefined;
+  const common={groups,lengths,mode,limit:128,compare:module,autoPasses:true,extra:calculation(control),checkpoints};
   const counts=benchCycles(module,JSON.parse(input),{...common,inspect,countPasses:true,rounds:0,warmup:0,repeats:1});
   const passes={};
   console.log(name,counts.inspection);
@@ -69,7 +72,7 @@ for(const [name,id,lengths] of [["triangle","020",[58,117,340,341,346,347,352,35
   const {ratio:{median,mad},dispatchedRatio}=timed.gap.candidate.tier2;
   console.log(name,"paired T2 auto / direct",median.toFixed(3),"MAD",mad.toFixed(3),
     "dispatch",dispatchedRatio.median.toFixed(3),"MAD",dispatchedRatio.mad.toFixed(3));
-  output.rows.push({name,input:sha(input),counts,timed,passes});
+  output.rows.push({name,control,input:sha(input),counts,timed,passes});
   console.log(timed.timings.map(t=>t.mode+" "+t.median.toFixed(1)).join(" "));
 }
 writeFileSync(prefix+".json",JSON.stringify(output,null,2)+"\n");

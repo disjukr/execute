@@ -11,6 +11,7 @@ import {calculation} from "../../pulmu/bench/calculation.mjs";
 import {assemble,directMemory} from "../../pulmu/bench/cycle.mjs";
 import {disassemble} from "../../pulmu/bench/costs.mjs";
 import {sameState} from "../../pulmu/bench/replay.mjs";
+import {a01Calls} from "./a01-cases.mjs";
 
 const mode=process.argv.includes("--shared")?"shared":"exclusive";
 const checkpoints=process.argv.includes("--checkpoints");
@@ -46,11 +47,7 @@ function fallbacks(image,{part,windows,callGroup:{origin}}) {
   return {windows:windows.length,cold:pass(),warm:pass()};
 }
 
-for(const [name,segment,sites] of [
-  ["bounds","a01-diag15-b/segments/022",{caller:0x569a20n,target:0x9b73d0n,consumer:0x569a92n,
-    shareWith:0x9cec52n,shareReturn:0x9cec60n}],
-  ["overlap","a01-pair190tr/segments/030",{caller:0x9c079dn,target:0x569980n,consumer:0x9c07afn}],
-]) {
+for(const {name,recording:segment,sites} of a01Calls) {
   const input=readFileSync("build/tiers/"+segment+".json");
   const options={...sites,mode,prepared:true,abi:"adaptive",control:calculation(name)};
   let adaptive;

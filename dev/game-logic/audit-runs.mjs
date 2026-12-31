@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
 import {readFileSync,writeFileSync} from "node:fs";
 import {summary} from "../../pulmu/bench/gap.mjs";
+import {a01Loops,a01Calls} from "./a01-cases.mjs";
 
 const read=path=>JSON.parse(readFileSync(path));
 const modes=["exclusive","shared"];
@@ -28,8 +29,11 @@ function measure() {
 const reports=process.argv[2]?read(process.argv[2]):measure();
 const {compiler,v8,timing}=reports[0];
 console.log({compiler,v8,timing});
-const rows=[];
-for(const mode of modes)for(const name of ["triangle","plane","bounds","overlap"]) {
+const rows=[],baseline=[];
+// Series recorded before traversal support have just the two owner loops.
+const traversal=reports.some(r=>r.rows?.some(row=>row.control==="sweep"));
+const cases=[...a01Loops.filter(c=>c.owner||traversal),...a01Calls];
+for(const mode of modes)for(const {name,control=name} of cases) {
   const runs=[];
   for(const report of reports) {
     if(report.mode!==mode)continue;
@@ -39,7 +43,8 @@ for(const mode of modes)for(const name of ["triangle","plane","bounds","overlap"
     if(!loop && !call)continue;
     const image=loop?.timed.candidate.tier2??call.results.find(r=>r.name==="groupAdaptive");
     const {timings,gap,trips}=loop?.timed??call;
-    const identity=loop?[loop.input,gap.sha256,image.sha256,trips]:[call.sha256,call.control.hash,image.hash,trips];
+    const identity=loop?[loop.input,gap.sha256,image.sha256,trips,loop.timed.tier2.sha256,
+      ...loop.timed.tier1.map(t=>t.sha256)]:[call.sha256,call.control.hash,image.hash,trips];
     assert(identity.every(Boolean),"Missing A01 recording or module identity");
     if(runs.length)assert.deepEqual(identity,runs[0].identity,"A01 input, control or JIT image changed");
     const key=loop?"candidateTier2":"groupAdaptivePrepared";
@@ -50,9 +55,11 @@ for(const mode of modes)for(const name of ["triangle","plane","bounds","overlap"
       assert(xs.every(x=>Number.isFinite(x) && x>0),"Invalid A01 timing");
       return xs;
     };
-    const direct=samples(name),body=samples(key),dispatch=samples(total);
+    const direct=samples(control),body=samples(key),dispatch=samples(total);
     const paired=xs=>summary(xs.map((x,i)=>x/direct[i])).median;
-    runs.push({identity,direct:summary(direct).median,body:summary(body).median,
+    const reference=loop?Object.fromEntries(["tier1","tier1Dispatch","tier2","tier2Dispatch"]
+      .map(id=>[id,summary(samples(id)).median])):{};
+    runs.push({identity,...reference,direct:summary(direct).median,body:summary(body).median,
       dispatch:summary(dispatch).median,bodyRatio:paired(body),totalRatio:paired(dispatch)});
   }
   assert.equal(runs.length,3,mode+" "+name);
@@ -60,5 +67,8 @@ for(const mode of modes)for(const name of ["triangle","plane","bounds","overlap"
   rows.push({mode,name,direct:median("direct",1),body:median("body",1),dispatch:median("dispatch",1),
     bodyRatio:median("bodyRatio",3),totalRatio:median("totalRatio",3),
     totalRatios:runs.map(r=>r.totalRatio.toFixed(3)).join(" / ")});
+  if(runs[0].tier1)baseline.push({mode,name,tier1:median("tier1",1),tier1Dispatch:median("tier1Dispatch",1),
+    tier2:median("tier2",1),tier2Dispatch:median("tier2Dispatch",1),autoDispatch:median("dispatch",1)});
 }
 console.table(rows);
+console.table(baseline);
