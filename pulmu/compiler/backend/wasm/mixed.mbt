@@ -100,6 +100,7 @@ fn Code::private_record(
   c : Code,
   plan : @optimize.Mixed,
   count : Int32,
+  repeat~ : Bool = false,
 ) -> Unit {
   let s = plan.step
   c.raw(b"\x02\x40\x02\x40")
@@ -112,6 +113,16 @@ fn Code::private_record(
   c.set(MOVE_ADDRESS)
   c.indexed_span(plan.extent, TARGET)
   c.set(TARGET)
+  if repeat {
+    // Enter only with the initial block budget paid. Publish any
+    // stripes inherited from the checked arm before reusing this
+    // pointer. The inner loop cannot call out or revoke the lease.
+    c.publish_word()
+    c.get(FUEL)
+    c.set(ACQUIRED_FUEL)
+    c.loop_limit(count)
+    c.raw(b"\x03\x40")
+  }
   c.record_values(s, 1, false, false, direct=true)
   for store in s.stores {
     c.store(store)
@@ -119,6 +130,16 @@ fn Code::private_record(
   c.assign(s.writes)
   c.retire(count)
   c.constants = None
+  if repeat {
+    // Charge full trips. The outer link records all votes from the
+    // fuel delta, polls at the usual interval and handles a short tail.
+    c.value(@ir.PC)
+    c.address(s.pc)
+    c.op(0x51)
+    c.get(FUEL)
+    c.get(LOOP_LIMIT)
+    c.raw(b"\x5a\x71\x0d\x00\x0b")
+  }
   c.raw(b"\x0c\x01\x0b")
 }
 

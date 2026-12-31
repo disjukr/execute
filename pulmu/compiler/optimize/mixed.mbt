@@ -354,6 +354,31 @@ pub fn private_record32(
 }
 
 ///|
+/// An invariant record can reuse its host pointer until the next
+/// publication boundary. Check the complete trip and reject any
+/// change of the address register at the backedge.
+pub fn invariant_record32(steps : Array[@ir.Step]) -> (Mixed, Int32)? {
+  guard steps.length() >= 3 && steps.length() <= 24 else { return None }
+  let mut checks = 0
+  for step in steps {
+    guard step.x87 is None && !step.barrier && step.event is None else {
+      return None
+    }
+    for node in step.nodes {
+      if node is Check(_, _, _, _) {
+        checks += 1
+      }
+    }
+  }
+  guard checks >= 2 &&
+    record_block(steps, false, fields=true, private32=true) is Ok(plan) &&
+    !plan.step.writes.any(w => w.0 == plan.base) else {
+    return None
+  }
+  Some((plan, checks))
+}
+
+///|
 /// After promotion, try the checked-address proof on the remaining single-
 /// direction accesses, or on a section ending before a second base.
 /// Work only on an integer schedule with no cross-fragment vector group.

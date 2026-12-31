@@ -1771,6 +1771,31 @@ pub fn emit(
     }
   }
 
+  // An ordinary PE32 loop may have fewer labels than a compact
+  // baseline. Reserve lease imports only after proving a whole trip.
+  let invariant_records = if pe32 &&
+    !optimize &&
+    !traced &&
+    !mapped &&
+    outline &&
+    short_access &&
+    versioned &&
+    shared &&
+    parameters == 0 &&
+    series is None {
+    let result = Map([])
+    for i, b in blocks {
+      if b.successors.contains(b.pc) &&
+        !arrays.contains(i) &&
+        @optimize.invariant_record32(b.steps) is Some(group) {
+        result[i] = group
+        c.leased = true
+      }
+    }
+    Some(result)
+  } else {
+    None
+  }
   let order = match loop_edges {
     Some(edges) => forward_loop(blocks, edges.length())
     None => None
@@ -2552,6 +2577,30 @@ pub fn emit(
       } else {
         None
       }
+      let private_loop = if cycle &&
+        combined is None &&
+        motion is None &&
+        search is None &&
+        compare is None &&
+        walk is None &&
+        invariant_records is Some(records) {
+        records.get(index)
+      } else {
+        None
+      }
+      // Skip the entire scalar loop on a hit. In particular the
+      // ordinary second trip may depend on its own saved pointers.
+      let depth = if private_loop is Some((plan, checks)) {
+        c.private_record(plan, block.steps.length(), repeat=true)
+        private_records += 1
+        private_checks_saved += checks - 1
+        dead_stores += plan.removed
+        forwarded_loads += plan.forwarded
+        reused_loads += plan.reused
+        depth + 1
+      } else {
+        depth
+      }
       let depth = if private_span is Some(span) {
         c.stack_span(span, block.steps.length())
         mixed_blocks += 1
@@ -3020,6 +3069,9 @@ pub fn emit(
       if walk is Some(body) && compare is None && search is None {
         pointer_loops += 1
         c.pointer_cycle(body, block.steps.length())
+      }
+      if private_loop is Some(_) {
+        c.op(0x0b)
       }
     } else {
       for i, step in block.steps {
