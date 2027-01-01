@@ -47,7 +47,7 @@ export function createPulmuCompiler(start, {
 } = {}) {
   if (maxWorkers !== Infinity && (!Number.isSafeInteger(maxWorkers) || maxWorkers < 1))
     throw RangeError("Invalid compiler worker limit");
-  const pool = new Set(), pending = new Map();
+  const pool = new Set(), pending = new Map(), saves = new Map();
   const queues = [new Set(), new Set(), new Set(), new Set()];
   const compiling = new Map();
   let serial = 0, running = 0, queued = 0, failed = false, canGrow = true;
@@ -82,7 +82,15 @@ export function createPulmuCompiler(start, {
     job.listeners.clear();
   }
 
+  function saved(slot, id) {
+    const write = saves.get(id);
+    if (write?.slot !== slot) return;
+    saves.delete(id);
+    write.resolve();
+  }
+
   function stop(slot) {
+    for (const [id,write] of saves) if (write.slot === slot) saved(slot,id);
     clearTimeout(slot.timeout);
     slot.worker.terminate?.();
     pool.delete(slot);
@@ -135,9 +143,16 @@ export function createPulmuCompiler(start, {
           if (awaitReady) pump();
           return;
         }
+        if (data.kind === "pulmuCacheSettled") return saved(slot,data.id);
         const request = pending.get(data.id);
         if (request?.slot !== slot) return;
         pending.delete(data.id);
+        if (data.cachePending) {
+          const write = {slot};
+          write.done = new Promise(resolve => { write.resolve = resolve; });
+          saves.set(data.id,write);
+          delete data.cachePending;
+        }
         request.receive(data);
       };
       return slot;
@@ -336,5 +351,17 @@ export function createPulmuCompiler(start, {
   // Overlap loading the first compiler with guest startup. Do not
   // fabricate a job or retry a failed worker on every new process.
   schedule.prepare = () => { if (!failed && !pool.size) spawn(); };
+  // Drain only writes announced with a completed compilation.
+  // Cache storage is optional. Never strand the owner on a stalled DB.
+  schedule.flush = (timeout = 2000) => {
+    if (!saves.size) return;
+    return new Promise(resolve => {
+      const timer = setTimeout(resolve,timeout);
+      Promise.all(Array.from(saves.values(),write => write.done)).then(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+  };
   return schedule;
 }

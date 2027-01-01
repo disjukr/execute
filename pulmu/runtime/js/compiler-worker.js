@@ -14,7 +14,13 @@ onmessage = async ({data}) => {
     const restored = data.disk && await restorePulmuPage(cache, pulmuBuild, data);
     if (restored) return postMessage({id: data.id, ...ack, ...restored});
     const result = optimize(data);
-    if (data.disk && result.wasm) void storePulmuPage(cache, pulmuBuild, data, result);
+    // Publish immediately. The broker only waits for outstanding
+    // cache writes when the last guest process exits.
+    if (data.disk && result.wasm) {
+      result.cachePending = true;
+      const saved = () => postMessage({kind:"pulmuCacheSettled",id:data.id});
+      storePulmuPage(cache, pulmuBuild, data, result).then(saved, saved);
+    }
     delete result.wasm;
     postMessage({id: data.id, ...ack, ...result});
   } catch (error) {
