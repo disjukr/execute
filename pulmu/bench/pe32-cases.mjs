@@ -232,6 +232,14 @@ export function* pe32Cases(module) {
   const store=" 0f1107 83c610 83c710 49 75 @l eb @again";
   yield record(module,"toInt4",lanes+"f30f5bc0"+store);
   yield record(module,"roundInt4",lanes+"660f5bc0"+store);
+  // All lanes are exactly representable, even with sticky PE clear.
+  yield record(module,"toFloat4","b8ffffff00 660f6ef0 0fc6f600 again: be00006000 bf00086000 "+
+    "b980000000 l: 0f1006 0f54c6 0f5bc0"+store);
+  // Alternate array and frame operands without holding any write
+  // stripes, then repeat with independent integer and x87 spills.
+  yield record(module,"stackReads","8945fc 8955f8 l: 0306 3345fc 035708 3355f8 01d0 49 75 @l");
+  yield record(module,"stackWrites","l: 8945fc 0306 894708 3355fc 8945f8 0317 49 75 @l");
+  yield record(module,"stackFReads","c7060000a03f c745f400000040 l: d906 d84df4 d95df8 0345f8 49 75 @l");
   // Pages 0x600 and 0x641 compete for the same tag. Both remain
   // resident in the private index. Alternate loads, stack or frame
   // transfers, then return to the first page.
