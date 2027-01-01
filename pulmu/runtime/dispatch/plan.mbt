@@ -455,6 +455,7 @@ fn Block::extra_work(self : Block) -> Int32 {
       | @tape.FWAIT
       | @tape.UPDATE32
       | @tape.FLD32
+      | @tape.FIST
       | @tape.FST32
       | @tape.FLD64
       | @tape.FST64

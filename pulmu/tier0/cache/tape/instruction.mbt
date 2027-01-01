@@ -192,7 +192,12 @@ pub const CONTROL_STORE = 59
 pub const FWAIT = 60
 
 ///|
-pub const COUNT = 61
+/// Integer destination width in bytes, pop and truncation in a.
+/// The last operand holds the largest positive destination.
+pub const FIST = 61
+
+///|
+pub const COUNT = 62
 
 ///|
 /// Low four bits are the arithmetic opcode. ST(0) is the first

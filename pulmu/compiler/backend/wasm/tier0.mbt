@@ -560,7 +560,12 @@ fn Code::t_action(c : Code, op : Int32, slow : Int32) -> Unit {
       } else {
         c.t_control(op, slow)
       }
-    @tape.FLD32 | @tape.FST32 | @tape.FLD64 | @tape.FST64 | @tape.FILD32 =>
+    @tape.FIST
+    | @tape.FLD32
+    | @tape.FST32
+    | @tape.FLD64
+    | @tape.FST64
+    | @tape.FILD32 =>
       if @ir.x87_observation() {
         c.with_index(0x0c, slow)
       } else {

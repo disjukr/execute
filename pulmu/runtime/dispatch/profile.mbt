@@ -116,6 +116,7 @@ fn Block::sample(b : Block) -> Unit {
       | @tape.UPDATE32
       | @tape.STORE
       | @tape.STORE_IMM
+      | @tape.FIST
       | @tape.FST32
       | @tape.FST64 => 33
       @tape.ALU | @tape.FIELD | @tape.CMOV | @tape.PRODUCT if mem => 32

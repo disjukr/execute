@@ -77,38 +77,42 @@ fn Code::t_fld(c : Code, op : Int32, slow : Int32) -> Unit {
 }
 
 ///|
-/// Round the truncated magnitude with all 64 significand bits.
-/// Keep PE and C1 private until the memory access succeeds.
-fn Code::t_fst_round(c : Code, wide : Bool, slow : Int32) -> Unit {
-  c.get(T_LEFT)
-  c.lit(if wide { 53UL } else { 24UL })
-  c.op(0x86)
+/// T_DATA holds the truncated magnitude or real encoding, T_RIGHT
+/// the sign and exponent. The aligned discarded bits are on the
+/// stack. Keep PE and C1 private until the memory access succeeds.
+fn Code::t_round_store(c : Code, slow : Int32, real : Bool?) -> Unit {
   c.tee(T_CARRY)
   c.raw(b"\x50\x45\x04\x40")
-  // A carry out of the largest normal exponent can overflow.
-  // Let the handler deliver unmasked precision exceptions as well.
-  c.get(T_KIND)
-  c.lit(if wide { 17406UL } else { 16510UL })
-  c.op(0x51)
   c.t_read(@ir.FCW)
   c.tee(T_SIGN)
-  c.raw(b"\x42\x20\x83\x50\x72")
+  c.raw(b"\x42\x20\x83\x50")
+  if real is Some(wide) {
+    // A carry out of the largest normal exponent can overflow.
+    c.get(T_KIND)
+    c.lit(if wide { 17406UL } else { 16510UL })
+    c.raw(b"\x51\x72")
+  }
   c.with_index(0x0d, slow + 1)
   c.get(T_TEMP)
   c.raw(b"\x42\x20\x84")
   c.set(T_TEMP)
   c.get(T_SIGN)
+  if real is None {
+    // FISTTP sets both RC bits locally and still reports precision.
+    c.t_word(8, 2UL)
+    c.lit(0x600UL)
+    c.raw(b"\x7e\x84")
+  }
   c.lit(0xc00UL)
   c.op(0x83)
   c.tee(T_SIGN)
   c.raw(b"\x50\x04\x7f")
-  // Nearest even. The aligned tail always has at least 24 low
-  // zero bits, so adding the retained low bit cannot overflow.
+  // The threshold is half minus one for an odd retained bit.
+  // An integer conversion can discard all 64 bits.
   c.get(T_CARRY)
-  c.get(T_DATA)
-  c.raw(b"\x42\x01\x83\x7c")
   c.lit(0x8000000000000000UL)
-  c.raw(b"\x56\x05")
+  c.get(T_DATA)
+  c.raw(b"\x42\x01\x83\x7d\x56\x05")
   // Toward -infinity for negatives, +infinity for positives.
   c.get(T_SIGN)
   c.lit(0x800UL)
@@ -127,17 +131,90 @@ fn Code::t_fst_round(c : Code, wide : Bool, slow : Int32) -> Unit {
 }
 
 ///|
+/// Convert a signed zero or normalized extended number directly to
+/// an integer. Keep the 64-bit magnitude until the final width check.
+fn Code::t_fist(c : Code, slow : Int32) -> Unit {
+  c.get(T_RIGHT)
+  c.lit(32767UL)
+  c.op(0x83)
+  c.tee(T_KIND)
+  c.get(T_LEFT)
+  c.raw(b"\x84\x50\x04\x40\x42\x00")
+  c.set(T_DATA)
+  c.op(0x05)
+  // Require the explicit integer bit and an exponent in 1..16446.
+  c.get(T_KIND)
+  c.raw(b"\x42\x01\x7d")
+  c.lit(16446UL)
+  c.op(0x5a)
+  c.get(T_LEFT)
+  c.raw(b"\x42\x00\x59\x72")
+  c.with_index(0x0d, slow + 1)
+  c.get(T_KIND)
+  c.lit(16383UL)
+  c.raw(b"\x54\x04\x7e")
+  // Below one, only the binade starting at 0.5 can reach a tie.
+  c.lit(0UL)
+  c.set(T_DATA)
+  c.get(T_LEFT)
+  c.lit(1UL)
+  c.get(T_KIND)
+  c.lit(16382UL)
+  c.raw(b"\x51\x1b\x05")
+  c.get(T_LEFT)
+  c.lit(16446UL)
+  c.get(T_KIND)
+  c.op(0x7d)
+  c.tee(T_KIND)
+  c.op(0x88)
+  c.set(T_DATA)
+  // When the shift is zero all 64 bits are already integral.
+  c.lit(0UL)
+  c.get(T_LEFT)
+  c.lit(0UL)
+  c.get(T_KIND)
+  c.raw(b"\x7d\x86")
+  c.get(T_KIND)
+  c.raw(b"\x50\x1b\x0b")
+  c.t_round_store(slow + 1, None)
+  // The negative limit has one additional unit of magnitude.
+  c.get(T_DATA)
+  c.t_operand(2)
+  c.get(T_RIGHT)
+  c.raw(b"\x42\x30\x86\x42\x3f\x87")
+  c.tee(T_SIGN)
+  c.raw(b"\x7d\x56")
+  c.with_index(0x0d, slow + 1)
+  c.get(T_DATA)
+  c.get(T_SIGN)
+  c.op(0x85)
+  c.get(T_SIGN)
+  c.op(0x7d)
+  c.set(T_DATA)
+  c.op(0x0b)
+}
+
+///|
 /// Check the entire significand and exponent before committing.
 /// No decision to retry is allowed after the memory store.
-fn Code::t_fst(c : Code, wide : Bool, slow : Int32) -> Unit {
+fn Code::t_fst(c : Code, op : Int32, slow : Int32) -> Unit {
   c.t_read(@ir.ST)
   c.set(T_LEFT)
   c.t_read(@ir.ST + 1)
   c.set(T_RIGHT)
-  c.fp_pack(T_LEFT, T_KIND, wide, slow, exact=false)
-  c.set(T_DATA)
-  c.t_fst_round(wide, slow)
-  c.t_access(true, slow, fixed=if wide { 8 } else { 4 }, direct64=wide)
+  if op == @tape.FIST {
+    c.t_fist(slow)
+    c.t_access(true, slow)
+  } else {
+    let wide = op == @tape.FST64
+    c.fp_pack(T_LEFT, T_KIND, wide, slow, exact=false)
+    c.set(T_DATA)
+    c.get(T_LEFT)
+    c.lit(if wide { 53UL } else { 24UL })
+    c.op(0x86)
+    c.t_round_store(slow, Some(wide))
+    c.t_access(true, slow, fixed=if wide { 8 } else { 4 }, direct64=wide)
+  }
   c.t_word(8, 1UL)
   c.raw(b"\xa7\x04\x40")
   c.t_x87_rotate(false)
@@ -226,7 +303,7 @@ fn Code::t_x87_memory(c : Code, op : Int32, slow : Int32) -> Unit {
   if load {
     c.t_fld(op, slow)
   } else {
-    c.t_fst(op == @tape.FST64, slow)
+    c.t_fst(op, slow)
   }
   c.save(@ir.FDP, T_ADDR)
   c.t_x87_commit()

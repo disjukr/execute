@@ -367,6 +367,27 @@ pub fn encode(
         0UL,
       )
     }
+    X87(Store(Real(a, fmt), pop, truncate), code) if pe32 &&
+      fmt is (@fp.I16 | @fp.I32 | @fp.I64) &&
+      prepared_address(a) => {
+      let width = match fmt {
+        @fp.I16 => 2
+        @fp.I32 => 4
+        _ => 8
+      }
+      (
+        @tape.encode(
+          @tape.FIST,
+          n,
+          a=pop.to_int() | (truncate.to_int() << 1),
+          mode=mode(a),
+          width~,
+          detail=code,
+        ),
+        bias(a, next),
+        (1UL << (8 * width - 1)) - 1UL,
+      )
+    }
     X87(Store(Real(a, fmt), pop, false), code) if pe32 &&
       fmt is (@fp.F32 | @fp.F64) &&
       prepared_address(a) =>

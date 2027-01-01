@@ -70,6 +70,12 @@ An inexact conversion at the largest exponent or with unmasked
 precision retries in the original handler. A failed memory access
 publishes neither the new flags nor a pop.
 
+FIST, FISTP and FISTTP use the same rounded magnitude for 16-, 32-
+and 64-bit integer destinations. FISTTP overrides the rounding mode
+locally. The tape checks the signed range after rounding, including
+the extra unit of magnitude at the negative endpoint. An overflow,
+empty cell or unsupported encoding retries before touching memory.
+
 [Arithmetic and comparisons](../compiler/backend/wasm/tier0_arithmetic.mbt)
 can read a resident binary32 or binary64 under a live lease or a
 stable generation. In 24-bit mode a binary64 operand may carry extra
