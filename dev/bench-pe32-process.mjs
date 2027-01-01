@@ -140,4 +140,16 @@ try {
 } finally {
   rmSync(work,{recursive:true,force:true});
 }
+// Compare the same numbered rounds across programs. A long-running
+// program contributes its full time to the total. Also report one
+// vote per program so a single large speedup cannot hide regressions.
+const totals=report.builds.map(({name},i)=>{
+  const ms=Array.from({length:rounds},(_,round)=>
+    report.cases.reduce((time,c)=>time+c.samples[i][round].executionMs,0));
+  return {name,ms,...summary(ms)};
+});
+report.aggregate={programs:report.cases.length,charged:report.cases.reduce((n,c)=>n+c.charged,0),
+  totals,ratio:summary(totals[1].ms.map((x,i)=>x/totals[0].ms[i])),
+  perProgram:summary(report.cases.map(c=>c.ratio.median))};
+console.log(JSON.stringify(report.aggregate,(key,v)=>key==="ms"?undefined:v));
 if(o.out)writeFileSync(o.out,JSON.stringify(report)+"\n");
