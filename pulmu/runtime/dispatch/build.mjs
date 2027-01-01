@@ -59,8 +59,12 @@ export function buildPulmuEngine({ inspect = false } = {}) {
       "chargeShort", "resetDispatch", "beginBody", "beginSamples", "beginWindow", "finishWindow"];
     if (!inspect) internal.push("inspect*", "operand*", "registerPage", "registerEntry",
       "targets", "releaseSlot", "resetTable", "linkBase", "refill", "account", "sampleEdge");
+    // The decoder, access helpers and Tier 0 opcode loop now share one
+    // module. Keep large single-caller handlers out of the dispatch loop
+    // while still allowing small guards and accessors to fold into it.
     runCommand(["wasm-opt", "linked.wasm", ...features, ...internal.map(n => "--remove-exports=" + n),
-      "--duplicate-import-elimination", "--remove-unused-module-elements", "-O3", "-o", "engine.wasm"], work);
+      "--duplicate-import-elimination", "--remove-unused-module-elements",
+      "--inline-max-combined-binary-size=8192", "-O3", "-o", "engine.wasm"], work);
     const bytes = readFileSync(join(work, "engine.wasm"));
     const module = new WebAssembly.Module(bytes);
     for (const entry of WebAssembly.Module.imports(module)) {

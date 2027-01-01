@@ -121,7 +121,10 @@ libraries for both instruction sets.
 decoder and planner to linear Wasm, generates the Tier 0 handlers, and
 assembles the dispatch, memory and instruction helpers. Binaryen links
 the components with `wasm-merge` and optimizes the result with
-`wasm-opt -O3`. The `execute.pulmu` section of `assets/process.wasm`
+`wasm-opt -O3`. The engine build sets Binaryen's combined inlining
+limit to 8192 bytes to keep large handler bodies out of the Tier 0
+loop. The limit applies when considering inlining, so the emitted
+loop can be larger. The `execute.pulmu` section of `assets/process.wasm`
 contains an import-free compiler. Its single `pulmu.execution` section
 holds the complete execution module for both AMD64 and i386.
 The server compiles that image once and sends it to the CPU workers.
