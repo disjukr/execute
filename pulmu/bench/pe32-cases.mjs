@@ -115,6 +115,11 @@ const programs={
   foperand:"c70300000000 c743040000e03f c7430800000000 c7430c000000c0 l: dd03 dc4b08 dc03 dc7308 dd5b10 49 75 @l",
   fdcmp:"c703182d4454 c74304fb210940 c7430800000000 c7430c000000c0 l: dd03 dc5308 dfe0 31c2 dc1b dfe0 31c2 49 75 @l",
   fmixed:"c703182d4454 c74304fb210940 l: d9e8 dc0b dd5b10 49 75 @l",
+  // Change rounding modes around arithmetic, wait for x87 exceptions
+  // and restore the saved controls. SSE uses independent masks.
+  fcontrol:"c7037f020000 l: d97b04 d92b 9b dd7b08 d96b04 49 75 @l",
+  mxcontrol:"c703803f0000 l: 0fae5b08 0fae13 0fae5308 49 75 @l",
+  fchange:"c7037f0f0000 c743080000c03f l: d97b04 d94308 d92b db5b10 d96b04 9b 49 75 @l",
   // FLD1, FLDZ, duplicate, change signs, exchange and drop three cells.
   fcells:"l: d9e8 d9ee d9c1 d9e0 d9c9 d9e1 ddd2 ddd9 ddd8 ddd8 dfe0 49 75 @l",
   // FLD / FST(P) retain logical stack order. Include exact signed
