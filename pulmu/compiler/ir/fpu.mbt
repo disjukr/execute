@@ -161,18 +161,14 @@ fn Step::fpu(
       }
       let room = s.st_empty(7)
       let full = s.bin(Eq, room, s.lit(0UL))
-      let (fault, status) = if arg is Stack(i) {
-        let missing = s.st_empty(i)
-        (
-          s.bin(Or, missing, full),
-          s.node(Select(missing, s.lit(0x41UL), status)),
-        )
+      let (fault, failure) = if arg is Stack(i) {
+        s.push_fault(s.st_empty(i), full)
       } else {
-        (full, status)
+        (full, s.lit(0x241UL))
       }
       // An unmasked denormal load still pushes the extended value.
       // Invalid operation (including stack overflow) prevents the push.
-      s.fp_status(s.node(Select(full, s.lit(0x241UL), status)), suppress=1)
+      s.fp_status(s.node(Select(fault, failure, status)), suppress=1)
       s.rotate_stack(-1)
       s.st_result(0, fault, lo, hi)
     }
@@ -187,8 +183,7 @@ fn Step::fpu(
       let (lo, hi, status) = s.fp_calculate(@fp.EXPONENT, x, x, @fp.EXT)
       let missing = s.st_empty(0)
       let full = s.bin(Eq, s.st_empty(7), s.lit(0UL))
-      let fault = s.bin(Or, missing, full)
-      let failure = s.node(Select(full, s.lit(0x241UL), s.lit(0x41UL)))
+      let (fault, failure) = s.push_fault(missing, full)
       s.fp_status(s.node(Select(fault, failure, status)))
       s.st_result(0, fault, lo, hi)
       s.rotate_stack(-1)
@@ -311,6 +306,16 @@ fn Step::fpu(
 }
 
 ///|
+/// A hole in the input wins over a busy push slot. Both signal IE
+/// and SF, but only a stack overflow sets C1.
+fn Step::push_fault(s : Step, missing : Int32, full : Int32) -> (Int32, Int32) {
+  (
+    s.bin(Or, missing, full),
+    s.node(Select(missing, s.lit(0x41UL), s.lit(0x241UL))),
+  )
+}
+
+///|
 /// C2 reports an argument outside the reduction interval. On this path
 /// even FSINCOS and FPTAN leave the complete stack unchanged.
 fn Step::trig(s : Step, kind : Int32, push : Bool) -> Unit {
@@ -322,8 +327,7 @@ fn Step::trig(s : Step, kind : Int32, push : Bool) -> Unit {
   } else {
     s.lit(0UL)
   }
-  let fault = s.bin(Or, missing, full)
-  let failure = s.node(Select(full, s.lit(0x241UL), s.lit(0x41UL)))
+  let (fault, failure) = s.push_fault(missing, full)
   let status = s.node(Select(fault, failure, status))
   s.put(FSW, s.bin(And, FSW, s.lit(0xfbffUL)))
   s.fp_status(status)
