@@ -725,10 +725,14 @@ Both synchronous and worker baselines require an active private
 mapping lease, an empty stack, 24-bit precision,
 nearest rounding, masked exceptions and sticky PE. Input bounds and
 exponent propagation rule out exceptional intermediate results. Before
-a backedge commits, all accesses must hit resident private pages and
-no earlier store may overlap a later read. Dword fields with equal
+a backedge commits, all accesses must hit resident private pages.
+Dword fields with equal
 register coefficients can share a translation when the complete
-interval fits in one page. A failed probe or the final
+interval fits in one page. A [shared planner](compiler/optimize/trip_memory.mbt)
+for these loops, guarded updates and call chains forwards a proven
+dword store to an exact reload, including the rounding of a binary32
+store. It checks possible aliases against translated physical ranges.
+A partial overlap, a failed probe or the final
 iteration resumes at the public loop header. The last committed trip
 supplies flags, x87 instruction and operand pointers, popped images
 and the exact transfer count.
@@ -1154,7 +1158,7 @@ example, a stream reader might copy one byte, advance a cursor and add
 to a checksum. The loop can translate invariant fields before entering
 but still reads their values on every trip. The first branch must
 select the update block before any of its guest data is read.
-If a later read overlaps a pending store in physical memory, or if a
+If a later read has an unresolved overlap with a pending store, or a
 probe fails, the public header executes the uncommitted trip in order.
 Only a completed backedge writes the bytes, debits the budget and
 contributes to transfer counts. Both exit paths retain their original

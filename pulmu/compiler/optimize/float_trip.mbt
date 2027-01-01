@@ -39,8 +39,6 @@ pub(all) struct TripFloats {
   inputs : FixedArray[Bool]
   limits : (UInt64, UInt64)
   images : UInt64
-  probes : Map[Int32, TripProbe]
-  hazards : Map[Int32, Array[@ir.Store]]
 }
 
 ///|
@@ -179,14 +177,7 @@ pub fn float_trip32(
     []
   }
   let updates = trip_updates(step, repeat, -1)
-  let probes = trip_probes(step, updates)
-  let floats = Some({
-    inputs,
-    limits: trip_range.input_limits(),
-    images,
-    probes,
-    hazards: trip_hazards(step, probes),
-  })
+  let floats = Some({ inputs, limits: trip_range.input_limits(), images, })
   Some({
     step,
     segments: mask,
@@ -205,96 +196,4 @@ pub fn float_trip32(
     votes: [],
     floats,
   })
-}
-
-///|
-/// A dword probe can cover neighbours with the same affine address
-/// modulo 2^32. The anchor's entire interval must fit on one page.
-/// Keep a separate SSA pointer for each original point in store order.
-pub(all) struct TripProbe {
-  anchor : Int32
-  delta : Int32
-  low : Int32
-  high : Int32
-}
-
-///|
-fn trip_probes(s : @ir.Step, updates : TripUpdates) -> Map[Int32, TripProbe] {
-  let forms : Array[Linear?] = Array::makei(@ir.SLOTS, i => {
-    if i < 8 {
-      Some({ row: Row::register(i), narrow: false, masked: false, })
-    } else {
-      None
-    }
-  })
-  let groups : Array[(Int32, Row)] = []
-  let probes : Map[Int32, TripProbe] = Map([])
-  for i, node in s.nodes {
-    let id = i + @ir.SLOTS
-    forms.push(linear_node(node, forms, s.nodes))
-    guard node is Check(addr, 4, false, _) && forms[addr] is Some(form) else {
-      continue
-    }
-    let row = form.row
-    let mut shared = false
-    for (p, base) in groups {
-      let delta = (row.bias - base.bias).to_int()
-      if delta >= -128 &&
-        delta <= 128 &&
-        updates.fixed[id] == updates.fixed[p] &&
-        base.same(row, 0xffffffffUL) {
-        let old = probes[p]
-        probes[p] = {
-          ..old,
-          low: old.low.min(delta),
-          high: old.high.max(delta + 4),
-        }
-        probes[id] = { anchor: p, delta, low: 0, high: 0, }
-        shared = true
-        break
-      }
-    }
-    if !shared {
-      groups.push((id, row))
-      probes[id] = { anchor: id, delta: 0, low: 0, high: 4, }
-    }
-  }
-  probes
-}
-
-///|
-/// Consecutive stores in the same checked interval can share one
-/// collision check. Preserve their SSA order for later loads and
-/// for the actual writes. Distinct virtual pages may still alias.
-fn trip_hazards(
-  s : @ir.Step,
-  probes : Map[Int32, TripProbe],
-) -> Map[Int32, Array[@ir.Store]] {
-  let hazards : Map[Int32, Array[@ir.Store]] = Map([])
-  for node in s.nodes {
-    guard node is Load(ptr, _, _) else { continue }
-    let prior : Array[@ir.Store] = []
-    for w in s.stores {
-      if w.address >= ptr {
-        break
-      }
-      if probes.get(w.address) is Some(write) {
-        if probes.get(ptr) is Some(read) &&
-          read.anchor == write.anchor &&
-          (write.delta + 4 <= read.delta || read.delta + 4 <= write.delta) {
-          continue
-        }
-        if prior.last() is Some(last) &&
-          probes.get(last.address) is Some(base) &&
-          write.anchor == base.anchor &&
-          write.delta == base.delta + last.bytes {
-          prior[prior.length() - 1] = { ..last, bytes: last.bytes + 4, }
-          continue
-        }
-      }
-      prior.push(w)
-    }
-    hazards[ptr] = prior
-  }
-  hazards
 }

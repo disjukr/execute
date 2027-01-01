@@ -27,26 +27,21 @@ pub(all) struct TripUpdates {
   // A self loop has no early exit and uses -1 for this position.
   first : Int32
   fixed : FixedArray[Bool]
+  probes : Map[Int32, TripProbe]
+  reads : Map[Int32, WordRead]
 }
 
 ///|
 fn trip_updates(s : @ir.Step, keep : Int32, first : Int32) -> TripUpdates {
-  let fixed = FixedArray::make(@ir.SLOTS + s.nodes.length(), false)
-  for i in 0..<8 {
-    fixed[i] = true
-  }
-  for (slot, _) in s.writes {
-    fixed[slot] = false
-  }
-  for i, node in s.nodes {
-    if node is Load(_, _, _) {
-      continue
+  let fixed = trip_constants(s)
+  let probes = trip_probes(s, fixed)
+  let reads = Map([])
+  for node in s.nodes {
+    if node is Load(ptr, _, _) {
+      reads[ptr] = word_read(s, ptr, probes)
     }
-    let mut pinned = true
-    node.each_input(id => if !fixed[id] { pinned = false })
-    fixed[@ir.SLOTS + i] = pinned
   }
-  { keep, first, fixed, }
+  { keep, first, fixed, probes, reads, }
 }
 
 ///|

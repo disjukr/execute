@@ -51,11 +51,11 @@ test "PE32 x87 probes cover signed field offsets and only disjoint reads skip ha
       Bytes::make(1, offset.to_byte()) +
       b"\xd8\x4b\x08\xd9\x5f\x10"
     let plan = float_test_loop(first + second + last).unwrap()
-    let fp = plan.floats.unwrap()
+    let mem = plan.updates.unwrap()
     let mut loads = 0
     for node in plan.step.nodes {
       if node is Load(ptr, 0, 4) {
-        let probe = fp.probes[ptr]
+        let probe = mem.probes[ptr]
         if loads == 0 {
           assert_eq(probe.low, -12)
           assert_eq(probe.high, 4)
@@ -64,18 +64,50 @@ test "PE32 x87 probes cover signed field offsets and only disjoint reads skip ha
           assert_eq(probe.anchor, plan.step.stores[0].address)
           assert_eq(probe.delta, offset)
           if offset == 8 {
-            assert_true(fp.hazards[ptr].is_empty())
+            assert_true(mem.reads[ptr].hazards.is_empty())
           } else {
-            assert_true(fp.hazards[ptr] is [{ bytes: 4, .. }])
-            assert_eq(fp.hazards[ptr][0].address, plan.step.stores[1].address)
+            assert_true(mem.reads[ptr].hazards is [{ bytes: 4, .. }])
+            assert_eq(
+              mem.reads[ptr].hazards[0].address,
+              plan.step.stores[1].address,
+            )
           }
         }
         if loads == 5 {
-          assert_true(fp.hazards[ptr] is [{ bytes: 8, .. }])
+          assert_true(mem.reads[ptr].hazards is [{ bytes: 8, .. }])
         }
         loads += 1
       }
     }
     assert_eq(loads, 6)
+  }
+}
+
+///|
+test "PE32 floating trips forward a proven word and guard partial aliases" {
+  let first = b"\xd9\x03\xd8\x4b\x04\xd9\x1f"
+  for d in [0, 1] {
+    let second = b"\xd9\x47" +
+      Bytes::make(1, d.to_byte()) +
+      b"\xd8\x4b\x08\xd9\x5f\x04"
+    let plan = float_test_loop(first + second).unwrap()
+    let mem = plan.updates.unwrap()
+    let mut loads = 0
+    for node in plan.step.nodes {
+      if node is Load(ptr, 0, 4) {
+        if loads == 2 {
+          let read = mem.reads[ptr]
+          if d == 0 {
+            assert_eq(read.forwarded, Some(plan.step.stores[0].value))
+            assert_true(read.hazards.is_empty())
+          } else {
+            assert_true(read.forwarded is None)
+            assert_true(read.hazards is [{ bytes: 4, .. }])
+          }
+        }
+        loads += 1
+      }
+    }
+    assert_eq(loads, 4)
   }
 }

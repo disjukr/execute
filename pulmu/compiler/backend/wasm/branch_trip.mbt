@@ -132,6 +132,14 @@ fn Code::branch_trip(
     pin(plan.repeat)
     if plan.updates is Some(u) {
       pin(u.keep)
+      for _, read in u.reads {
+        if read.forwarded is Some(value) {
+          pin(value)
+        }
+        for store in read.select {
+          pin(store.value)
+        }
+      }
     }
     pin(plan.debit)
     for (_, id) in plan.votes {
@@ -149,7 +157,7 @@ fn Code::branch_trip(
   // Move invariant translation probes ahead of the loop, preserving
   // the original order of guest reads. A miss before the loop falls
   // through to the public header with the entire budget intact.
-  let probes = plan.floats.map(fp => fp.probes)
+  let probes = plan.updates.map(u => u.probes)
   fn emit(preheader : Bool) -> Unit {
     for i, node in step.nodes {
       let id = @ir.SLOTS + i
@@ -169,22 +177,13 @@ fn Code::branch_trip(
       match node {
         Literal(_) | CodeAddress(_) => continue
         Check(addr, width, _, _) => c.trip_pointer(id, addr, width, probes)
-        Load(pointer, _, width) => {
-          if plan.floats is Some(fp) {
-            for store in fp.hazards[pointer] {
-              c.guard_prior_store(store, pointer, width)
-            }
-          } else if plan.updates is Some(_) {
-            for store in step.stores {
-              if store.address >= pointer {
-                break
-              }
-              c.guard_prior_store(store, pointer, width)
-            }
+        Load(pointer, _, width) =>
+          if plan.updates is Some(u) {
+            c.word_read(u.reads[pointer], pointer, width)
+          } else {
+            c.value(pointer)
+            c.mem(loop_load(width), 0, 0)
           }
-          c.value(pointer)
-          c.mem(loop_load(width), 0, 0)
-        }
         _ => {
           if c.save_word(i) {
             continue

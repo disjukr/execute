@@ -12,14 +12,6 @@ pub(all) struct WordExit {
 }
 
 ///|
-pub(all) struct WordRead {
-  // The last proven overwrite, then the remaining potential aliases.
-  forwarded : Int32?
-  hazards : Array[@ir.Store]
-  select : Array[@ir.Store]
-}
-
-///|
 pub(all) struct WordPath {
   step : @ir.Step
   count : Int32
@@ -139,66 +131,6 @@ fn WordBuilder::transfer(g : WordBuilder, target : Int32) -> Int32? {
 }
 
 ///|
-/// Only a shared translation proves a virtual relationship. Compare
-/// physical byte ranges for every other possible overlap, including
-/// two different mappings of the same backing page.
-fn word_read(
-  s : @ir.Step,
-  ptr : Int32,
-  probes : Map[Int32, TripProbe],
-) -> WordRead {
-  let hazards : Array[@ir.Store] = []
-  let select = []
-  let mut forwarded = None
-  let read = probes.get(ptr)
-  for w in s.stores {
-    if w.address >= ptr {
-      break
-    }
-    if probes.get(w.address) is Some(write) {
-      if read is Some(r) && r.anchor == write.anchor {
-        if r.delta == write.delta {
-          forwarded = Some(w.value)
-          hazards.clear()
-          select.clear()
-          continue
-        }
-        if r.delta + 4 <= write.delta || write.delta + 4 <= r.delta {
-          continue
-        }
-      }
-      // All these stores fit in one checked interval. Its bounding
-      // range can include gaps, at worst causing an extra fallback.
-      let mut merged = false
-      for k, prev in hazards {
-        if probes.get(prev.address) is Some(p) && p.anchor == write.anchor {
-          let low = write.delta.min(p.delta)
-          let high = (write.delta + 4).max(p.delta + prev.bytes)
-          let address = if low == write.delta {
-            w.address
-          } else {
-            prev.address
-          }
-          hazards[k] = { ..prev, address, bytes: high - low, }
-          merged = true
-          break
-        }
-      }
-      if merged {
-        continue
-      }
-    } else if read is Some(_) && w.bytes == 4 {
-      // A callee can publish its result through an argument pointing
-      // into its caller's frame. Select these writes in program order.
-      select.push(w)
-      continue
-    }
-    hazards.push(w)
-  }
-  { forwarded, hazards, select, }
-}
-
-///|
 /// Use the original instructions, independently of any facts inferred
 /// for an interior label. The next block is reached only after its
 /// predecessor has proved the actual destination.
@@ -309,8 +241,8 @@ fn word_path32(
     })
     exits[roots[start].0] = { pc, retired, stores, writes, }
   }
-  let updates = trip_updates(step, -1, -1)
-  let probes = trip_probes(step, updates)
+  let fixed = trip_constants(step)
+  let probes = trip_probes(step, fixed)
   let reads : Map[Int32, WordRead] = Map([])
   let mut cost = 0
   for node in step.nodes {
@@ -322,15 +254,7 @@ fn word_path32(
     }
     reads[ptr] = read
   }
-  Some({
-    step,
-    count,
-    last: last.pc,
-    exits,
-    probes,
-    reads,
-    fixed: updates.fixed,
-  })
+  Some({ step, count, last: last.pc, exits, probes, reads, fixed, })
 }
 
 ///|
