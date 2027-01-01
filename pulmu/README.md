@@ -720,9 +720,11 @@ for the affected segments. A miss uses the complete segmented addresses
 and checks both pages of each crossing in the original order.
 
 Dense PE32 self loops can keep popped images in fixed locals across
-batched stores. Every stage must own the cells it touches, and each
-block must return to the incoming stack height. Interrupting a trip
-reconstructs the physical registers and tags relative to the actual TOP.
+batched stores. The loop must own every cell it writes or pops and
+restore the incoming stack height at each block boundary. A read of
+a caller operand still checks its physical tag. Each public label can
+start with a different caller stack. Interrupting a trip reconstructs
+the physical registers and tags relative to the actual TOP.
 
 The [PE32 self-loop planner](compiler/optimize/float_trip.mbt) can
 combine integer index updates and x87 products and sums on this layout.
@@ -969,8 +971,17 @@ A Tier 1 job with automatic promotion can include a
 `pulmu:advice` section for up to 128 blocks. Its optional `p(i32) -> i64`
 reader reports completed transfers in the same order. The low word is
 the visit count. For a conditional branch with two literal successors,
-the high word is visits plus taken branches. Other blocks leave it zero.
-A loop that summarizes multiple trips counts the committed trips.
+the high word is visits plus taken branches. A PE32 conditional can
+select the displacement first and relocate only the chosen target,
+including a wrap at 4 GiB. The local link can reuse the comparison
+that recorded this vote. A loop that summarizes multiple trips counts
+the committed trips and adjusts its last vote for the actual exit.
+
+When return profiling is enabled, a zero advice word immediately after
+a profiled RET row reserves a second counter for a candidate return PC.
+The high word of the row holds the surviving vote margin after pairs
+of different addresses cancel. A tie supplies no target. Other rows
+without a conditional or return vote leave their high word zero.
 The instance owns the counters. The CPU reads them on promotion and
 when joining two separately promoted regions.
 Tier 1-only launches omit both the reader and the counters.
@@ -1248,6 +1259,20 @@ all register and flag results. A failed lane check restarts the current
 iteration in instruction order, so earlier stores in that iteration
 still precede a fault.
 
+Scalar SSE arithmetic and conversions can join these private PE32
+loops when rounding is to nearest and the precision exception is
+already sticky and masked. A loop converting only signed dwords to
+floating point can also prove exactness per input between −2²⁴ and
+2²⁴ inclusive. Out-of-range inputs resume through the checked path.
+
+The [scalar emitter](compiler/backend/wasm/float.mbt) also checks the
+range before using a trapping Wasm conversion from a single or double
+to a signed dword. Truncation ignores the rounding direction. The
+rounded path checks for nearest mode. A conversion back to the source
+format detects inexact results when the precision flag matters.
+Subnormals, exceptional values and uncertain endpoints use the full
+evaluator, including the invalid conversion result and exception flags.
+
 A prologue may supply the pointers to a long unrolled copy. If the
 whole block fails the proof, the [planner](compiler/optimize/loop_body.mbt)
 tries one section of at least eight checked fragments that saves at
@@ -1284,8 +1309,12 @@ the stripe before lookup.
 When a loop reads and writes one array using the same base register,
 index register and scale, it can reuse the general translation bank
 across blocks. Each access still checks its page tag and permissions.
-Different indexed streams and loops with stack stores keep the usual
-fallback when a register-specific bank is unavailable.
+PE32 code can also keep separate banks for a stack and independent
+record streams in ordinary blocks and two-page repairs. To select
+a bank the compiler looks through the 32-bit offset mask and the
+segment-base addition. The actual probe uses the complete linear
+address and separate read and write tags. A bank collision costs
+another translation.
 
 A multi-block loop that reads and writes fields of one unchanged
 record can bind its translation once per invocation. The whole range
