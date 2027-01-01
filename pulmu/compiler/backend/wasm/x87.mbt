@@ -63,6 +63,30 @@ fn dense_x87(block : @cfg.Block) -> Bool {
 }
 
 ///|
+/// Only a size heuristic for reserving the lease imports. The final
+/// expression still needs a full plan and live page proofs at entry.
+fn many_float_stores(b : @cfg.Block) -> Bool {
+  guard b.steps.length() >= 6 else { return false }
+  let mut stores = 0
+  let mut count = 0
+  for step in b.steps {
+    if step.x87 is Some((op, _)) {
+      count += 1
+      if op is Store(Real(_, @fp.F32), _, _) {
+        stores += 1
+      }
+      if count >= 6 && stores >= 3 {
+        return true
+      }
+    } else {
+      count = 0
+      stores = 0
+    }
+  }
+  false
+}
+
+///|
 /// Only a unique earlier predecessor can supply this label's state.
 /// Joins, independently reachable labels and loop headers start fresh.
 fn float_predecessors(

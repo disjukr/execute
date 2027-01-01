@@ -705,6 +705,11 @@ point after each store. The direct arm can reuse a stored word when no
 partial write or potentially aliased base intervenes. A narrower input
 bound is still checked. The compiler reports the number of these
 windows and reloads as `orderedX87Windows` and `forwardedX87Loads`.
+A short PE32 baseline can reserve the lease for a run of six or
+more consecutive x87 operations with at least three binary32 stores.
+The shared compiler keeps its batching policy for self loops. The
+synchronous path checks the same lease and falls back to its existing
+per-operand translations whenever the group cannot be proved.
 
 Dense PE32 self loops can keep popped images in fixed locals across
 batched stores. Every stage must own the cells it touches, and each

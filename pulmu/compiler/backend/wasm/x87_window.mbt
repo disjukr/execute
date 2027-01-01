@@ -22,13 +22,22 @@ fn Code::fp_window(
   double : Bool,
 ) -> FloatWindow? {
   guard c.low_index() &&
-    (c.outline || !c.short_access) &&
+    (c.outline || !c.short_access || !c.shared) &&
     !c.batch &&
     c.aliases is None &&
     !@ir.x87_observation() &&
     plan.values.length() >= 4 else {
     return None
   }
+  // The synchronous adapter has no per-operand index shortcut here.
+  // It can use only the complete arm with the original slow accesses.
+  let staged = c.short_access &&
+    !double &&
+    plan.stages.length() >= 3 &&
+    plan.stages.all(s => {
+      s.exit is (Write(_, @fp.F32, _) | Finish | Test(_, _, _))
+    })
+  guard c.outline || !c.short_access || staged else { return None }
   // A base may name the same physical bytes as another one. This
   // proves access rights only. Never move a read across a write.
   let ranges : Array[(Int32, Int32, Int32)] = []
@@ -139,14 +148,6 @@ fn Code::fp_window(
   for (pc, g, d) in operands {
     offsets[pc] = (pointer + g, d - ranges[g].1)
   }
-  // Split only long single-precision groups with two or more
-  // intermediate stores. Keep small and wide expressions compact.
-  let staged = c.outline &&
-    !double &&
-    plan.stages.length() >= 3 &&
-    plan.stages.all(s => {
-      s.exit is (Write(_, @fp.F32, _) | Finish | Test(_, _, _))
-    })
   Some({ first: pointer, offsets, saved_reads, staged, })
 }
 

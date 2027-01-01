@@ -1238,6 +1238,25 @@ pub fn emit(
   let across = paged &&
     image is Some(source) &&
     (traced || blocks.any(b => b.pc - source.base >= 4096UL))
+  // A short x87 function can amortize the lease even in a small
+  // module. Preserve stripe batching for shared self loops and
+  // leave wide shared modules to their ordinary policy.
+  let private_float = pe32 &&
+    !optimize &&
+    !traced &&
+    !mapped &&
+    outline &&
+    short_access &&
+    parameters == 0 &&
+    series is None &&
+    call_group is None &&
+    (versioned || !shared) &&
+    !@ir.x87_observation() &&
+    (
+      !shared ||
+      (blocks.length() < 4 && !blocks.any(b => b.successors.contains(b.pc)))
+    ) &&
+    blocks.any(b => many_float_stores(b))
   // Keep a wide baseline compact. The process adapter already has
   // the current tags and the exclusive-reader fast path. Narrow loops
   // and the optimized tiers can still keep their private banks.
@@ -1249,7 +1268,7 @@ pub fn emit(
     shared &&
     parameters == 0 &&
     series is None &&
-    blocks.length() >= 4 &&
+    (blocks.length() >= 4 || private_float) &&
     // A multi-page join often enters through a call and leaves through
     // an indirect return. The private mapping lease survives both edges.
     (pe32 || (!across && weights is Some(_))) &&
@@ -1414,7 +1433,8 @@ pub fn emit(
       None => Ordinary
     },
     epoch_global~,
-    leased=call_group is Some(_) ||
+    leased=private_float ||
+      call_group is Some(_) ||
       leaf is Some(_) ||
       (
         shared &&
