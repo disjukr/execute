@@ -204,7 +204,7 @@ pub fn private_body32(block : @cfg.Block) -> (LoopBody, Int32, Bool)? {
   }
   guard candidate is Some(walk) &&
     !walk.partial &&
-    form_body(block, walk, false, false) is Some(body) else {
+    form_body(block, walk, false, false, private32=true) is Some(body) else {
     return None
   }
   // Each private trip loads its inputs anew and commits every store
@@ -330,6 +330,7 @@ fn form_body(
   walk : ArrayWalk,
   fields : Bool,
   carry : Bool,
+  private32~ : Bool = false,
 ) -> LoopBody? {
   guard region_graph([{ ..block, root: true, }], [walk.parts], []) is Some(g) else {
     return None
@@ -417,6 +418,12 @@ fn form_body(
           }
           zero
         }
+        Float4(_, _, _, _, _, _) | Float4Half(_, _) if private32 =>
+          v.add(map_inputs(node, input))
+        // checked_float4 accepts only exact or inexact normal results
+        // and exact zeros. The private guard masks precision, so every
+        // possible unmasked exception already goes to the slow path.
+        TrapIf(_, 19) if private32 => zero
         TrapIf(cond, 19) => {
           guard input(cond) == zero else { return None }
           zero
@@ -438,7 +445,9 @@ fn form_body(
     }
     for (slot, from) in s.writes {
       let value = input(from)
-      guard slot != @ir.MXCSR || value == @ir.MXCSR else { return None }
+      guard private32 || slot != @ir.MXCSR || value == @ir.MXCSR else {
+        return None
+      }
       ids[part.after.slots[slot]] = value
     }
     effects = part.after.slots[@ir.SLOTS]

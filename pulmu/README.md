@@ -1226,6 +1226,15 @@ to another span, even converging or overlapping source and destination
 ranges can continue to the next page or budget limit. A reload that
 would pass a possibly aliased store still requires physical separation.
 
+A private loop can combine MOVUPS, shuffles and packed integer work
+with register ADDPS, SUBPS, MULPS and DIVPS. It tests round-to-nearest
+and the precision mask once per run. Each operation checks all four
+lanes before any stores commit and updates the sticky precision bit
+even if the destination is overwritten. Completed iterations retain
+all register and flag results. A failed lane check restarts the current
+iteration in instruction order, so earlier stores in that iteration
+still precede a fault.
+
 A prologue may supply the pointers to a long unrolled copy. If the
 whole block fails the proof, the [planner](compiler/optimize/loop_body.mbt)
 tries one section of at least eight checked fragments that saves at

@@ -260,6 +260,28 @@ fn Code::float_chain(
 }
 
 ///|
+/// Return the newly set precision bit after a successful range check.
+fn Code::precision4(
+  self : Code,
+  op : Int32,
+  a : Int32,
+  ah : Int32,
+  b : Int32,
+  bh : Int32,
+  ctrl : Int32,
+) -> Unit {
+  self.value(ctrl)
+  self.raw(b"\x42\x20\x83\x50\x04\x7e")
+  self.inexact_float4(
+    op,
+    () => self.vector(a, ah),
+    () => self.vector(b, bh),
+    VECTOR,
+  )
+  self.raw(b"\xad\x42\x05\x86\x05\x42\x00\x0b")
+}
+
+///|
 /// Compute all lanes with standard SIMD when x86 round-to-nearest-even
 /// agrees and precision is masked. Results at or below
 /// the smallest normal, infinities and NaNs go through the full evaluator.
@@ -287,10 +309,8 @@ fn Code::float4(
     VECTOR,
   )
   self.raw(b"\x45\x04\x40")
-  self.value(ctrl)
-  self.raw(b"\x42\x20\x83\x50\x04\x7e")
-  self.inexact_float4(op, () => self.vector(a, ah), () => self.vector(b, bh), VECTOR)
-  self.raw(b"\xad\x42\x05\x86\x05\x42\x00\x0b\x0c\x02\x0b\x0b")
+  self.precision4(op, a, ah, b, bh, ctrl)
+  self.raw(b"\x0c\x02\x0b\x0b")
   // Recover all four values and their exception bits with the same
   // scalar helper as ADDSS etc. No XMM half has been committed yet.
   self.fp = true

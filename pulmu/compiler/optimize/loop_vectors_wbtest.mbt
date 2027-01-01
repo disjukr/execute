@@ -78,6 +78,23 @@ test "PE32 packed walks reject misaligned recurrences and incompatible offsets" 
 }
 
 ///|
+test "PE32 packed arithmetic keeps the status dependency inside a repeating walk" {
+  // MOVUPS, ADDPS, MULPS, MOVUPS followed by a counted latch.
+  let prefix = b"\x0f\x10\x06\x0f\x58\xc1"
+  let tail = b"\x0f\x11\x07\x83\xc6\x10\x83\xc7\x10\x49\x75\xeb"
+  let code = prefix + b"\x0f\x59\xc2" + tail
+  let (plan, _, _) = private_body32(ssa_block(0UL, code, [0UL, 21UL])).unwrap()
+  assert_eq(plan.nodes.filter(n => n is Float4(_, _, _, _, _, _)).length(), 2)
+  assert_true(plan.writes.any(p => p.0 == @ir.MXCSR))
+  // A memory operand, LDMXCSR and SQRTPS each need their
+  // own exception or control semantics.
+  for op in [b"\x0f\x59\x16", b"\x0f\xae\x16", b"\x0f\x51\xc2"] {
+    let block = ssa_block(0UL, prefix + op + tail, [0UL, 21UL])
+    assert_true(private_body32(block) is None)
+  }
+}
+
+///|
 test "PE32 private walks distinguish reloads after a store to another span" {
   let latch = b"\x83\xc6\x04\x83\xc7\x04\x49\x75\xf1"
   fn ordered(ops : Bytes) -> Bool {

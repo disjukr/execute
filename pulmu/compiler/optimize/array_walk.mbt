@@ -180,6 +180,9 @@ fn walk_spans(
       return None
     }
     for (reg, id) in s.writes {
+      if private32 && reg == @ir.MXCSR && s.binary_float4() is None {
+        return None
+      }
       if reg < @ir.PC {
         changes[reg] = if changes[reg] is None {
           Some((k, id))
@@ -198,9 +201,13 @@ fn walk_spans(
         }
         Load(_, _, _) => ()
         n if private32 && packed_integer(n) => ()
+        Float4(_, _, _, _, _, _) | Float4Half(_, _) | TrapIf(_, 19) if private32 &&
+          !once &&
+          !per_trip &&
+          s.binary_float4() is Some(_) => ()
         // The numeric evaluator operates on bits and MXCSR only.
         // A lane trap still exits at the original in-order instruction.
-        // The PE32 integer path has no speculative floating-point exit.
+        // PE32 only accepts the register operations validated above.
         FloatEval(_, _, _, _, _, _)
         | FloatMeta(_)
         | FloatBinary(_, _, _, _)

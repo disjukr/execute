@@ -39,6 +39,10 @@ fn loop_homes(
     }
   }
   for i = end - 1; i >= 0; i = i - 1 {
+    // A dead XMM result can still raise an exception.
+    if last[i] < 0 && plan.nodes[i] is Float4(_, _, _, _, _, _) {
+      last[i] = i
+    }
     if last[i] >= 0 &&
       !(vectors is Some(v) && v.outputs.contains(i + @ir.SLOTS)) {
       plan.nodes[i].each_input(id => retain(id, i))
@@ -444,6 +448,16 @@ fn Code::loop_body(
   } else {
     @ir.SLOTS + n + 1
   }
+  let packed = private32 && plan.nodes.any(n => n is Float4(_, _, _, _, _, _))
+  // The walk cannot write control bits. Test rounding and the
+  // precision mask once, then retain the sticky bits per operation.
+  if packed {
+    c.value(@ir.MXCSR)
+    c.lit(0x7000UL)
+    c.op(0x83)
+    c.lit(0x1000UL)
+    c.raw(b"\x52\x0d\x00")
+  }
   let window = if private32 || (snapshot is Some(_) && (flags & 8) != 0) {
     c.loop_window(plan, scratch)
   } else {
@@ -475,7 +489,7 @@ fn Code::loop_body(
     separate=private32 && tiled,
   )
   let repeat = if private32 && tiled {
-    Some(walk_carry(plan, homes, pc))
+    Some(walk_carry(plan, homes, pc, complete=packed))
   } else {
     None
   }
@@ -542,6 +556,17 @@ fn Code::loop_body(
           }
         }
         c.mem(loop_load(width), 0, offset)
+      }
+      Float4(op, a, ah, b, bh, ctrl) => {
+        c.checked_float4(
+          op,
+          () => c.vector(a, ah),
+          () => c.vector(b, bh),
+          a == b && ah == bh,
+          VECTOR,
+        )
+        c.with_index(0x0d, tiled.to_int())
+        c.precision4(op, a, ah, b, bh, ctrl)
       }
       FloatEval(code, a, _, _, _, _) => {
         c.value(a)

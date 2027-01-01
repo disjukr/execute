@@ -17,8 +17,11 @@ fn walk_carry(
   plan : @optimize.LoopBody,
   homes : FixedArray[Int32],
   pc : UInt64,
+  complete~ : Bool,
 ) -> WalkCarry {
-  let early = FixedArray::make(@ir.SLOTS + plan.nodes.length(), false)
+  // A later packed trip can fail its lane checks. Make every
+  // preceding trip visible before starting the next one.
+  let early = FixedArray::make(@ir.SLOTS + plan.nodes.length(), complete)
   let read = FixedArray::make(@ir.SLOTS, false)
   fn need(id : Int32) {
     if id < @ir.SLOTS {
@@ -63,7 +66,11 @@ fn walk_carry(
     need(store.value)
     early[store.value] = true
   }
-  let carry = plan.writes.filter(pair => pair.0 != @ir.PC && read[pair.0])
+  let carry = if complete {
+    plan.writes
+  } else {
+    plan.writes.filter(pair => pair.0 != @ir.PC && read[pair.0])
+  }
   for (_, id) in carry {
     early[id] = true
   }
@@ -83,6 +90,7 @@ fn walk_vector(n : @ir.Node) -> Bool {
   | Narrow(_, _, _, _)
   | Swizzle(_, _, _)
   | PackedShift(_, _, _, _)
+  | Float4Half(_, false)
   | Load(_, _, 8))
 }
 
@@ -142,6 +150,14 @@ fn Code::walk_pair(
   guard target < c.vector_ids.length() else { return false }
   let id = i + @ir.SLOTS
   let high = plan.nodes[i + 1]
+  if low is Float4Half(source, false) &&
+    high is Float4Half(second, true) &&
+    source + 1 == id &&
+    source == second {
+    c.get(VECTOR)
+    c.vector_results(i, target~)
+    return true
+  }
   if low is Load(_, _, 8) {
     guard high is Load(_, _, 8) &&
       plan.reads[id] is Field(a, d) &&
