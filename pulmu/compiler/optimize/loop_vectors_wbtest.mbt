@@ -1,6 +1,38 @@
 // SPDX-License-Identifier: MIT
 
 ///|
+test "private PE32 copies validate every vector projection and alignment" {
+  let two = b"\x0f\x10\x06\x0f\x11\x07\x0f\x28\x46\x10\x0f\x29\x47\x10"
+  let word = b"\x8b\x46\x20\x89\x47\x20"
+  let (body, saved, ordered) = private_body32(ssa_block(0UL, two + word, [])).unwrap()
+  assert_eq(saved, 4)
+  assert_false(ordered)
+  assert_eq(body.aligned.length(), 2)
+  assert_eq(body.stores.length(), 5)
+  // Different aligned displacements on a single base cannot both
+  // satisfy the guest alignment requirement.
+  let other = b"\x0f\x28\x46\x28"
+  assert_true(private_body32(ssa_block(0UL, two + other, [])) is None)
+}
+
+///|
+test "private PE32 transfers include all 64 operands and their call frame" {
+  let mut code = b"\x56"
+  for _ in 0..<32 {
+    code = code + b"\x8b\x06\x89\x07"
+  }
+  let ret = b"\x5e\xc3"
+  let (body, saved, _) = private_body32(ssa_block(0UL, code + ret, [])).unwrap()
+  assert_eq(body.count, 67)
+  assert_eq(body.spans.length(), 3)
+  assert_eq(saved, 64)
+  for _ in 0..<7 {
+    code = code + b"\x8b\x06\x89\x07"
+  }
+  assert_true(private_body32(ssa_block(0UL, code + ret, [])) is None)
+}
+
+///|
 /// Each aligned operand must stay aligned on every preflighted trip.
 /// A relative displacement is measured from the start of its span.
 test "PE32 packed walks reject misaligned recurrences and incompatible offsets" {

@@ -159,16 +159,14 @@ fn walk_spans(
   once~ : Bool = false,
   per_trip~ : Bool = false,
 ) -> ArrayWalk? {
-  // A PE32 loop can traverse separate static arrays with one cursor.
-  // Split distant displacements into separate page probes. Keep the
-  // compact limits on one-shot blocks and existing pointer walks.
-  let displaced = private32 && !once
+  // Private PE32 probes also work for non-repeating copies. Distant
+  // fields need separate spans, even for the same base register.
   // Even a single advancing operand can reuse its translation across
   // the full page. A value-dependent cursor needs multiple fields to
   // pay for probing again at the next header.
-  guard steps.length() >= (if displaced { 3 } else { 4 }) &&
-    steps.length() <= (if partial { 192 } else if displaced { 80 } else { 20 }) &&
-    (once || private32 || steps.any(s => !s.stores.is_empty())) else {
+  guard steps.length() >= (if private32 && !once { 3 } else { 4 }) &&
+    steps.length() <= (if partial { 192 } else if private32 { 80 } else { 20 }) &&
+    (private32 || steps.any(s => !s.stores.is_empty())) else {
     return None
   }
   let changes : FixedArray[(Int32, Int32)?] = FixedArray::make(@ir.PC, None)
@@ -177,7 +175,7 @@ fn walk_spans(
     guard !s.barrier &&
       s.x87 is None &&
       s.event is None &&
-      s.stores.length() <= (if displaced { 2 } else { 1 }) &&
+      s.stores.length() <= (if private32 { 2 } else { 1 }) &&
       (!s.branches || k == steps.length() - 1) else {
       return None
     }
@@ -193,13 +191,13 @@ fn walk_spans(
     for n in s.nodes {
       match n {
         Check(_, size, aligned, _) => {
-          if private32 && aligned && !(displaced && size == 16) {
+          if private32 && aligned && size != 16 {
             return None
           }
           checks += 1
         }
         Load(_, _, _) => ()
-        n if displaced && packed_integer(n) => ()
+        n if private32 && packed_integer(n) => ()
         // The numeric evaluator operates on bits and MXCSR only.
         // A lane trap still exits at the original in-order instruction.
         // The PE32 integer path has no speculative floating-point exit.
@@ -215,15 +213,15 @@ fn walk_spans(
       }
     }
   }
-  // A one-shot PE32 record often includes the helper's prologue
-  // and return stack. Extra fields can share the same three spans.
-  let minimum = if per_trip { 2 } else if displaced { 1 } else { 3 }
+  // A one-shot transfer can have many more fields than a loop.
+  // Its translations are used once, so it must save probes locally.
+  let minimum = if per_trip { 2 } else if private32 && !once { 1 } else { 3 }
   let maximum = if partial {
     48
-  } else if displaced {
-    16
   } else if once {
-    12
+    steps.length()
+  } else if private32 {
+    16
   } else {
     8
   }
@@ -268,7 +266,7 @@ fn walk_spans(
       guard node is Check(a, width, aligned, write) else {
         // Only a load from this exact check may consume its pointer.
         // A high half must belong to the same immediately preceding check.
-        if displaced &&
+        if private32 &&
           node is Load(ptr, offset, 8) &&
           offset is (0 | 8) &&
           ptr >= @ir.SLOTS &&
@@ -288,7 +286,7 @@ fn walk_spans(
         continue
       }
       guard !checked &&
-        ((!aligned && width is (1 | 2 | 4 | 8)) || (displaced && width == 16)) &&
+        ((!aligned && width is (1 | 2 | 4 | 8)) || (private32 && width == 16)) &&
         write == !s.stores.is_empty() else {
         return None
       }
@@ -327,9 +325,25 @@ fn walk_spans(
         }
         // No address may depend on data loaded during this trip.
         // A zero stride forces a new set of probes at every back edge.
-        array_field(steps, changes, 0, trip, addr, once=true, displaced~)
+        array_field(
+          steps,
+          changes,
+          0,
+          trip,
+          addr,
+          once=true,
+          displaced=private32,
+        )
       } else {
-        array_field(steps, changes, part.start, s, a, once~, displaced~)
+        array_field(
+          steps,
+          changes,
+          part.start,
+          s,
+          a,
+          once~,
+          displaced=private32,
+        )
       }
       guard proof is Some((terms, narrow, d, advance)) else {
         // A varying index can depend on an earlier load or a store
@@ -351,7 +365,7 @@ fn walk_spans(
         if span.narrow == narrow &&
           span.terms == terms &&
           (
-            !displaced ||
+            !private32 ||
             span.high.max(d + width).to_int64() - span.low.min(d).to_int64() <=
             4096L
           ) {
@@ -360,7 +374,7 @@ fn walk_spans(
         }
       }
       if at < 0 {
-        guard spans.length() < (if displaced { 5 } else { 3 }) else {
+        guard spans.length() < (if private32 { 5 } else { 3 }) else {
           return None
         }
         at = spans.length()
