@@ -1205,15 +1205,25 @@ memory, charges the budget and records every transfer in order. A loop
 can reuse invariant translations while reloading mutable data. The
 `directCallChains` compile metric counts the selected chains per module.
 
-A straight PE32 block can cover up to twelve checked operands on
-two or three independently translated records, including its return
-stack. This applies to both synchronous and shared Tier 1 code and to
-two-page repairs. Each span has to fit on one page. The fast path checks
-the active lease, segment assumptions and fuel before its first write.
-If a load could move above a write to another span, their translated
-byte ranges must be disjoint. A failed guard keeps the original block
-and its short-budget behavior. The compiler reports selected blocks as
-`privateSpanBlocks` and the avoided checks in `privateChecksSaved`.
+A straight PE32 block can group scalar and packed integer work over
+two to five independently translated spans, including the return stack.
+The [address analysis](compiler/optimize/array_walk.mbt) admits up to 80
+instructions in synchronous and shared Tier 1 code, or 20 in two-page
+repairs. Each span must fit on one page. A 16-byte transfer needs two
+matching halves and any required alignment must hold at every use.
+The fast path checks the lease, segment assumptions and fuel before
+committing. If a load could move above a write to a different span,
+their physical byte ranges must be disjoint. A failed guard preserves
+the original block and its short-budget behavior.
+
+A prologue may supply the pointers to a long unrolled copy. If the
+whole block fails the proof, the [planner](compiler/optimize/loop_body.mbt)
+tries one section of at least eight checked fragments that saves at
+least four probes. It uses the original instructions to prove the
+section again with its new inputs. A miss resumes at the first fragment
+in the section, preserving the completed prologue. `privateRecords`
+counts selected sections and whole records, `privateSpanBlocks` counts
+whole multi-span blocks, and `privateChecksSaved` includes both.
 
 A wide PE32 baseline can bind one range of dword fields to a stack or
 object register that no label in the body writes. The compiler requires
