@@ -207,6 +207,44 @@ fn Code::t_condition(c : Code, shift~ : Int32 = 8) -> Unit {
 }
 
 ///|
+const T_LEASE_TAGS = 0
+
+///|
+const T_LOW_PAGES = 1
+
+///|
+/// Only a live mapping lease can replace a single memory operation.
+/// A miss falls through to the adapter with the original operands.
+fn Code::t_dword(c : Code, write : Bool) -> Unit {
+  c.raw(b"\x02\x40")
+  c.with_index(0x23, T_LEASE_TAGS)
+  c.raw(b"\x45\x0d\x00")
+  c.with_index(0x23, T_LOW_PAGES)
+  c.raw(b"\x50\x0d\x00")
+  c.get(T_ADDR)
+  c.lit(0xffffffff00000fffUL)
+  c.op(0x83)
+  c.lit(4092UL)
+  c.raw(b"\x56\x0d\x00")
+  // Both exits overwrite STOP with the result of this operation.
+  c.low_frame(T_LOW_PAGES, STOP, 0, address=T_ADDR)
+  c.get(T_ADDR)
+  c.lit(4095UL)
+  c.raw(b"\x83\x7c")
+  if write {
+    c.get(T_DATA)
+    c.mem(0x3e, 0, 0)
+    c.lit(0UL)
+  } else {
+    c.mem(0x35, 0, 0)
+  }
+  c.set(T_DATA)
+  c.lit(0UL)
+  c.set(STOP)
+  c.raw(b"\x0c\x01\x0b")
+}
+
+///|
 /// The single-access helpers validate the entire operand before any
 /// write. On a split the general step restarts at the same guest PC.
 fn Code::t_access(
@@ -216,6 +254,10 @@ fn Code::t_access(
   fixed~ : Int32 = 0,
 ) -> Unit {
   fn call(index : Int32) -> Unit {
+    if index == 2 {
+      c.raw(b"\x02\x40")
+      c.t_dword(write)
+    }
     c.get(FRAME)
     c.get(T_ADDR)
     if write {
@@ -226,6 +268,9 @@ fn Code::t_access(
     c.with_index(0x10, T_MOVE + (if write { 4 } else { 0 }) + index)
     c.set(STOP)
     c.set(T_DATA)
+    if index == 2 {
+      c.op(0x0b)
+    }
   }
   if fixed != 0 {
     call(if fixed == 4 { 2 } else { 3 })

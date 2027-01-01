@@ -32,11 +32,20 @@ accumulator moves use the decoded address width. A memory PUSH or CALL
 reads its source using the old ESP, which matters when it aliases the
 destination. CALL checks the target before changing the stack.
 
+A single dword transfer can use the private page index directly when
+the CPU still owns the exclusive mapping lease. The loop checks the
+lease, all high address bits and the last byte on every operation.
+A service call can revoke the lease at any time between operations.
+Other accesses use the regular memory adapter. Full tracing disables
+the shortcut so that it can observe every access.
+
 Two operations amortize memory checks while keeping instruction boundaries.
 
 * [Consecutive transfers](prepare/batch.mbt) can move up to 16 adjacent
   dwords between one ordinary cached page and the general registers.
   The loop checks the remaining budget before calling the adapter.
+  A private page index hit works even when data and stack addresses
+  compete for the same translation tag.
   On shared mappings the adapter stages loads and verifies the
   generation before publishing, or holds the stripe during the transfer.
   A changed address base, a segment change, or an explicit PUSH ESP or

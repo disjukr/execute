@@ -102,6 +102,19 @@ fn Code::low_frame(
 }
 
 ///|
+/// The caller already proved that the last byte fits the same page.
+fn Code::private_low_frame(c : Code, scratch : Int32) -> Unit {
+  c.with_index(0x23, LOW_PAGES)
+  c.raw(b"\x50\x0d\x00")
+  c.with_index(0x23, MOVE_EXCLUSIVE)
+  c.raw(b"\x45\x0d\x00")
+  c.get(1)
+  c.lit(0xffffffffUL)
+  c.raw(b"\x56\x0d\x00")
+  c.low_frame(LOW_PAGES, scratch, 0)
+}
+
+///|
 /// Frame-relative tags can certify access on either side of 4 GiB.
 /// Check the high bits before deriving an offset into the optional
 /// low page index. Four bytes per frame give (address >> 10) & -4.
@@ -367,14 +380,7 @@ fn move_access(
     // The split guard above has already checked the last byte. The
     // index is optional and must never truncate a high segment base.
     c.raw(b"\x02\x40")
-    c.with_index(0x23, LOW_PAGES)
-    c.raw(b"\x50\x0d\x00")
-    c.with_index(0x23, MOVE_EXCLUSIVE)
-    c.raw(b"\x45\x0d\x00")
-    c.get(1)
-    c.lit(0xffffffffUL)
-    c.raw(b"\x56\x0d\x00")
-    c.low_frame(LOW_PAGES, 3, 0)
+    c.private_low_frame(3)
     c.get(1)
     c.lit(4095UL)
     c.raw(b"\x83\x7c")

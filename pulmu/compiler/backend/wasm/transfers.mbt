@@ -42,7 +42,23 @@ fn register_transfer(cache_offset : Int32) -> Code {
     c.raw(b"\x83\x7c")
     c.lit(4096UL)
     c.raw(b"\x56\x0d\x00")
-    c.cached_frame(cache_offset, 5, Some(if load { 1 } else { 2 }))
+    if narrow {
+      // The page index is a proof of a private, writable frame. A
+      // preceding scalar hit may have skipped populating the tags.
+      c.raw(b"\x02\x7e\x02\x40")
+      c.raw(b"\x23\x00\x41\x01\x71\x0d\x00")
+      c.private_low_frame(5)
+      c.raw(b"\x0c\x01\x0b")
+    }
+    c.cached_frame(
+      cache_offset,
+      5,
+      Some(if load { 1 } else { 2 }),
+      depth=narrow.to_int(),
+    )
+    if narrow {
+      c.op(0x0b)
+    }
     c.tee(6)
     // A flagged translation could require executable code invalidation.
     c.lit(4095UL)
