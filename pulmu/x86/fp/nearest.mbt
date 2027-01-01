@@ -23,6 +23,17 @@ fn normal_or_zero64(magnitude : UInt64) -> Bool {
 }
 
 ///|
+fn binary64_op(op : Int32, x : Double, y : Double) -> Double {
+  match op {
+    ADD => x + y
+    SUB => x - y
+    MUL => x * y
+    DIV => x / y
+    _ => x.sqrt()
+  }
+}
+
+///|
 /// The all-ones NaN is an unambiguous slow-path marker. For division
 /// and square root, test the inverse multiplication for both equality
 /// and exactness. A rounded product can equal the input even when the
@@ -40,13 +51,7 @@ fn nearest64(
   }
   let x = a.reinterpret_as_double()
   let y = b.reinterpret_as_double()
-  let z = match op {
-    ADD => x + y
-    SUB => x - y
-    MUL => x * y
-    DIV => x / y
-    _ => x.sqrt()
-  }
+  let z = binary64_op(op, x, y)
   let word = z.reinterpret_as_uint64()
   let az = word & 0x7fffffffffffffffUL
   if az >= 0x7ff0000000000000UL || az <= 0x0010000000000000UL {

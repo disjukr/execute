@@ -103,6 +103,41 @@ fn x87_single(op : Int32, a : Int32, b : Int32) -> UInt64 {
 }
 
 ///|
+/// PC=24 with an operand wider than binary32. Every representable
+/// answer *and* every midpoint in this range has at least 28 trailing
+/// zero bits in binary64. A nearest result strictly between them
+/// cannot cross either boundary. It is necessarily inexact, and its
+/// position relative to the binary32 answer gives the direction.
+fn x87_mixed(op : Int32, a : UInt64, b : UInt64) -> UInt64 {
+  let d = binary64_op(op, a.reinterpret_as_double(), b.reinterpret_as_double())
+  if (d.reinterpret_as_uint64() & 0xfffffffUL) == 0UL {
+    return 0xffffffffffffffffUL
+  }
+  let z = @float.Float::from_double(d)
+  let bits = z.reinterpret_as_uint().to_uint64()
+  let mag = bits & 0x7fffffffUL
+  if mag <= 0x00800000UL || mag >= 0x7f800000UL {
+    return 0xffffffffffffffffUL
+  }
+  let flags = if z.to_double().abs() > d.abs() {
+    INEXACT | INCREMENT
+  } else {
+    INEXACT
+  }
+  bits | (flags.to_uint64() << 32)
+}
+
+///|
+fn single_result(packed : UInt64, route : Int32) -> X87Result {
+  let exp = (packed >> 23) & 255UL
+  let high = ((packed >> 16) & 0x8000UL) | (packed >> 32 << 16)
+  if exp == 0UL {
+    return X87Result::new(0UL, high, route)
+  }
+  return X87Result::new(TOP | (packed << 40), high | (exp + 16256UL), route)
+}
+
+///|
 fn x87_binary(
   desc : Int32,
   x : UInt64,
@@ -119,15 +154,26 @@ fn x87_binary(
     if a != -1 && b != -1 {
       let packed = x87_single(op, a, b)
       if packed != 0xffffffffffffffffUL {
-        let exp = (packed >> 23) & 255UL
-        let high = ((packed >> 16) & 0x8000UL) | (packed >> 32 << 16)
-        if exp == 0UL {
-          return X87Result::new(0UL, high, 6)
-        }
-        return X87Result::new(TOP | (packed << 40), high | (exp + 16256UL), 6)
+        return single_result(packed, 6)
       }
       route = 8
     } else {
+      let ax = double_input((desc >> 5) & 7, x, xh)
+      let ay = if op == SQRT {
+        ax
+      } else {
+        double_input((desc >> 8) & 7, y, yh)
+      }
+      if ax != 0xffffffffffffffffUL &&
+        ay != 0xffffffffffffffffUL &&
+        ((desc >> 11) & 7) == EXT {
+        let packed = x87_mixed(op, ax, ay)
+        if packed != 0xffffffffffffffffUL {
+          // Trace 14 distinguishes the mixed-input proof from a
+          // calculation with two exact binary32 inputs (trace 6).
+          return single_result(packed, 14)
+        }
+      }
       route = 7
     }
   }
