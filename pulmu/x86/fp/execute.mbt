@@ -102,6 +102,17 @@ fn compare(x : Value, y : Value, quiet : Bool) -> Int32 {
 }
 
 ///|
+fn basic_arithmetic(op : Int32, f : Format, a : Value, b : Value) -> Evaluated {
+  match op {
+    ADD => add(f, a, b)
+    SUB => add(f, a, { ..b, neg: !b.neg, })
+    MUL => multiply(f, a, b)
+    DIV => divide(f, a, b)
+    _ => root(f, a)
+  }
+}
+
+///|
 fn operation(
   op : Int32,
   f : Format,
@@ -121,11 +132,7 @@ fn operation(
     )
   }
   match op {
-    ADD => add(f, a, b)
-    SUB => add(f, a, { ..b, neg: !b.neg, })
-    MUL => multiply(f, a, b)
-    DIV => divide(f, a, b)
-    SQRT => root(f, a)
+    ADD | SUB | MUL | DIV | SQRT => basic_arithmetic(op, f, a, b)
     LOG | LOG1P => log_product({ ..f, precision: 64, }, a, b, op == LOG1P)
     EXP2M1 => exp2m1({ ..f, precision: 64, }, a)
     REM | REM_NEAREST => remainder(a, b, op == REM_NEAREST)

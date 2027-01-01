@@ -131,6 +131,25 @@ fn x87_binary(
       route = 7
     }
   }
+  // Two normal ST registers have no source exceptions or NaNs.
+  // Use the full exponent range and the usual rounding path without
+  // decoding a general memory format or converting the destination.
+  if desc == op && x >= TOP && y >= TOP {
+    let e = xh.to_int() & 32767
+    let f = yh.to_int() & 32767
+    if e > 0 && e < 32767 && f > 0 && f < 32767 {
+      let a : Value = { neg: (xh & 32768UL) != 0UL, exp: e - 16383, sig: x, }
+      let b : Value = { neg: (yh & 32768UL) != 0UL, exp: f - 16383, sig: y, }
+      let { value, flags, } = basic_arithmetic(
+        op,
+        format(EXT, control.to_int(), false),
+        a,
+        b,
+      )
+      let { lo, hi, } = extended(value)
+      return X87Result::new(lo, hi | (flags.to_uint64() << 16), route)
+    }
+  }
   let { lo, hi, } = precise(desc, x, xh, y, yh, control)
   { lo, hi, route, }
 }
