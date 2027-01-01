@@ -4124,7 +4124,12 @@ pub fn emit(
     },
     trip_counter=(!pe32 && (loop_bodies & 2) != 0 && !bodies.is_empty()) ||
       (float_functions == 2 && leaf is Some(_)) ||
-      (!optimize && count_passes && region_order is Some(_) && shortcut is Some(_)),
+      (
+        !optimize &&
+        count_passes &&
+        region_order is Some(_) &&
+        shortcut is Some(_)
+      ),
     route=if entry_layout &&
       loop_edges is Some(edges) &&
       region_order is Some(roots) {

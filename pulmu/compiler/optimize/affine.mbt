@@ -274,7 +274,7 @@ fn share_header_read(step : @ir.Step) -> @ir.Step? {
   let redundant = Map([])
   for i, n in step.nodes {
     match n {
-      Check(_, _, _, false) => {
+      Check(_, _, _, false) =>
         if first < 0 {
           first = i
         } else if step.nodes[first] == n {
@@ -282,7 +282,6 @@ fn share_header_read(step : @ir.Step) -> @ir.Step? {
         } else {
           return None
         }
-      }
       Load(_, offset, width) => {
         if first < 0 {
           return None

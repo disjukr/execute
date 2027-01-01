@@ -11,13 +11,8 @@ fn Code::integer_path(
   epoch : UInt64?,
 ) -> Unit {
   let s = path.step
-  let checked = !path.guards.is_empty() ||
-    s.nodes.any(n => n is TrapIf(_, 18))
-  let cycle = if path.repeats && !checked {
-    @optimize.cycle(s)
-  } else {
-    None
-  }
+  let checked = !path.guards.is_empty() || s.nodes.any(n => n is TrapIf(_, 18))
+  let cycle = if path.repeats && !checked { @optimize.cycle(s) } else { None }
   // Unconditional loops may keep only their loop-carried values live.
   // When a guard could fail on the next trip, commit the entire state.
   let repeat = path.repeats && cycle is None

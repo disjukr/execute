@@ -258,9 +258,18 @@ pub fn Step::single_update(self : Step) -> Bool {
       continue
     }
     match n {
-      Literal(_) | Parameter(_) | CodeAddress(_) | Bin(_, _, _) | Bit(_, _) |
-      Select(_, _, _) | SignExtend(_, _) | EvenParity(_) | Auxiliary(_, _, _) |
-      Overflow(_, _, _, _, _) | Carry(_, _, _, _) | Borrow(_, _, _) => ()
+      Literal(_)
+      | Parameter(_)
+      | CodeAddress(_)
+      | Bin(_, _, _)
+      | Bit(_, _)
+      | Select(_, _, _)
+      | SignExtend(_, _)
+      | EvenParity(_)
+      | Auxiliary(_, _, _)
+      | Overflow(_, _, _, _, _)
+      | Carry(_, _, _, _)
+      | Borrow(_, _, _) => ()
       _ => return false
     }
   }

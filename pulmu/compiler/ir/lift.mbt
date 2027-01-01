@@ -143,7 +143,13 @@ fn lift_into(
   }
   let branches = event is Some(_) ||
     ins.op
-    is (Ud2 | Jump(_) | JumpIf(_, _) | CountBranch(_, _) | Indirect(_, _) | Call(_) | Ret(_)) ||
+    is (Ud2
+    | Jump(_)
+    | JumpIf(_, _)
+    | CountBranch(_, _)
+    | Indirect(_, _)
+    | Call(_)
+    | Ret(_)) ||
     (ins.op is StringOp(_, _, _, rep) && rep != 0)
   let s : Step = {
     nodes: buffer.nodes,
@@ -346,9 +352,15 @@ fn lift_into(
       // The other path commits ZF and PC without a store or lock.
       let old = s.read(dst, 16)
       let requested = s.trim(s.read(src, 16), 2)
-      let unchanged = s.bin(Eq, s.bin(Lt, s.trim(old, 2), requested), s.lit(0UL))
+      let unchanged = s.bin(
+        Eq,
+        s.bin(Lt, s.trim(old, 2), requested),
+        s.lit(0UL),
+      )
       ignore(
-        s.node(CommitIf(unchanged, [(PC, s.code_address(next)), (ZF, s.lit(0UL))])),
+        s.node(
+          CommitIf(unchanged, [(PC, s.code_address(next)), (ZF, s.lit(0UL))]),
+        ),
       )
       let value = s.bin(Or, s.bin(And, old, s.lit(0xfffcUL)), requested)
       s.write(dst, value, 16)

@@ -10,11 +10,7 @@ fn Step::byte_flags(s : Step, al : Int32) -> Unit {
 ///|
 /// DAA/DAS use the unadjusted AL and incoming CF for the high
 /// correction. A borrow from the low subtraction can also set CF.
-fn Step::decimal_adjust(
-  s : Step,
-  ascii : Bool,
-  subtract : Bool,
-) -> Unit {
+fn Step::decimal_adjust(s : Step, ascii : Bool, subtract : Bool) -> Unit {
   let al = s.trim(0, 8)
   let low = s.bin(Or, AF, s.bin(Lt, s.lit(9UL), s.trim(al, 4)))
   let zero = s.lit(0UL)
