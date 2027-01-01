@@ -230,6 +230,101 @@ pub fn private_body32(block : @cfg.Block) -> (LoopBody, Int32, Bool)? {
 }
 
 ///|
+/// Estimate the inputs to the first address in a fragment. A store
+/// can also read its data register before the check. Only the address
+/// terms affect where to cut. The full proof uses the original steps.
+fn section_bases(s : @ir.Step) -> Int32? {
+  if s.branches {
+    return None
+  }
+  for n in s.nodes {
+    if n is Check(a, _, _, _) {
+      guard range_form(s, a) is Some(form) else { return None }
+      let mut mask = 0
+      for reg, scale in form.row.terms {
+        if scale != 0UL {
+          mask = mask | (1 << reg)
+        }
+      }
+      return Some(mask)
+    }
+  }
+  None
+}
+
+///|
+pub(all) struct PrivateSection {
+  parts : Array[Fragment]
+  first : Int32
+  last : Int32
+  plan : LoopBody
+  saved : Int32
+  ordered : Bool
+}
+
+///|
+/// A prologue can load the source or destination pointer of a long
+/// unrolled copy. Cut at a fragment boundary after its definition.
+/// Only try the largest candidate, and keep the exact scalar fragments
+/// for both sides of the section and any failed page or alias check.
+pub fn private_section32(block : @cfg.Block) -> PrivateSection? {
+  guard block.steps.length() >= 9 && block.steps.length() <= 80 else {
+    return None
+  }
+  let mut checks = 0
+  for s in block.steps {
+    guard !s.barrier &&
+      s.x87 is None &&
+      s.event is None &&
+      !(s.writes is [(@ir.FIP, _), ..]) else {
+      return None
+    }
+    if s.nodes.any(n => n is Check(_, _, _, _)) {
+      checks += 1
+    }
+  }
+  guard checks >= 8 else { return None }
+  let parts = baseline(block.steps)
+  let mut first = 0
+  let mut limit = 0
+  let mut end = parts.length()
+  let mut needed = 0
+  for i = parts.length() - 1; i >= 0; i = i - 1 {
+    let s = parts[i].step
+    guard section_bases(s) is Some(bases) else {
+      end = i
+      needed = 0
+      continue
+    }
+    if s.writes.any(w => w.0 < @ir.PC && (needed & (1 << w.0)) != 0) {
+      end = i + 1
+      needed = 0
+    }
+    needed = needed | bases
+    if end - i > limit - first {
+      first = i
+      limit = end
+    }
+  }
+  guard limit - first >= 8 else { return None }
+  let lo = parts[first].start
+  let last = limit - 1
+  let hi = parts[last].end
+  guard lo > 0 || hi < block.steps.length() else { return None }
+  let steps = block.steps[lo:hi].to_owned()
+  let section : @cfg.Block = {
+    pc: steps[0].pc,
+    root: true,
+    steps,
+    successors: [],
+  }
+  guard private_body32(section) is Some((plan, saved, ordered)) && saved >= 4 else {
+    return None
+  }
+  Some({ parts, first, last, plan, saved, ordered, })
+}
+
+///|
 fn form_body(
   block : @cfg.Block,
   walk : ArrayWalk,

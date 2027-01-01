@@ -33,6 +33,30 @@ test "private PE32 transfers include all 64 operands and their call frame" {
 }
 
 ///|
+test "PE32 records keep complete transfer fragments after the pointer load" {
+  // Reload ESI. Changes to the data registers EAX and EDX do not
+  // invalidate the addresses of the remaining fields.
+  let head = b"\x8b\x75\x00"
+  let fields = b"\x8b\x06\x89\x07\x8b\x56\x04\x89\x57\x04"
+  let row = fields +
+    b"\x0f\x10\x46\x08\x0f\x11\x47\x08" +
+    b"\x8b\x46\x18\x89\x47\x18"
+  let tail = b"\x8b\x55\x10\x83\xc2\x01\xeb\x00"
+  let program = ssa_block(0UL, head + row + tail, [])
+  assert_true(private_body32(program) is None)
+  let region = private_section32(program).unwrap()
+  assert_eq(region.parts[region.first].start, 1)
+  assert_eq(region.parts[region.last].end, 9)
+  assert_eq(region.plan.count, 8)
+  assert_eq(region.saved, 6)
+  assert_false(region.ordered)
+  // Neither half can justify an independent section after another
+  // source reload in the middle.
+  let split = head + fields + head + fields + tail
+  assert_true(private_section32(ssa_block(0UL, split, [])) is None)
+}
+
+///|
 /// Each aligned operand must stay aligned on every preflighted trip.
 /// A relative displacement is measured from the start of its span.
 test "PE32 packed walks reject misaligned recurrences and incompatible offsets" {

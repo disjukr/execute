@@ -1940,6 +1940,9 @@ pub fn emit(
   // Whole PE32 blocks may have fewer labels than a compact baseline.
   // Reserve lease imports only after proving a complete trip. Separate
   // the multi-base one-shot blocks from the repeating bodies.
+  // Select partial copies here as well. Even a small module with
+  // no other candidate needs the lease imports before numbering globals.
+  let sections = Map([])
   let private_spans : Map[Int32, Bool] = Map([])
   let mut private_checks_saved = 0
   let private_segments = Map([])
@@ -1992,6 +1995,13 @@ pub fn emit(
         if mask != 0 {
           private_segments[i] = mask
         }
+        c.leased = true
+      } else if !repeats &&
+        !split_repair &&
+        plans is None &&
+        call_group is None &&
+        @optimize.private_section32(b) is Some(section) {
+        sections[i] = section
         c.leased = true
       }
     }
@@ -2400,11 +2410,13 @@ pub fn emit(
     }
     // A two-block loop can also reuse a translation. In particular
     // the next string comparison can reuse the preceding cursor load.
+    // Outside such loops a synchronous transfer can also check the
+    // private index for the pointer load that precedes its probes.
     c.outline = compact_moves ||
       (
         outline &&
         short_access &&
-        versioned &&
+        (versioned || sections.contains(index)) &&
         !cycle &&
         (separate || banks is None) &&
         !block.successors.any(pc => {
@@ -2819,7 +2831,9 @@ pub fn emit(
       if activation is Some(f) && index == f.sender {
         c.open_inline_frame(f)
       }
-      let parts = if plans is Some(flow) {
+      let parts = if sections.get(index) is Some(section) {
+        section.parts
+      } else if plans is Some(flow) {
         flow[index].parts
       } else if float_parts is Some(cached) && cached.get(index) is Some(body) {
         body
@@ -2958,7 +2972,16 @@ pub fn emit(
       // No branch profile is needed to prove a straight-line fragment.
       // Use only whole, already budgeted fragments in ordinary PE32
       // baselines. A profiled retry keeps its existing stripe protocol.
+      let section = if !cycle &&
+        combined is None &&
+        compare is None &&
+        search is None {
+        sections.get(index)
+      } else {
+        None
+      }
       let record = if body is None &&
+        section is None &&
         !optimize &&
         !traced &&
         !mapped &&
@@ -3079,7 +3102,8 @@ pub fn emit(
       } else {
         enclosing_stack
       }
-      let prefixes = if pe32 &&
+      let prefixes = if section is None &&
+        pe32 &&
         short_access &&
         !optimize &&
         !traced &&
@@ -3111,9 +3135,27 @@ pub fn emit(
         }
         // A successful probe skips exactly the original fragments. On
         // failure, their usual fault PCs, lock and budget rules apply.
-        let depth = if record is Some(group) &&
+        let depth = if section is Some(group) &&
           i >= group.first &&
           i <= group.last {
+          if i == group.first {
+            let plan = group.plan
+            let _ = c.loop_body(
+              plan,
+              0,
+              fragment.step.pc,
+              None,
+              private32=true,
+              ordered=group.ordered,
+            )
+            private_records += 1
+            private_checks_saved += group.saved
+            forwarded_loads += plan.forwarded
+            reused_loads += plan.reused
+            dead_stores += plan.eliminated
+          }
+          depth + 1
+        } else if record is Some(group) && i >= group.first && i <= group.last {
           if i == group.first {
             let count = parts[group.last].end - fragment.start
             if !optimize {
@@ -3244,6 +3286,7 @@ pub fn emit(
           None
         }
         let private_miss = ordered is Some(_) ||
+          (section is Some(group) && i >= group.first && i <= group.last) ||
           (
             !optimize &&
             record is Some(group) &&
@@ -3431,7 +3474,8 @@ pub fn emit(
           },
         )
         c.aliases = None
-        if record is Some(group) && i == group.last {
+        if (section is Some(group) && i == group.last) ||
+          (record is Some(group) && i == group.last) {
           c.op(0x0b)
         }
         if known is Some({ starts, .. }) {
