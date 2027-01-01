@@ -127,6 +127,13 @@ const programs={
   fstack:"l: d903 d94304 d94308 d9430c d95b10 d95b14 d95b18 d95b1c 49 75 @l",
   fzero:"c70300000080 l: d903 d95314 d95b18 49 75 @l",
   fround:"c7430455555555 c743085555d53f l: dd4304 d95b20 49 75 @l",
+  // Round extended pi twice, then exercise every integer store
+  // width both with FCW rounding and with truncation.
+  fround64:"c7037f030000 d92b l: d9eb dd5310 dd5b18 49 75 @l",
+  fist16:"c7030000c03f l: d903 df5310 df5318 df5b20 49 75 @l",
+  fist32:"c7030000c0bf l: d903 db5310 db5318 db5b20 49 75 @l",
+  fist64:"c7030000c0bf l: d903 df7b10 49 75 @l",
+  fisttp:"c703182d4454 c74304fb210940 l: dd03 db4b08 dd03 df4b10 dd03 dd4b18 49 75 @l",
   // Controls for ALU, SSE and branch dispatch.
   flags:"l: 01d0 11c2 39d0 72 @small 31c2 eb @next small: 31d0 next: 49 75 @l",
   pairs:"l: 0f1006 0f104e10 0f57c1 0f1107 83c620 83c710 81fe00086000 72 @next be00006000 bf00086000 next: 49 75 @l",
