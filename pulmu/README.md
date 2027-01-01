@@ -1166,6 +1166,11 @@ but still reads their values on every trip. The first branch must
 select the update block before any of its guest data is read.
 If a later read has an unresolved overlap with a pending store, or a
 probe fails, the public header executes the uncommitted trip in order.
+For a bounded table index, SSA can prove that every possible byte of a
+load falls in one known page. The loop probes that page once and adds
+the translation delta to each new guest address. A byte table and a
+dword table can share the probe. The values themselves remain mutable,
+including through a second virtual address.
 Read-only operands can also use a live readable tag when the writable
 index has no entry. A translation shared with a later store needs write
 permission from the start, including when the first operation is a read.

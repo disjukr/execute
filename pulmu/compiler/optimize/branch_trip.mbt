@@ -15,6 +15,8 @@ pub(all) struct BranchTrip {
   repeat : Int32
   votes : Array[(Int32, Int32)]
   updates : TripUpdates?
+  // Dynamic reads confined to one known virtual page, by check ID.
+  pages : Map[Int32, UInt64]
   floats : TripFloats?
 }
 
@@ -381,12 +383,14 @@ fn TripBuilder::finish(g : TripBuilder) -> BranchTrip? {
       0UL,
     ),
   )
+  let pages = Map([])
   let step = compact(
     { ..end.steps[len - 1], nodes: v.nodes, writes, stores: g.stores, },
     Some(v),
     [],
     None,
     guards=Some(roots),
+    read_pages=Some(pages),
   )
   // Incoming flags may still be represented by a recovery program.
   let mut valid = true
@@ -428,10 +432,32 @@ fn TripBuilder::finish(g : TripBuilder) -> BranchTrip? {
     None
   }
   let votes = if g.observe { roots.map(p => (p.1.to_int(), p.0)) } else { [] }
+  // An invariant pointer already has a preheader check. Keep each
+  // larger span with its original translation, especially if another
+  // operand needs to write through it.
+  let chosen = Map([])
+  for id, base in pages {
+    if updates is Some(u) {
+      if u.fixed[id] {
+        continue
+      }
+      if u.probes.get(id) is Some(group) &&
+        (
+          group.anchor != id ||
+          group.writes ||
+          group.low != 0 ||
+          group.high != 4
+        ) {
+        continue
+      }
+    }
+    chosen[id] = base
+  }
   Some({
     step,
     flags,
     segments: g.mask,
+    pages: chosen,
     fixed,
     budget: hi + len,
     debit,

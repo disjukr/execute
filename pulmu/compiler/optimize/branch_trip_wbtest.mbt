@@ -74,6 +74,37 @@ test "PE32 guarded latches move only stable probes above ordered updates" {
 }
 
 ///|
+test "PE32 table reads require one page for all indices and all bytes" {
+  fn tables(body : Bytes) -> BranchTrip {
+    let len = body.length() + 3
+    let code = body + b"\x49\x75" + Bytes::make(1, (256 - len).to_byte())
+    let b = ssa_block(0UL, code, [0UL, len.to_uint64()])
+    indexed_trip32([b], Map([(0UL, 0)]), 0, true).unwrap()
+  }
+  // EAX = byte[esi] & 15, EDX = dword[base + EAX*4].
+  let select_ = b"\x0f\xb6\x06\x83\xe0\x0f\x8b\x14\x85"
+  let put = b"\x01\x17\x46"
+  let hit = tables(select_ + b"\xc0\x4f\x03\x00" + put)
+  assert_eq(hit.pages.length(), 1)
+  for id, base in hit.pages {
+    assert_eq(base, 0x34000UL)
+    assert_true(hit.step.nodes[id - @ir.SLOTS] is Check(_, 4, false, false))
+  }
+  for off in [0xc1, 0xc4] {
+    let miss = tables(
+      select_ + Bytes::make(1, off.to_byte()) + b"\x4f\x03\x00" + put,
+    )
+    assert_true(miss.pages.is_empty())
+  }
+  // Read and then update a neighbouring field via a loaded base.
+  let span = tables(b"\x8b\x45\x00\x8b\x10\x42\x89\x50\x04")
+  let u = span.updates.unwrap()
+  let pair = u.probes[span.step.stores[0].address]
+  assert_eq(pair.delta, 4)
+  assert_true(u.probes[pair.anchor].writes)
+}
+
+///|
 test "PE32 indexed trips keep physical ranges separate for load-dependent fields" {
   fn plan(bytes : Bytes, observe : Bool) -> BranchTrip? {
     let len = bytes.length() + 3

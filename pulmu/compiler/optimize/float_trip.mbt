@@ -181,6 +181,7 @@ pub fn float_trip32(
   Some({
     step,
     segments: mask,
+    pages: Map([]),
     fixed: Some(fixed),
     budget: count,
     repeat,

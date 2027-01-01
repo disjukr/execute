@@ -40,6 +40,7 @@ fn compact(
   redundant : Map[Int32, Bool]?,
   guards~ : Array[(Int32, UInt64)]? = None,
   flat_data~ : Bool = false,
+  read_pages~ : Map[Int32, UInt64]? = None,
 ) -> @ir.Step {
   let size = @ir.SLOTS + s.nodes.length()
   let live = FixedArray::make(size, false)
@@ -90,7 +91,7 @@ fn compact(
         continue
       }
       mapping[@ir.SLOTS + i] = @ir.SLOTS + nodes.length()
-      if n is Check(address, width, aligned, _) &&
+      if n is Check(address, width, aligned, writes) &&
         width > 0 &&
         width <= 4096 &&
         (
@@ -103,7 +104,17 @@ fn compact(
             )
           )
         ) {
-        single.push(@ir.SLOTS + nodes.length())
+        let ptr = @ir.SLOTS + nodes.length()
+        single.push(ptr)
+        // An aligned access by itself says nothing about the page
+        // number. Here the range proof bounds the last byte as well.
+        if read_pages is Some(pages) && !aligned && !writes && v is Some(facts) {
+          let bits = facts.bits(address)
+          let page = bits.must & 0xfffff000UL
+          if bits.may <= 0xffffffffUL && (bits.may & 0xfffff000UL) == page {
+            pages[ptr] = page
+          }
+        }
       }
       nodes.push(map_inputs(n, rename))
     }

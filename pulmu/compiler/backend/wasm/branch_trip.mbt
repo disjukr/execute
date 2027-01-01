@@ -185,6 +185,22 @@ fn Code::branch_trip(
   // the original order of guest reads. A miss before the loop falls
   // through to the public header with the entire budget intact.
   let probes = plan.updates.map(u => u.probes)
+  // Translate each page at most once. Only the delta to its physical
+  // frame survives the preheader. The load itself stays in guest order.
+  let frames : Map[UInt64, Int32] = Map([])
+  for _, page in plan.pages {
+    if frames.contains(page) {
+      continue
+    }
+    let delta = c.typed_slot(0x7e)
+    c.lit(page)
+    c.set(MOVE_ADDRESS)
+    c.indexed_pointer(4096, TARGET, read_cache=true)
+    c.lit(page)
+    c.op(0x7d)
+    c.with_index(0x21, delta)
+    frames[page] = delta
+  }
   fn emit(preheader : Bool) -> Unit {
     for i, node in step.nodes {
       let id = @ir.SLOTS + i
@@ -204,7 +220,13 @@ fn Code::branch_trip(
       match node {
         Literal(_) | CodeAddress(_) => continue
         Check(addr, width, _, writes) =>
-          c.trip_pointer(id, addr, width, probes, writes)
+          if plan.pages.get(id) is Some(page) {
+            c.with_index(0x20, frames[page])
+            c.value(addr)
+            c.op(0x7c)
+          } else {
+            c.trip_pointer(id, addr, width, probes, writes)
+          }
         Load(pointer, _, width) =>
           if plan.updates is Some(u) {
             c.word_read(u.reads[pointer], pointer, width)
