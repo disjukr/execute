@@ -131,7 +131,7 @@ pub fn engine_tier0(maximum : UInt64) -> Bytes {
   imports.raw(b"\x06engine\x05state\x02\x00\x01")
   m.op(2)
   m.payload(imports)
-  // Entry, REP helper and sorted pair acquisition. Only the entry is exported.
+  // Entry, REP, sorted pair acquisition and x87 math. Export only the entry.
   m.raw(b"\x03\x05\x04\x00\x09\x04\x0a\x07\x05\x01\x01f\x00\x12")
   let bodies = Code::new()
   bodies.op(4)

@@ -184,6 +184,17 @@ pub const FP_DROP = 64
 pub const FP_MEMORY = 128
 
 ///|
+/// X87_ARITH comparisons use the spare bits of b. The peer stays
+/// in bits 1..3. A second pop implies the peer is ST(1).
+pub const FP_TEST_ZERO = 16
+
+///|
+pub const FP_EFLAGS = 32
+
+///|
+pub const FP_DROP_PAIR = 64
+
+///|
 /// X87_REG stores an action in a and twice the logical ST index in b.
 /// Zero reads the status word. The push actions precede the peer copies,
 /// followed by the two sign operations.

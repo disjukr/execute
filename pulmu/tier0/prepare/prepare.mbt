@@ -219,6 +219,53 @@ pub fn encode(
         0UL,
         0UL,
       )
+    X87(Compare(src, n_pop, _, integer), code) if pe32 => {
+      // Both ordered compares have identical results on normal
+      // numbers and zeros. Special inputs retry the original opcode.
+      let operation = @fp.CMP | (if n_pop > 0 { @tape.FP_DROP } else { 0 })
+      let flags = (if integer { @tape.FP_EFLAGS } else { 0 }) |
+        (if n_pop == 2 { @tape.FP_DROP_PAIR } else { 0 })
+      match src {
+        Stack(i) =>
+          (
+            @tape.encode(
+              @tape.X87_ARITH,
+              n,
+              a=operation,
+              b=flags | (i * 2),
+              detail=code,
+            ),
+            0UL,
+            0UL,
+          )
+        Constant(6) =>
+          (
+            @tape.encode(
+              @tape.X87_ARITH,
+              n,
+              a=operation,
+              b=@tape.FP_TEST_ZERO,
+              detail=code,
+            ),
+            0UL,
+            0UL,
+          )
+        Real(a, @fp.F32) if cached && prepared_address(a) =>
+          (
+            @tape.encode(
+              @tape.X87_ARITH,
+              n,
+              a=operation | @tape.FP_MEMORY,
+              mode=mode(a),
+              width=4,
+              detail=code,
+            ),
+            bias(a, next),
+            0UL,
+          )
+        _ => general
+      }
+    }
     X87(Arithmetic(kind, dst, src, reverse, pop), code) if pe32 &&
       kind is (@fp.ADD | @fp.SUB | @fp.MUL | @fp.DIV | @fp.SQRT) => {
       let order = if reverse != (dst != 0) { @tape.FP_REVERSE } else { 0 }
