@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-/// A nonzero trip budget owns one validated mapping and one stripe.
-/// No host calls or unchecked side exits are allowed while it is live.
+/// A nonzero trip budget replays either one bound REP handler or
+/// inline accesses to a validated mapping with an aligned stripe.
+/// No host calls or unchecked exits are allowed with the stripe live.
 const T_TRIPS = 27
 
 ///|
@@ -36,14 +37,20 @@ fn Code::t_begin_loop(c : Code) -> Unit {
   c.set(T_WORD)
   c.t_operand(3)
   c.set(T_TARGET)
-  // A zero descriptor has already folded whole register-only trips
-  // into the frame. Charge their instructions before the final trip.
+  // A zero first word with a REP descriptor in word 1 requests a
+  // standalone stream. With both zero, charge the register-only trips
+  // already folded into the frame before executing the final trip.
   c.get(T_WORD)
+  c.raw(b"\x50\x04\x40")
+  c.t_operand(1)
   c.raw(b"\x50\x04\x40")
   c.get(FUEL)
   c.get(T_TARGET)
   c.op(0x7d)
   c.set(FUEL)
+  c.op(0x05)
+  c.t_repeat_window(replan=3)
+  c.op(0x0b)
   c.op(0x05)
   c.t_record_work(false)
   c.raw(b"\x02\x40")
@@ -84,8 +91,13 @@ fn Code::t_begin_loop(c : Code) -> Unit {
 
 ///|
 fn Code::t_release(c : Code) -> Unit {
+  // An odd lock denotes the unmodified REP handler. It acquired
+  // and published its own operands at every instruction boundary.
+  c.get(T_LOCK)
+  c.raw(b"\xa7\x41\x01\x71\x45\x04\x40")
   c.unlock(T_LOCK, scratch=T_STAMP, stamp=T_STAMP)
   c.t_record_work(true)
+  c.op(0x0b)
   c.lit(0UL)
   c.set(T_TRIPS)
 }

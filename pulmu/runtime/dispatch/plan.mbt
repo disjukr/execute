@@ -90,9 +90,11 @@ fn finish(pc : UInt64, left : UInt64, reason : UInt64) -> Unit {
     if n > block.size {
       let extra = (n - 1UL) / block.size
       block.count.val += extra.min(plan.credit).to_int()
-      let observed = extra.min((255 - block.samples).to_uint64()).to_int()
-      block.samples += observed
-      block.taken += observed
+      if block.exit is Branch(_, _) {
+        let observed = extra.min((255 - block.samples).to_uint64()).to_int()
+        block.samples += observed
+        block.taken += observed
+      }
     }
     if plan.trace {
       counters[14] += block.batch.unwrap().words[3]

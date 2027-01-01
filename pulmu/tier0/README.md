@@ -39,7 +39,7 @@ A service call can revoke the lease at any time between operations.
 Other accesses use the regular memory adapter. Full tracing disables
 the shortcut so that it can observe every access.
 
-Two operations amortize memory checks while keeping instruction boundaries.
+Three operations amortize memory checks while keeping instruction boundaries.
 
 * [Consecutive transfers](prepare/batch.mbt) can move up to 16 adjacent
   dwords between one ordinary cached page and the general registers.
@@ -59,6 +59,16 @@ Two operations amortize memory checks while keeping instruction boundaries.
   the current effective address, including any index changed by an
   earlier instruction. Leaving the page releases the stripe before the
   ordinary memory path takes over.
+* [REP MOVS and STOS](../compiler/backend/wasm/tier0_string.mbt) with
+  32-bit cursors can batch complete 1, 2 or 4-byte elements. A window
+  ends at the earliest page boundary, publication interval, budget
+  limit, or heat check. It uses the private index or probes the actual
+  read and write tags before taking the physical locks in order.
+  Overlapping copies follow the x86 direction, including virtual aliases.
+  The original bound handler still runs on misses and during full tracing.
+  It can reuse the plan for up to 32 steps without retaining a mapping.
+  The shared decode cache carries only the element descriptor and the
+  regular operands. Each CPU makes its own grouping decisions.
 
 ### Comparing two engines
 

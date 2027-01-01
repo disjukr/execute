@@ -160,6 +160,16 @@ pub fn encode(
     return general
   }
   match ins.op {
+    // Keep the normal bound handler as a one-element fallback. Only
+    // a whole block consisting of this REP can acquire a window.
+    StringOp(kind, 32, seg, rep) if pe32 &&
+      rep != 0 &&
+      ins.bits is (8 | 16 | 32) &&
+      (kind == Stos || (kind == Movs && seg == DS)) => {
+      let descriptor = (ins.bits / 8) |
+        (if kind == Movs { @tape.REP_COPY } else { 0 })
+      (@tape.encode(@tape.HANDLER, n, width=descriptor), 0UL, 0UL)
+    }
     // Keep the original 11 FOP bits even when a different ModR/M
     // byte selects the same memory operation. The low slot indicates
     // a pop after a successful store.

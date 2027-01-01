@@ -17,7 +17,7 @@ fn Snapshot::decode_mode(self : Snapshot, track : Bool) -> UInt64 {
 ///|
 /// The low byte of an instruction word carries a six-bit opcode. Use
 /// the other two bits for nonzero arguments. A handler has a length
-/// and no inline fields. Its next byte can carry an operand mask.
+/// and an optional REP descriptor. Its next byte carries an operand mask.
 fn Snapshot::share_tape(
   self : Snapshot,
   set : UInt64,
@@ -134,7 +134,7 @@ fn Snapshot::unpack_tape(
     let packed = decoded[n]
     n += 1
     if @tape.kind(packed) == @tape.HANDLER {
-      code[i] = packed & 0xf000000000000000UL
+      code[i] = packed & 0xf0000000ff000000UL
       let mask = (packed >> 8).to_int() & 255
       let record = match self.operands.get(offset) {
         Some(record) => {

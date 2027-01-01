@@ -16,6 +16,11 @@ pub fn bytes(word : UInt64) -> Int32 {
 }
 
 ///|
+/// The width byte on a bound handler is zero except on a prepared
+/// PE32 REP. The low bits give the element size, bit 3 adds a source.
+pub const REP_COPY = 8
+
+///|
 /// Segmented dword addressing occupies base codes that cannot name
 /// a flat GPR. The lower three bits of BASE32 | reg select EAX..EDI.
 pub const BASE32 = 24

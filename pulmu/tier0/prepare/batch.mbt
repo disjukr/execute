@@ -205,15 +205,23 @@ pub fn batch(
   back_edge : Bool,
   leases : Bool,
 ) -> Batch? {
-  guard back_edge && @tape.kind(code[code.length() - 3]) == @tape.BRANCH else {
-    return None
-  }
   fn body() -> FixedArray[UInt64] {
     let copy = FixedArray::make(code.length() + 4, 0UL)
     for i, word in code {
       copy[4 + i] = word
     }
     copy
+  }
+  if leases &&
+    code.length() == 3 &&
+    @tape.kind(code[0]) == @tape.HANDLER &&
+    @tape.bytes(code[0]) != 0 {
+    let words = body()
+    words[1] = @tape.bytes(code[0]).to_uint64()
+    return Some({ words, kind: Local(@ir.PUBLISH_INTERVAL), })
+  }
+  guard back_edge && @tape.kind(code[code.length() - 3]) == @tape.BRANCH else {
+    return None
   }
   if induction(code) is Some(repeat) {
     return Some({ words: body(), kind: repeat, })
