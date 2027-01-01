@@ -215,10 +215,19 @@ fn walk_spans(
       }
     }
   }
-  guard checks >= (if per_trip { 2 } else if displaced { 1 } else { 3 }) &&
-    checks <= (if partial { 48 } else if displaced { 16 } else { 8 }) else {
-    return None
+  // A one-shot PE32 record often includes the helper's prologue
+  // and return stack. Extra fields can share the same three spans.
+  let minimum = if per_trip { 2 } else if displaced { 1 } else { 3 }
+  let maximum = if partial {
+    48
+  } else if displaced {
+    16
+  } else if once {
+    12
+  } else {
+    8
   }
+  guard checks >= minimum && checks <= maximum else { return None }
   // Each part begins at its only faultable instruction. Share the
   // ordinary integer and SSE work between hits and misses.
   let parts = baseline(steps)

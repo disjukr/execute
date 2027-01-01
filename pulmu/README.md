@@ -1176,6 +1176,16 @@ memory, charges the budget and records every transfer in order. A loop
 can reuse invariant translations while reloading mutable data. The
 `directCallChains` compile metric counts the selected chains per module.
 
+A straight PE32 block can cover up to twelve checked operands on
+two or three independently translated records, including its return
+stack. This applies to both synchronous and shared Tier 1 code and to
+two-page repairs. Each span has to fit on one page. The fast path checks
+the active lease, segment assumptions and fuel before its first write.
+If a load could move above a write to another span, their translated
+byte ranges must be disjoint. A failed guard keeps the original block
+and its short-budget behavior. The compiler reports selected blocks as
+`privateSpanBlocks` and the avoided checks in `privateChecksSaved`.
+
 A wide PE32 baseline can bind one range of dword fields to a stack or
 object register that no label in the body writes. The compiler requires
 at least three checks across two or more labels with the same 32-bit

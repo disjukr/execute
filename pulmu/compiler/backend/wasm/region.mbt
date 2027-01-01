@@ -1957,9 +1957,15 @@ pub fn emit(
         continue
       }
       let repeats = b.successors.contains(b.pc)
-      // A local PE32 CPU can also bind the dispatcher's mapping
-      // lease. Only repeat a complete guarded trip in that mode.
-      if (!shared || split_repair) && !repeats {
+      // The same lease covers synchronous and shared code. Avoid
+      // projecting segments for a repair outside the one-shot limits.
+      if split_repair &&
+        !repeats &&
+        (
+          b.steps.length() < 4 ||
+          b.steps.length() > 20 ||
+          b.steps.any(s => s.x87 is Some(_) || s.event is Some(_) || s.barrier)
+        ) {
         continue
       }
       if !split_repair &&
