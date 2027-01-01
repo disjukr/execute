@@ -174,6 +174,8 @@ interface PulmuMetrics {
   directCallChains?:number;
   orderedX87Windows?:number;
   forwardedX87Loads?:number;
+  callerX87Frames?:number;
+  wideX87Frames?:number;
   loopBodies?:number;
   loopPacks?:number;
   workerStarts?:number;

@@ -22,8 +22,9 @@ const FP_VALUE : Int32 = FP_REASON + 1
 
 ///|
 /// Compile-time facts for a guarded x87 expression. The bit pairs are
-/// in logical ST(i) order. A known word has a pending binary32 image
-/// in the significand local, even after a logical rotation.
+/// in logical ST(i) order. A known word has a pending image in the
+/// significand local, even after a logical rotation. A fixed layout
+/// can use binary64 words when all its expressions use that width.
 priv struct FloatFacts {
   mode : Int32
   empty : Int32
@@ -122,7 +123,7 @@ fn Code::remember_float(
     } else if id >= 0 {
       occupied = occupied | bit
       empty = empty & (3 * bit).lnot()
-      if double {
+      if double && !c.wide_cells() {
         words = words & bit.lnot()
       } else {
         words = words | bit
@@ -141,7 +142,8 @@ fn Code::remember_float(
     empty: rotate(empty),
     occupied: rotate(occupied),
     words: rotate(words),
-    may_defer: prior.may_defer || (!double && s.slots.any(id => id >= 0)),
+    may_defer: prior.may_defer ||
+    ((!double || c.wide_cells()) && s.slots.any(id => id >= 0)),
   })
 }
 
@@ -579,7 +581,7 @@ fn Code::fp_source(c : Code, i : Int32, double : Bool) -> Unit {
     c.op(0x05)
   }
   c.value(@ir.ST + 2 * cell)
-  if double {
+  if double && !c.wide_cells() {
     c.raw(b"\xa7\xbe\xbb\xbd")
   }
   if !known {
@@ -953,7 +955,7 @@ fn Code::fp_materialize(c : Code) -> Unit {
 
 ///|
 /// The low significand local holds either a normal x87 significand or
-/// a guarded binary32 word. The tag and status always reflect x87.
+/// a guarded binary32 or binary64 word. The tag and status reflect x87.
 fn Code::fp_image(
   c : Code,
   i : Int32,
@@ -962,11 +964,11 @@ fn Code::fp_image(
   double : Bool,
 ) -> Unit {
   let slot = VALUE + @ir.ST + c.cell(i) * 2
-  if c.float_facts is Some(_) && !double {
+  if c.float_facts is Some(_) && (!double || c.wide_cells()) {
     c.value(FP_VALUE + id)
     c.set(slot)
     if live {
-      c.fp_magnitude(id)
+      c.fp_magnitude(id, double~)
       c.set(c.slot(FP_TEMP))
     }
   } else {
@@ -1210,7 +1212,7 @@ fn Code::fp_commit(
       let live = (stage.vacant & (1 << (2 * i))) == 0
       c.fp_image(i, id, live && !transient, double)
       let bit = 1UL << (8 * c.cell(i))
-      if double {
+      if double && !c.wide_cells() {
         filled = filled | bit
       } else {
         pending = pending | bit
@@ -1400,7 +1402,7 @@ fn Code::fp_expression(
   // A preceding fragment's single-page proof describes its own IR
   // pointers. A split repair must validate both pages of each operand.
   c.single_page = None
-  let double = plan.wide_arithmetic || plan.double_transfers()
+  let double = plan.uses_binary64()
   let mut shared_reads = 0
   let mut dead = 0
   c.held = false

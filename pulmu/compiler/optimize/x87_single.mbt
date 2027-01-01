@@ -712,12 +712,16 @@ pub fn SingleExpression::overwritten_word(
 }
 
 ///|
+/// A profiled wide calculation uses binary64 locals throughout.
 /// A transfer or comparison need not narrow its inputs to binary32.
-/// Every signed dword is exact in binary64. Restrict this representation
-/// to expressions with no rounded result, including intermediate stores.
-pub fn SingleExpression::double_transfers(plan : SingleExpression) -> Bool {
-  plan.stages.all(s => {
-    !s.arithmetic && s.exit is (Write(_, @fp.F64, _) | Finish | Test(_, _, _))
-  }) &&
-  plan.values.any(v => v is (Source(_) | Memory(_, _, @fp.I32 | @fp.F64)))
+/// Every signed dword is exact in binary64. Use the transfer rule only
+/// when no result requires rounding, including intermediate stores.
+pub fn SingleExpression::uses_binary64(plan : SingleExpression) -> Bool {
+  plan.wide_arithmetic ||
+  (
+    plan.stages.all(s => {
+      !s.arithmetic && s.exit is (Write(_, @fp.F64, _) | Finish | Test(_, _, _))
+    }) &&
+    plan.values.any(v => v is (Source(_) | Memory(_, _, @fp.I32 | @fp.F64)))
+  )
 }

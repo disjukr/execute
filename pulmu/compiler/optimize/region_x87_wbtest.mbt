@@ -63,7 +63,7 @@ test "dense PE32 groups keep six precise store exits without widening region pla
   let body = baseline(block.steps)
   let (small, _) = single_x87(block.steps, body, 0, grouping=FixedCells).unwrap()
   assert_eq(small, 12)
-  let group = baseline_frame32([block], _ => body, None).unwrap()[0]
+  let group = baseline_frame32([block], _ => body, None).unwrap().sites[0]
   assert_eq(group.length(), 2)
   assert_eq(group[0].until, 24)
   assert_eq(group[24].until, 28)
@@ -86,7 +86,7 @@ test "dense PE32 groups keep six precise store exits without widening region pla
 }
 
 ///|
-test "a dense self loop owns the entire x87 stack delta on each trip" {
+test "only owned PE32 temporaries can defer tags by stack height" {
   fn accepts(bytes : Bytes, cycles : Bool) -> Bool {
     let b = ssa_block(
       0UL,
@@ -95,7 +95,8 @@ test "a dense self loop owns the entire x87 stack delta on each trip" {
       long_mode=false,
     )
     let parts = baseline(b.steps)
-    baseline_frame32([b], _ => parts, None, cycles~) is Some(_)
+    baseline_frame32([b], _ => parts, None, cycles~)
+    is Some({ caller: false, .. })
   }
   let balanced = b"\xd9\x03\x40\xd9\x1f\x49\x75\xf8"
   assert_true(accepts(balanced, true))
@@ -111,6 +112,45 @@ test "a dense self loop owns the entire x87 stack delta on each trip" {
   assert_false(accepts(b"\xd9\x03\x49\x75\xfb", true))
   assert_false(accepts(b"\xd9\x1f\xd9\x03\x49\x75\xf9", true))
   assert_false(accepts(b"\xd9\x03\x0f\xae\x03\xd9\x1f\x49\x75\xf6", true))
+}
+
+///|
+test "a balanced PE32 self edge may update a live caller slot" {
+  fn frame(bytes : Bytes, wide : Bool) -> BaselineCells? {
+    let b = ssa_block(
+      0UL,
+      bytes,
+      [0UL, bytes.length().to_uint64()],
+      long_mode=false,
+    )
+    let parts = baseline(b.steps)
+    let hints = if wide { Some(Map([(0UL, @ir.X87_WIDE)])) } else { None }
+    baseline_frame32([b], _ => parts, hints, cycles=true)
+  }
+
+  // A normal FLD, FADDP reduction writes the original ST(0).
+  let sum = b"\xd9\x03\xde\xc1\x49\x75\xf9"
+  assert_true(frame(sum, false) is Some({ caller: true, wide: false, .. }))
+  assert_true(frame(sum, true) is Some({ caller: true, wide: true, .. }))
+  // A separate FST m32 consumes an exact binary32. Its pending
+  // interpretation must agree with every other group in this module.
+  let mixed = b"\xd9\x03\xde\xc1\x40\xd9\x17\x49\x75\xf6"
+  assert_true(frame(mixed, true) is Some({ caller: true, wide: false, .. }))
+  // Pop and replace a caller, or write a potentially empty slot.
+  assert_true(
+    frame(b"\xd9\x1f\xd9\x03\x49\x75\xf9", false) is Some({ caller: true, .. }),
+  )
+  assert_true(
+    frame(b"\xd9\x03\xdd\xd1\xd9\x1f\x49\x75\xf7", false)
+    is Some({ caller: true, .. }),
+  )
+  assert_true(frame(b"\xd9\x03\x49\x75\xfb", false) is None)
+  assert_true(frame(b"\xd9\x03\x0f\xae\x03\xd9\x1f\x49\x75\xf6", false) is None)
+  let suffix = ssa_block(0UL, b"\xd9\x03\xde\xc1", [], long_mode=false)
+  assert_true(
+    baseline_frame32([suffix], _ => baseline(suffix.steps), None, cycles=true)
+    is None,
+  )
 }
 
 ///|

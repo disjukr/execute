@@ -721,12 +721,21 @@ For two-page repairs, the same direct arm also requires zero bases
 for the affected segments. A miss uses the complete segmented addresses
 and checks both pages of each crossing in the original order.
 
-Dense PE32 self loops can keep popped images in fixed locals across
-batched stores. The loop must own every cell it writes or pops and
-restore the incoming stack height at each block boundary. A read of
-a caller operand still checks its physical tag. Each public label can
-start with a different caller stack. Interrupting a trip reconstructs
-the physical registers and tags relative to the actual TOP.
+A dense PE32 loop with a [fixed stack layout](compiler/optimize/region_x87.mbt)
+can keep popped images in locals across iterations. Each block must
+restore the incoming stack height at its boundary. A loop that owns
+all its temporaries can defer their physical tags until a partial exit.
+A self edge can also update or pop a caller operand. These layouts
+(`callerX87Frames`) check the caller's physical tags and update them
+at each committed group or store checkpoint. Unsupported operations
+that access raw cells or observe tags reject the layout.
+
+When every group in such a frame uses binary64, including groups at
+other public entries, the JIT can keep binary64 words until recovery
+(`wideX87Frames`). The runtime still checks the control word, input
+representations and rounding. Mixed layouts keep the binary32 encoding
+and expand wide results immediately. Each new invocation starts with
+the caller's actual TOP and an empty mask of pending images.
 
 The [PE32 self-loop planner](compiler/optimize/float_trip.mbt) can
 combine integer index updates and x87 products and sums on this layout.

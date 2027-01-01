@@ -2151,13 +2151,10 @@ pub fn emit(
     parameters == 0 &&
     !mapped &&
     series is None
-  // A sole-thread CPU does not batch shared stripes. It can still
-  // prove the same balanced layout and probe the exclusive index.
+  // A synchronous CPU and a read-only shared loop need no
+  // stripe batch. Their relative x87 layout has the same proof.
   let float_cycles = baseline_float &&
-    (
-      (batch && shared) ||
-      (!shared && short_access && invariant_records is Some(_))
-    ) &&
+    ((batch && shared) || (short_access && invariant_records is Some(_))) &&
     blocks.any(b => b.successors.contains(b.pc) && has_x87(b, 2))
   let pe32_float = float_cycles ||
     (
@@ -2175,25 +2172,29 @@ pub fn emit(
   } else {
     None
   }
+  let baseline_frame = if region is None && float_parts is Some(cached) {
+    @optimize.baseline_frame32(
+      blocks,
+      i => {
+        let body = if reuse is Some((memo, facts)) {
+          memo.baseline(facts[i], group_reads~, group_stores~)
+        } else {
+          @optimize.baseline(blocks[i].steps, group_reads~, group_stores~)
+        }
+        cached[i] = body
+        body
+      },
+      x87,
+      cycles=float_cycles,
+    )
+  } else {
+    None
+  }
   let cells = match region {
     Some(plan) => plan.cells
-    None if float_parts is Some(cached) =>
-      @optimize.baseline_frame32(
-        blocks,
-        i => {
-          let body = if reuse is Some((memo, facts)) {
-            memo.baseline(facts[i], group_reads~, group_stores~)
-          } else {
-            @optimize.baseline(blocks[i].steps, group_reads~, group_stores~)
-          }
-          cached[i] = body
-          body
-        },
-        x87,
-        cycles=float_cycles,
-      )
-    None => None
+    None => baseline_frame.map(frame => frame.sites)
   }
+  let caller_cells = baseline_frame is Some({ caller: true, .. })
   let baseline_x87 = pe32_float &&
     (cells is Some(_) || (!batch && blocks.any(b => has_x87(b, 12))))
   let prove_single = optimize || baseline_x87
@@ -2205,7 +2206,7 @@ pub fn emit(
 
   if cells is Some(_) {
     if baseline_x87 && c.sparse is Some(sparse) {
-      // A deferred binary32 and its tag are local until recovery.
+      // Pending images and their tags are private until recovery.
       for slot in @ir.ST..<(@ir.ST + 16) {
         sparse[slot] = FRAME_WRITE_LIMIT + 1
       }
@@ -2214,7 +2215,8 @@ pub fn emit(
       height: 0,
       inputs: 0,
       written: 0UL,
-      defer_tags: baseline_x87 || defer_tags,
+      defer_tags: !caller_cells && (baseline_x87 || defer_tags),
+      wide: baseline_frame is Some({ wide: true, .. }),
       shifted: false,
     })
   }
@@ -2251,7 +2253,10 @@ pub fn emit(
     }
     // Only the public baseline owns this relative stack layout.
     // A diagnostic build must observe each individual operation.
-    if float_cycles && cells is Some(_) && !@ir.x87_observation() {
+    if float_cycles &&
+      cells is Some(_) &&
+      !caller_cells &&
+      !@ir.x87_observation() {
       for i, b in blocks {
         if b.successors.contains(b.pc) &&
           has_x87(b, 12) &&
@@ -4021,6 +4026,8 @@ pub fn emit(
     mark(141, direct_calls.length())
     mark(142, c.x87_windows)
     mark(143, c.x87_forwarded)
+    mark(144, caller_cells.to_int())
+    mark(145, c.wide_cells().to_int())
     mark(106, c.range_reads)
     mark(107, c.range_scans)
     mark(93, single_groups)

@@ -79,7 +79,8 @@ fn float_sites(
   incoming : Int32,
   defer_tags : Bool,
   grouping : SingleGrouping,
-) -> (Int32, Int32)? {
+) -> (Int32, Int32, Bool)? {
+  let mut owned = true
   let mut height = incoming
   let mut shifts = 0
   let mut end = 0
@@ -98,13 +99,16 @@ fn float_sites(
         wide_math=grouping is Dense32,
       )
       is Some((until, plan)) {
-      // Only a baseline with an owned and balanced stack can use
-      // the same layout on the first entry and on its self edge.
+      // A baseline may repeat the layout on a balanced self edge.
+      // Changing a caller cell then requires ordinary tag updates.
       guard grouping is Dense32 || !block.successors.contains(block.pc) else {
         return None
       }
-      guard !defer_tags || plan.owns_top(height, borrow=grouping is Dense32) else {
-        return None
+      if defer_tags && !plan.owns_top(height, borrow=grouping is Dense32) {
+        guard grouping is Dense32 && block.successors.contains(block.pc) else {
+          return None
+        }
+        owned = false
       }
       sites[i] = { height, until, plan, }
       let delta = plan.stages[plan.stages.length() - 1].height
@@ -124,40 +128,58 @@ fn float_sites(
     }
   }
 
-  Some((height, shifts))
+  Some((height, shifts, owned))
 }
 
 ///|
-/// In a baseline, any public label can start with an unrelated stack.
-/// Require each block to own all its pushes and to leave no additional
-/// value at a link. Earlier exits use the existing rotation and tag
-/// recovery. An unplanned MMX, state save or tag observer rejects the
-/// whole layout, even on an otherwise integer-only arm.
+pub(all) struct BaselineCells {
+  sites : Array[Map[Int32, FloatSite]]
+  caller : Bool
+  wide : Bool
+}
+
+///|
+/// A public label needs the same layout for a fresh stack and for
+/// every incoming link. All blocks must balance. On a self edge
+/// we can amortize a fixed layout even if an accumulator belongs
+/// to the caller. Keep its physical tags current at every commit.
+/// Raw operations still reject the entire layout.
 pub fn baseline_frame32(
   blocks : Array[@cfg.Block],
   fragments : (Int32) -> Array[Fragment],
   evidence : Map[UInt64, Int32]?,
   cycles~ : Bool = false,
-) -> Array[Map[Int32, FloatSite]]? {
+) -> BaselineCells? {
+  let mut caller = false
   let sites = Array::makei(blocks.length(), _ => Map([]))
   let mut any = false
   for b, block in blocks {
     if block.steps.any(s => s.x87 is Some(_)) {
       guard (cycles || !block.successors.contains(block.pc)) &&
         float_sites(block, fragments(b), evidence, sites[b], 0, true, Dense32)
-        is Some((0, _)) else {
+        is Some((0, _, owned)) else {
         return None
       }
+      caller = caller || !owned
       any = any || !sites[b].is_empty()
     } else if block.steps.any(s => touches_cells(s, true)) {
       return None
     }
   }
-  if any {
-    Some(sites)
-  } else {
-    None
-  }
+  guard any else { return None }
+  // The pending mask has one interpretation for the entire module.
+  // Require every group to agree before storing binary64 images. A
+  // mixed module keeps binary32 words and expands wider results eagerly.
+  let wide = caller &&
+    sites.all(groups => {
+      for _, site in groups {
+        if !site.plan.uses_binary64() {
+          return false
+        }
+      }
+      true
+    })
+  Some({ sites, caller, wide, })
 }
 
 ///|
@@ -197,7 +219,7 @@ fn RegionGraph::float_frame(
         defer_tags,
         FixedCells,
       )
-      is Some((height, changes)) else {
+      is Some((height, changes, _)) else {
       return None
     }
     shifts += changes

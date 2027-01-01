@@ -2,8 +2,8 @@
 
 ///|
 /// The high bits of the first mask byte carry the permutation needed
-/// on exit. In each byte bit 0 denotes a pending binary32, bit 1 a prior
-/// full-width assignment. A newer binary32 always wins. Both bits zero
+/// on exit. In each byte bit 0 denotes a pending word, bit 1 a prior
+/// full-width assignment. A newer word always wins. Both bits zero
 /// means this cell's exact entry image is still in the CPU frame.
 priv struct Cells {
   mut height : Int32
@@ -11,6 +11,12 @@ priv struct Cells {
   mut written : UInt64
   mut shifted : Bool
   defer_tags : Bool
+  wide : Bool
+}
+
+///|
+fn Code::wide_cells(c : Code) -> Bool {
+  c.cells is Some({ wide: true, .. })
 }
 
 ///|
@@ -78,7 +84,7 @@ fn Code::save_cells(c : Code, homes : Cells) -> Unit {
         }
         c.get(VALUE + slot)
         c.set(c.slot(FP_BITS))
-        c.fp_expand(VALUE + slot, c.slot(FP_BITS), false)
+        c.fp_expand(VALUE + slot, c.slot(FP_BITS), homes.wide)
         if live != word {
           c.op(0x0b)
         }
