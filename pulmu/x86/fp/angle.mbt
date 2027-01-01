@@ -66,15 +66,15 @@ fn atan2(f : Format, y : Value, x : Value) -> Evaluated {
   }
   let swap = greater_magnitude(y, x)
   let (a, b) = if swap { (x, y) } else { (y, x) }
+  let delta = a.exp - b.exp
+  if !swap && !x.neg && (delta < -40 || (delta == -40 && a.sig < b.sig)) {
+    // For |y/x| below 2^-40 the observed x87 rounds the quotient
+    // directly, even when exact. Subtracting a cubic correction here
+    // could spuriously underflow the smallest normal in directed modes.
+    return inexact_approximation(f, divide(f, y, x))
+  }
   let num = @bigint.BigInt::from_uint64(a.sig) << FRACTION
   let den = @bigint.BigInt::from_uint64(b.sig)
-  let delta = a.exp - b.exp
-  if delta < -90 && !swap && !x.neg {
-    // atan(t) is strictly below t. Preserve this even for an exactly
-    // representable quotient, where the cubic correction is tiny.
-    let ratio = (num - 1N) / den
-    return round_fixed(f, y.neg, ratio, exponent=delta)
-  }
   let ratio = (num / den) >> -delta
   let t = atan_unit(ratio)
   let acute = if swap { (pi >> 1) - t } else { t }
