@@ -1221,12 +1221,12 @@ fn Code::fp_commit(
   address : Int32?,
   double : Bool,
 ) -> Unit {
-  if !(stage.exit is Test(_, _, false)) &&
-    !(double && stage.exit is Write(_, @fp.F32, _)) {
+  let status = stage.status_exit
+  if !(status is Test(_, _, _)) && !(double && status is Write(_, @fp.F32, _)) {
     c.value(@ir.FSW)
     c.lit(0xfdffUL)
     c.op(0x83)
-    if !double && stage.exit is Rounded(result, op, left, right) {
+    if !double && status is Rounded(result, op, left, right) {
       c.fp_increment(result, op, left, right)
       c.op(0x84)
     } else if stage.exit is Write(_, @fp.I16 | @fp.I32 | @fp.I64, id) {
@@ -1476,13 +1476,13 @@ fn Code::fp_expression(
     c.op(0x0b)
   }
   let rounded = if plan.wide_arithmetic &&
-    plan.stages[last].exit is Rounded(id, _, _, _) {
+    plan.stages[last].status_exit is Rounded(id, _, _, _) {
     id
   } else {
     -1
   }
   // Keep the PC=64 bit and sticky PE in the same local. C1 is
-  // needed only if arithmetic ends the entire expression.
+  // needed at an arithmetic exit or a following EFLAGS comparison.
   let wide_state = if plan.wide_arithmetic {
     let flag = c.slot(changed + 1)
     c.value(@ir.FCW)
@@ -1652,7 +1652,7 @@ fn Code::fp_expression(
     // must only reach the frame once all guards of this stage pass.
     if arithmetic &&
       wide_state is Some(state) &&
-      !(stage.exit is Rounded(_, _, _, _)) {
+      !(stage.status_exit is Rounded(_, _, _, _)) {
       c.value(@ir.FSW)
       c.get(state)
       c.raw(b"\x42\x20\x83\x84")

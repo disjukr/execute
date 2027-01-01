@@ -43,6 +43,9 @@ pub(all) struct SingleStage {
   vacant : Int32
   arithmetic : Bool
   exit : SingleExit
+  // FCOMI/FUCOMI update EFLAGS but also expose the previous C1.
+  // Keep its producer even if no intermediate state was committed.
+  status_exit : SingleExit
   last : @ir.Step
   opcode : Int32
 }
@@ -359,7 +362,7 @@ pub fn single_x87(
     arithmetic: false,
   }
   let stages : Array[SingleStage] = []
-  let mut pending = None
+  let mut pending : SingleStage? = None
   let mut wide = false
   let mut constant = None
   // A wide run can keep intermediate values in binary64 through
@@ -501,6 +504,18 @@ pub fn single_x87(
       }
       _ => break
     }
+    let status_exit = if exit is Test(_, _, true) {
+      if pending is Some(prev) {
+        prev.exit
+      } else if stages.last() is Some(prev) {
+        prev.exit
+      } else {
+        // A standalone ordered comparison sees the entry status.
+        exit
+      }
+    } else {
+      exit
+    }
     let stage : SingleStage = {
       count: i + 1 - first,
       height: s.height,
@@ -511,6 +526,7 @@ pub fn single_x87(
       vacant: s.vacant,
       arithmetic: s.arithmetic,
       exit,
+      status_exit,
       last: step,
       opcode,
     }

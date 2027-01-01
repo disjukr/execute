@@ -184,9 +184,13 @@ fn Code::t_math_compute(c : Code, double : Bool, mixed~ : Bool = false) -> Unit 
 /// FUCOMPP, ST(1) has already passed the peer check and becomes ST(0).
 fn Code::t_math_compare(c : Code) -> Unit {
   // Operand checks are complete. Both quiet and signaling compares
-  // are ordered here. The integer form preserves C0, C2 and C3.
+  // are ordered here. EFLAGS comparisons preserve all four C bits.
   c.t_math_bit(@tape.FP_EFLAGS, shift=16)
   c.raw(b"\x04\x40")
+  // t_x87_start cleared C1 in the provisional status. No stack write
+  // has committed, so recover the incoming bit before rotating TOP.
+  c.t_read(@ir.FSW)
+  c.set(T_TEMP)
   c.fp_compare(0, 1, true, true)
   for f in [@ir.CF, @ir.PF, @ir.AF, @ir.ZF, @ir.SF, @ir.OF] {
     c.save(f, VALUE + f)

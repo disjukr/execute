@@ -222,7 +222,8 @@ fn Step::fpu(
         s.fp_arg(src),
         @fp.EXT,
       )
-      let status = s.node(Select(s.st_missing(0, src), s.lit(0x4541UL), status))
+      let missing = s.st_missing(0, src)
+      let status = s.node(Select(missing, s.lit(0x4541UL), status))
       if integer {
         s.put(CF, s.bit(status, 8))
         s.put(PF, s.bit(status, 10))
@@ -230,7 +231,12 @@ fn Step::fpu(
         for slot in [OF, SF, AF] {
           s.put(slot, s.lit(0UL))
         }
-        s.fp_status(s.trim(status, 7))
+        // FCOMI and FUCOMI (with or without a pop) preserve C1
+        // even on an invalid operand. An empty stack clears it.
+        let c1 = s.node(
+          Select(missing, s.lit(0UL), s.bin(And, FSW, s.lit(0x200UL))),
+        )
+        s.fp_status(s.bin(Or, s.trim(status, 7), c1))
       } else {
         s.fp_status(status, compare=true)
       }
