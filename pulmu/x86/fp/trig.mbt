@@ -41,24 +41,19 @@ fn trig(f : Format, op : Int32, x : Value) -> Evaluated {
   if x.exp >= 63 {
     return Evaluated::new(x, 1024)
   }
-  let sig = @bigint.BigInt::from_uint64(x.sig) << (FRACTION - 63)
-  if x.exp < -80 {
-    // Retain the direction of the first omitted Taylor term even
-    // when the normal rounding mode cannot distinguish it from zero.
+  if x.exp < -68 {
+    // For these nonzero inputs the x87 approximation returns x or
+    // +1 under every rounding mode, with PE set and C1 clear. A
+    // subnormal sine or tangent still raises UE and may wrap.
     if op == COS {
-      return round_fixed(f, false, (1N << FRACTION) - 1N)
+      return Evaluated::new(normalized(false, 63, 1UL), INEXACT)
     }
-    return round_fixed(
-      f,
-      x.neg,
-      if op == SIN {
-        sig - 1N
-      } else {
-        sig + 1N
-      },
-      exponent=x.exp,
-    )
+    if x.exp < 1 - f.limit {
+      return Evaluated::new(convert(f, x).value, INEXACT | UNDERFLOW)
+    }
+    return Evaluated::new(x, INEXACT)
   }
+  let sig = @bigint.BigInt::from_uint64(x.sig) << (FRACTION - 63)
   let z = if x.exp < 0 { sig >> -x.exp } else { sig << x.exp }
   let half = pi >> 1
   let q = (z + (half >> 1)) / half
