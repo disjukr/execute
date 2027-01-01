@@ -456,12 +456,37 @@ fn Code::node(self : Code, node : @ir.Node, depth : Int32, id : Int32) -> Unit {
       self.value(b)
       self.binary(op)
     }
-    Select(cond, yes, no) => {
-      self.value(yes)
-      self.value(no)
-      self.value(cond)
-      self.raw(b"\x50\x45\x1b")
-    }
+    Select(cond, yes, no) =>
+      if self.relocate is Some((base, false)) &&
+        yes >= @ir.SLOTS &&
+        no >= @ir.SLOTS &&
+        self.constants is Some(nodes) &&
+        nodes[yes - @ir.SLOTS] is CodeAddress(a) &&
+        nodes[no - @ir.SLOTS] is CodeAddress(b) {
+        // Select the displacement first. Both destinations have the same
+        // origin and wrap to 32 bits. Reversing the arms consumes eqz
+        // directly, or equality when the condition is a single-use XOR.
+        self.get(ORIGIN)
+        self.lit(b - base)
+        self.lit(a - base)
+        if cond >= @ir.SLOTS &&
+          self.stack is Some(uses) &&
+          uses[cond - @ir.SLOTS] == 1 &&
+          nodes[cond - @ir.SLOTS] is Bin(Xor, x, y) {
+          self.value(x)
+          self.value(y)
+          self.op(0x51)
+        } else {
+          self.value(cond)
+          self.op(0x50)
+        }
+        self.raw(b"\x1b\x7c\xa7\xad")
+      } else {
+        self.value(yes)
+        self.value(no)
+        self.value(cond)
+        self.raw(b"\x50\x45\x1b")
+      }
     Count(kind, a) => {
       self.value(a)
       self.op(
