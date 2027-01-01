@@ -45,12 +45,10 @@ fn rounded(
   l : UInt64,
 ) -> Evaluated {
   let min = 1 - f.limit
-  // For unmasked x87 register exceptions, wrap the exponent by
-  // 3 * 2^13. Keep the full significand until precision rounding.
-  // A masked result would have lost these bits in the gradual shift.
-  let wrap = e < min && (f.traps & UNDERFLOW) != 0
-  let tiny = e < min && !wrap
-  let mut exp = if wrap { e + 24576 } else if tiny { min } else { e }
+  // Unmasked x87 register results retain the full significand until
+  // precision rounding. A carry can raise the exponent into range.
+  let tiny = e < min && (f.traps & UNDERFLOW) == 0
+  let mut exp = if tiny { min } else { e }
   let { hi, lo, } = if tiny { shift(h, l, min - e) } else { { hi: h, lo: l, } }
   let cut = 64 - f.precision
   let { hi: bits, lo: lost, } = shift(hi, lo, cut)
@@ -60,8 +58,11 @@ fn rounded(
     sig = TOP
     exp += 1
   }
-  let mut flags = if wrap { UNDERFLOW } else { 0 }
-  if exp > f.limit && (f.traps & OVERFLOW) != 0 {
+  let mut flags = 0
+  if exp < min {
+    exp += 24576
+    flags = flags | UNDERFLOW
+  } else if exp > f.limit && (f.traps & OVERFLOW) != 0 {
     exp -= 24576
     flags = flags | OVERFLOW
   } else if exp > f.limit {
