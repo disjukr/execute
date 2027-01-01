@@ -44,17 +44,16 @@ let unknown_float : FloatFacts = {
 }
 
 ///|
-/// The shared recovery path can touch all eight cells. Reserve it for
-/// a baseline containing at least one full expression window of x87
-/// work in one block. This is only a size heuristic. Every expression
-/// must still prove its input representation, tags and arithmetic mode.
-fn dense_x87(block : @cfg.Block) -> Bool {
-  guard block.steps.length() >= 12 else { return false }
+/// Size heuristic only. A self loop can amortize the recovery code
+/// over many repetitions of one push and pop. Longer expressions
+/// also pay for a range proof or a private trip in their own right.
+fn has_x87(block : @cfg.Block, threshold : Int32) -> Bool {
+  guard block.steps.length() >= threshold else { return false }
   let mut count = 0
   for step in block.steps {
     if step.x87 is Some(_) {
       count += 1
-      if count == 12 {
+      if count == threshold {
         return true
       }
     }
@@ -859,10 +858,10 @@ fn Code::fp_guard(
     c.raw(b"\x0d\x00")
   }
   let empty = plan.empty & prior.empty.lnot()
-  // A transient stack can consume only cells it pushed itself.
-  // Keep the original empty checks for each new push.
-  let occupied = if c.cells is Some({ defer_tags: true, .. }) {
-    0
+  // Only temporaries above the incoming TOP are known live without
+  // reading their physical tags. Check every other source normally.
+  let occupied = if c.cells is Some({ defer_tags: true, height, .. }) {
+    plan.occupied & prior.occupied.lnot() & (0xffff << (height * 2))
   } else {
     plan.occupied & prior.occupied.lnot()
   }

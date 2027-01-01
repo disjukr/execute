@@ -30,11 +30,17 @@ fn touches_cells(s : @ir.Step, defer_tags : Bool) -> Bool {
 /// dense stack of additional cells. Every new cell must have passed a
 /// push's empty-tag guard. A write through FST ST(i) can create a hole
 /// or overwrite a register from the caller without such a check.
+/// A baseline may read a caller operand after a dynamic tag check.
+/// Neither a write nor a pop can touch that operand, even temporarily.
 ///
 /// A stage is relative to the start of the group, even after several
 /// stores. Check all partial exits, not just the final pop. Depth eight
 /// would alias the balanced exit in the three-bit rotation counter.
-fn SingleExpression::owns_top(plan : SingleExpression, depth : Int32) -> Bool {
+fn SingleExpression::owns_top(
+  plan : SingleExpression,
+  depth : Int32,
+  borrow~ : Bool = false,
+) -> Bool {
   fn prefix(n : Int32) -> Int32 {
     ((1 << (2 * n)) - 1) & 0x5555
   }
@@ -43,7 +49,7 @@ fn SingleExpression::owns_top(plan : SingleExpression, depth : Int32) -> Bool {
     let after = depth + stage.height
     guard after >= 0 &&
       after <= 7 &&
-      (stage.occupied & incoming.lnot()) == 0 &&
+      (borrow || (stage.occupied & incoming.lnot()) == 0) &&
       (stage.empty & incoming) == 0 else {
       return false
     }
@@ -89,6 +95,7 @@ fn float_sites(
         x87=evidence,
         comparison_tail=true,
         grouping~,
+        wide_math=grouping is Dense32,
       )
       is Some((until, plan)) {
       // Only a baseline with an owned and balanced stack can use
@@ -96,7 +103,9 @@ fn float_sites(
       guard grouping is Dense32 || !block.successors.contains(block.pc) else {
         return None
       }
-      guard !defer_tags || plan.owns_top(height) else { return None }
+      guard !defer_tags || plan.owns_top(height, borrow=grouping is Dense32) else {
+        return None
+      }
       sites[i] = { height, until, plan, }
       let delta = plan.stages[plan.stages.length() - 1].height
       height = (height + delta) & 7

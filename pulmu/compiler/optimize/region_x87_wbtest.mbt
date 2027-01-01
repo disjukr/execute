@@ -100,6 +100,12 @@ test "a dense self loop owns the entire x87 stack delta on each trip" {
   let balanced = b"\xd9\x03\x40\xd9\x1f\x49\x75\xf8"
   assert_true(accepts(balanced, true))
   assert_false(accepts(balanced, false))
+  // Reading through a caller slot is safe. Updating it through
+  // FST, a reverse arithmetic destination or FXCH is not.
+  assert_true(accepts(b"\xd9\x03\x40\xd8\xc1\xd9\x1f\x49\x75\xf6", true))
+  assert_false(accepts(b"\xd9\x03\xdd\xd1\xd9\x1f\x49\x75\xf7", true))
+  assert_false(accepts(b"\xd9\x03\xdc\xc1\xd9\x1f\x49\x75\xf7", true))
+  assert_false(accepts(b"\xd9\x03\xd9\xc9\xd9\x1f\x49\x75\xf7", true))
   // A value leaked to the next trip, a pop from the caller, and
   // an intervening save of the physical register bank.
   assert_false(accepts(b"\xd9\x03\x49\x75\xfb", true))

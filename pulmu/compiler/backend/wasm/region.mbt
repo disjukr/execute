@@ -2157,7 +2157,7 @@ pub fn emit(
       (batch && shared) ||
       (!shared && short_access && invariant_records is Some(_))
     ) &&
-    blocks.any(b => b.successors.contains(b.pc) && dense_x87(b))
+    blocks.any(b => b.successors.contains(b.pc) && has_x87(b, 2))
   let pe32_float = float_cycles ||
     (
       baseline_float &&
@@ -2194,7 +2194,7 @@ pub fn emit(
     None => None
   }
   let baseline_x87 = pe32_float &&
-    (cells is Some(_) || (!batch && blocks.any(dense_x87)))
+    (cells is Some(_) || (!batch && blocks.any(b => has_x87(b, 12))))
   let prove_single = optimize || baseline_x87
   let check_counts = if prove_single && measure is Some(_) {
     Some(FixedArray::make(5, 0))
@@ -2253,7 +2253,7 @@ pub fn emit(
     if float_cycles && cells is Some(_) && !@ir.x87_observation() {
       for i, b in blocks {
         if b.successors.contains(b.pc) &&
-          dense_x87(b) &&
+          has_x87(b, 12) &&
           @optimize.float_trip32(b, i, summary is Some(_), x87) is Some(trip) {
           trips[i] = trip
         }
