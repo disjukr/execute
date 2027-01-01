@@ -1205,9 +1205,14 @@ stack word, including earlier writes through aliased pointers. A memory
 PUSH reads its source before checking the new stack slot. A short budget,
 revoked lease, split access, uncertain partial overlap or changed return
 leaves the uncommitted work to the original blocks. The scalar entries
-also remain available to unrelated callers. Only a complete chain writes
-memory, charges the budget and records every transfer in order. A loop
-can reuse invariant translations while reloading mutable data. The
+also remain available to unrelated callers. Inside a helper the chain
+can follow a forward jump or a test preceded only by reads, register
+work and pushes to the new stack pointer. It prefers fallthrough
+when both targets are present. At up to four tests a different result
+can commit the prefix through the branch, including its stack writes,
+flags, budget and transfer counts, then dispatch to the actual target.
+All other misses use the original blocks. A loop can reuse invariant
+translations while reloading mutable data. The
 `directCallChains` compile metric counts the selected chains per module.
 
 A straight PE32 block can group scalar and packed integer work over

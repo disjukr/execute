@@ -79,7 +79,8 @@ fn Code::commit_words(
 fn Code::word_path(
   c : Code,
   path : @optimize.WordPath,
-  profiled : (@ir.LoopEdge, Int32, UInt64)?,
+  side_exit : (@optimize.WordExit) -> Unit,
+  profiled~ : Bool,
   repeat~ : Bool = false,
 ) -> Unit {
   let step = path.step
@@ -124,11 +125,20 @@ fn Code::word_path(
         Literal(_) | CodeAddress(_) => continue
         TrapIf(cond, 18) => {
           c.value(cond)
-          if profiled is Some((edge, depth, epoch)) &&
-            path.exits.get(id) is Some(q) {
+          if path.exits.get(id) is Some(q) {
             c.raw(b"\x50\x45\x04\x40")
-            c.commit_words(step, q.stores, q.writes, q.retired, Some(1))
-            c.loop_edge(edge, 0, q.pc, depth + 1, epoch, true, false)
+            c.commit_words(
+              step,
+              q.stores,
+              q.writes,
+              q.retired,
+              if profiled {
+                Some(1)
+              } else {
+                None
+              },
+            )
+            side_exit(q)
             c.op(0x0b)
           } else {
             c.raw(b"\x50\x45\x0d\x00")
@@ -158,7 +168,7 @@ fn Code::word_path(
     step.stores.length(),
     step.writes,
     path.count,
-    if profiled is Some(_) {
+    if profiled {
       Some(0)
     } else {
       None
@@ -182,11 +192,15 @@ fn Code::call_chain32(
   offsets : FixedArray[Int32]?,
 ) -> Unit {
   let { path, order, repeat, } = chain
-  c.raw(b"\x02\x40")
-  c.word_path(path, None, repeat~)
-  if observe {
+  let exit = depth + 1 + 2 * repeat.to_int()
+  fn observe_prefix(retired : Int32) -> Unit {
+    guard observe else { return }
+    let mut count = 0
     for i, k in order {
-      let actual = if i + 1 < order.length() {
+      count += blocks[k].steps.length()
+      // Only the final transfer consumes the committed PC. Earlier
+      // transfers include the actual returns to saved continuations.
+      let actual = if count < retired && i + 1 < order.length() {
         Some(blocks[order[i + 1]].pc)
       } else {
         None
@@ -196,9 +210,23 @@ fn Code::call_chain32(
         None => (k, false)
       }
       c.observe_transfer(blocks[k], row, false, target, actual~)
+      if count >= retired {
+        break
+      }
     }
   }
-  let exit = depth + 1 + 2 * repeat.to_int()
+  c.raw(b"\x02\x40")
+  c.word_path(
+    path,
+    q => {
+      observe_prefix(q.retired)
+      c.yield_if_spent(exit + 1)
+      c.path_exit(q.pc, exit + 1, None)
+    },
+    profiled=false,
+    repeat~,
+  )
+  observe_prefix(path.count)
   c.yield_if_spent(exit)
   if repeat {
     c.get(FUEL)
@@ -230,7 +258,11 @@ fn Code::return_cycle32(
   epoch : UInt64,
 ) -> Unit {
   c.raw(b"\x03\x40\x02\x40")
-  c.word_path(path, Some((edge, depth + 2, epoch)))
+  c.word_path(
+    path,
+    q => c.loop_edge(edge, 0, q.pc, depth + 3, epoch, true, false),
+    profiled=true,
+  )
   c.get(FUEL)
   c.lit(path.count.to_uint64())
   c.op(0x5a)

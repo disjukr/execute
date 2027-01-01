@@ -131,13 +131,19 @@ fn WordBuilder::transfer(g : WordBuilder, target : Int32) -> Int32? {
 }
 
 ///|
+priv enum WordRoute {
+  Profiled(Int32)
+  Calls
+}
+
+///|
 /// Use the original instructions, independently of any facts inferred
 /// for an interior label. The next block is reached only after its
 /// predecessor has proved the actual destination.
 fn word_path32(
   blocks : Array[@cfg.Block],
   edges : Array[@ir.LoopEdge],
-  suffix : Int32,
+  route : WordRoute,
 ) -> WordPath? {
   let n = edges.length()
   guard n == blocks.length() &&
@@ -179,20 +185,24 @@ fn word_path32(
       continue
     }
     guard g.transfer(target) is Some(check) else { return None }
-    // An outer return often goes to a different caller. Save the
-    // prefix once for that case and for early independent side exits.
-    // An internal shortcut still needs the regular graph.
-    if i + 1 <= suffix &&
-      prefix.length() < 4 &&
-      (
-        (i + 1 == suffix && edge.transfer is Return) ||
+    // A baseline can redispatch even to an interior label. A profiled
+    // route only leaves early at its outer return or an independent
+    // branch outside the selected blocks.
+    let side_exit = match route {
+      Calls => edge.transfer is Conditional
+      Profiled(suffix) =>
+        i + 1 <= suffix &&
         (
-          edge.transfer is Conditional &&
-          !b.successors.any(pc => {
-            pc != edge.expected && blocks.any(bb => bb.pc == pc)
-          })
+          (i + 1 == suffix && edge.transfer is Return) ||
+          (
+            edge.transfer is Conditional &&
+            !b.successors.any(pc => {
+              pc != edge.expected && blocks.any(bb => bb.pc == pc)
+            })
+          )
         )
-      ) {
+    }
+    if side_exit && prefix.length() < 4 {
       let writes = changed_versions(slots)
       if complete_word_flags(writes) {
         prefix.push(
@@ -270,8 +280,9 @@ pub(all) struct CallChain {
 ///|
 /// Follow only balanced, statically named calls within this dispatch.
 /// Every popped target is still checked by the generated word path.
-/// An outer RET may leave anywhere. A conditional can only finish a
-/// chain when one of its arms returns to the original header.
+/// Inside a helper, follow forward edges and prefer the fallthrough
+/// arm of a read-only test. After the final matching return, stop at
+/// an outer RET or a conditional latch back to the original header.
 fn call_chain(
   blocks : Array[@cfg.Block],
   labels : Map[UInt64, Int32],
@@ -304,13 +315,45 @@ fn call_chain(
     } else if @cfg.returns(last) && stack.pop() is Some(site) {
       pc = site
       route.push({ transfer: Return, expected: pc, retired: count, })
+    } else if !stack.is_empty() && @cfg.two_targets(b) {
+      // Keep update-heavy branches in the original graph. A PUSH
+      // to the newly assigned ESP is common in helper prologues.
+      guard b.steps.all(s => {
+        s.stores.is_empty() ||
+        (
+          s.stores is [w] &&
+          w.address >= @ir.SLOTS &&
+          s.nodes[w.address - @ir.SLOTS] is Check(sp, 4, false, true) &&
+          s.writes.contains((@ir.SP, sp))
+        )
+      }) else {
+        return None
+      }
+      let dest = if labels.contains(last.next) {
+        last.next
+      } else if b.successors[0] == last.next {
+        b.successors[1]
+      } else {
+        b.successors[0]
+      }
+      guard dest != head && dest > pc && b.successors.contains(dest) else {
+        return None
+      }
+      pc = dest
+      route.push({ transfer: Conditional, expected: pc, retired: count, })
+    } else if !stack.is_empty() &&
+      @cfg.fixed_target(last) is Some(dest) &&
+      dest > pc &&
+      dest != head {
+      pc = dest
+      route.push({ transfer: Direct, expected: pc, retired: count, })
     } else {
       let repeat = @cfg.two_targets(b) && b.successors.contains(head)
       guard stack.is_empty() && (repeat || @cfg.returns(last)) else {
         return None
       }
       route.push({ transfer: Exit, expected: 0UL, retired: count, })
-      guard word_path32(chain, route, 0) is Some(path) else { return None }
+      guard word_path32(chain, route, Calls) is Some(path) else { return None }
       return Some({ path, order, repeat, })
     }
   }
@@ -390,7 +433,7 @@ pub fn return_cycle32(
     if last.next != selected[suffix].pc {
       return None
     }
-    return word_path32(selected, route, suffix)
+    return word_path32(selected, route, Profiled(suffix))
   }
   let blocks = selected.copy()
   let edges = route.copy()
@@ -457,7 +500,7 @@ pub fn return_cycle32(
         next.next == selected[suffix].pc else {
         return None
       }
-      return word_path32(blocks, edges, suffix)
+      return word_path32(blocks, edges, Profiled(suffix))
     }
   }
   None

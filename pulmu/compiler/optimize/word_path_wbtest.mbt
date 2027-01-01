@@ -58,6 +58,45 @@ test "PE32 return cycles preserve the private caller's transfer and reject incom
 }
 
 ///|
+test "PE32 helper branches save two distinct prefixes through a forward jump" {
+  let blocks = [
+    ssa_block(0UL, b"\x51\x52\xe8\x19\x00\x00\x00", [32UL, 7UL]),
+    ssa_block(7UL, b"\x01\xc3\x49\x75\xf4", [0UL, 12UL]),
+    ssa_block(32UL, b"\x8b\x44\x24\x04\x85\xc0\x74\x10", [56UL, 40UL]),
+    ssa_block(40UL, b"\x8b\x54\x24\x08\x83\xfa\x02\x76\x0f", [64UL, 49UL]),
+    ssa_block(49UL, b"\x01\xd0\x89\x07\xeb\x11", [72UL]),
+    ssa_block(72UL, b"\xc2\x08\x00", []),
+  ]
+  let labels = Map([])
+  for i, b in blocks {
+    labels[b.pc] = i
+  }
+  let chain = private_calls32(blocks, labels)[0]
+  assert_true(chain.repeat)
+  assert_eq(chain.order, [0, 2, 3, 4, 5, 1])
+  assert_eq(chain.path.count, 16)
+  assert_eq(chain.path.exits.length(), 2)
+  for _, exit in chain.path.exits {
+    assert_eq(exit.stores, 3)
+    assert_eq(exit.retired, if exit.pc == 32UL { 6 } else { 9 })
+  }
+  // A saved frame pointer is another prefix store.
+  blocks[2] = ssa_block(32UL, b"\x55\x89\xe5\x40\x85\xc0\x74\x10", [56UL, 40UL])
+  blocks[5] = ssa_block(72UL, b"\x5d\xc2\x08\x00", [])
+  let framed = private_calls32(blocks, labels)[0]
+  assert_eq(framed.path.exits.length(), 2)
+  for _, exit in framed.path.exits {
+    assert_eq(exit.stores, 4)
+  }
+  blocks[5] = ssa_block(72UL, b"\xc2\x08\x00", [])
+  // Branches with an update and backedges inside the helper stay scalar.
+  blocks[2] = ssa_block(32UL, b"\x89\x47\x08\x40\x85\xc0\x74\x10", [56UL, 40UL])
+  assert_true(private_calls32(blocks, labels).is_empty())
+  blocks[2] = ssa_block(32UL, b"\x8b\x44\x24\x04\x85\xc0\x74\xf8", [32UL, 40UL])
+  assert_true(private_calls32(blocks, labels).is_empty())
+}
+
+///|
 test "PE32 call chains prefer a complete loop and permit repeated sibling callees" {
   let head = ssa_block(0UL, b"\xff\x76\x04\xe8\x18\x00\x00\x00", [32UL, 8UL])
   let end = ssa_block(8UL, b"\x01\xc3\x49\x75\xf3", [0UL, 13UL])
