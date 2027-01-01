@@ -377,7 +377,10 @@ export function createPulmuPageRegistry({notify, onEvent, compile, aot, version,
     if (page && page.longMode===longMode && page.maximum===maximum && page.shared===shared)
       return page.bytes;
   }
-  const flush=selections ? ()=>Promise.all([history.flush(),selections.flush()]) : history.flush;
+  function flush() {
+    const writes=[history.flush(),selections && selections.flush()].filter(Boolean);
+    if (writes.length) return Promise.allSettled(writes);
+  }
   return {index,heat,handle,source,close,prepare,map,unmap,flush};
 }
 

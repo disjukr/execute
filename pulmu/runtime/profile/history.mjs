@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
+import { createPulmuProfileWriter } from "./writer.mjs";
+
 // File-relative learning is advisory. No guest addresses, stack values,
 // executable bodies or references to mapped files are persisted here.
 export function createPulmuHistory(version) {
-  const dirty=new Set();
-  let timer;
   const valid=n=>Number.isInteger(n) && n>=0 && n<4096;
   const score=n=>Number.isFinite(n) && n>0 ? Math.min(n,1e9) : 0;
   // Prefer roots where the measured promotion repaid its cost. A slow
@@ -20,34 +20,25 @@ export function createPulmuHistory(version) {
   }
   function dirtyPage(page) {
     page.history.used=Date.now();
-    dirty.add(page);
-    timer ??= setTimeout(flush,250);
+    writer.mark(page);
   }
-  async function flush() {
-    clearTimeout(timer);
-    timer=undefined;
-    const pending=new Map();
-    for (const page of dirty) {
-      const {scope,cache,rva}=page.disk;
-      const {history,key}=page;
-      const record={key,rva,version,roots:ranked(history).slice(0,64),
-        starts:[...history.starts].slice(0,256),edges:[...history.edges].slice(0,64),
-        groups:[...history.groups].slice(0,32)};
-      if (page.weights?.size) {
-        // Numeric, page-relative fields only. Keep a small bounded
-        // confidence window so a new run can replace stale evidence.
-        record.weights=Array.from(page.weights.values(),row=>{
-          const samples=Math.min(256,row.samples);
-          const taken=samples ? Math.round(row.taken*samples/row.samples) : 0;
-          return [row.pc,row.visits,row.size,row.slow,taken,samples,row.site??-1,row.target??-1];
-        });
-      }
-      if (!pending.has(cache)) pending.set(cache,[]);
-      pending.get(cache).push([[scope,rva,key],record]);
+  const writer=createPulmuProfileWriter(page=>{
+    const {scope,cache,rva}=page.disk;
+    const {history,key}=page;
+    const record={key,rva,version,roots:ranked(history).slice(0,64).map(root=>({...root})),
+      starts:[...history.starts].slice(0,256),edges:[...history.edges].slice(0,64),
+      groups:[...history.groups].slice(0,32)};
+    if (page.weights?.size) {
+      // Numeric, page-relative fields only. Keep a small bounded
+      // confidence window so a new run can replace stale evidence.
+      record.weights=Array.from(page.weights.values(),row=>{
+        const samples=Math.min(256,row.samples);
+        const taken=samples ? Math.round(row.taken*samples/row.samples) : 0;
+        return [row.pc,row.visits,row.size,row.slow,taken,samples,row.site??-1,row.target??-1];
+      });
     }
-    dirty.clear();
-    await Promise.allSettled([...pending].map(async ([cache,rows])=>cache.learn(rows)));
-  }
+    return [cache,[scope,rva,key],record];
+  });
   // Indirect hints are replayed in order. The last local target at a
   // branch site gets the original leading target's bias, if it matches.
   function leaders(hints) {
@@ -212,5 +203,5 @@ export function createPulmuHistory(version) {
     const hints=new Set([...entries,...history.starts,...history.edges]);
     return {entries:[...entries],hints:Uint32Array.from(hints)};
   }
-  return {record,note,restore,baseline,weights,blocked,touch,flush};
+  return {record,note,restore,baseline,weights,blocked,touch,flush:writer.flush};
 }

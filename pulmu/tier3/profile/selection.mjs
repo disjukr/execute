@@ -2,6 +2,7 @@
 import { pulmuPageKey } from "../../runtime/memory/page-key.mjs";
 import { samePassSite } from "../../tier2/promotion/feedback.mjs";
 import { pulmuExecutableWindow } from "../../runtime/memory/page-cache.mjs";
+import { createPulmuProfileWriter } from "../../runtime/profile/writer.mjs";
 
 // Persist only advisory decisions. The ordinary compiler still checks
 // the complete live windows and emits the same guards on a warm run.
@@ -67,7 +68,7 @@ function selectionRecord(profile,rva,key,row) {
 // message. Use the existing profile store, with a separate namespace
 // so baseline warming and code packs cannot be enabled implicitly.
 export function createPulmuSelections(version,ready) {
-  const pending=new Set(), available=new Set();
+  const available=new Set();
   const stamp=profile=>"passes/1/"+profile.scope;
   const name=(rva,key)=>rva+"/"+key;
   const count=n=>Number.isInteger(n) && n>=0 && n<=255;
@@ -77,7 +78,6 @@ export function createPulmuSelections(version,ready) {
     if (page.rows.size>=16) page.rows.delete(page.rows.keys().next().value);
     page.rows.set(id,row);
   };
-  let timer;
   async function load(profile) {
     const records=await profile.cache.profiles?.(stamp(profile));
     if (!Array.isArray(records)) return;
@@ -107,18 +107,8 @@ export function createPulmuSelections(version,ready) {
       }
     }
   }
-  async function flush() {
-    clearTimeout(timer);
-    timer=undefined;
-    const groups=new Map();
-    for (const {profile,key,rva,rows} of pending) {
-      const {cache}=profile;
-      if (!groups.has(cache)) groups.set(cache,[]);
-      groups.get(cache).push([[stamp(profile),rva,key],{version,key,rva,rows:[...rows.values()]}]);
-    }
-    pending.clear();
-    await Promise.allSettled([...groups].map(async ([cache,rows])=>cache.learn(rows)));
-  }
+  const writer=createPulmuProfileWriter(({profile,key,rva,rows})=>
+    [profile.cache,[stamp(profile),rva,key],{version,key,rva,rows:[...rows.values()]}]);
   function covered(size,row) {
     return row.pages.every(([base,key])=>base+Number(key.split("/")[3])<=size);
   }
@@ -146,13 +136,12 @@ export function createPulmuSelections(version,ready) {
     const wins=Math.min(255,(same?prior.wins:0)+Number(win));
     const losses=Math.min(255,(same?prior.losses:0)+Number(loss));
     remember(page,{...row,wins,losses,at:Date.now()});
-    pending.add(page);
-    timer ??= setTimeout(flush,250);
+    writer.mark(page);
   }
   function query({profile,rva,size},key) {
     const page=profile.choices.get(name(rva,key));
     if (page) return [...page.rows.values()].filter(row=>covered(size,row)).map(row=>({...row,peer:row.peer-rva,
       pages:row.pages.map(([base,key])=>[base-rva,key])}));
   }
-  return {load,note,query,flush,available};
+  return {load,note,query,flush:writer.flush,available};
 }

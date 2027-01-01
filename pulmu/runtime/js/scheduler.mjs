@@ -351,13 +351,15 @@ export function createPulmuCompiler(start, {
   // Overlap loading the first compiler with guest startup. Do not
   // fabricate a job or retry a failed worker on every new process.
   schedule.prepare = () => { if (!failed && !pool.size) spawn(); };
-  // Drain only writes announced with a completed compilation.
-  // Cache storage is optional. Never strand the owner on a stalled DB.
-  schedule.flush = (timeout = 2000) => {
-    if (!saves.size) return;
+  // A single deadline covers delivered code and profile writes. Cache
+  // storage is optional. Never strand the owner on a stalled database.
+  schedule.flush = ({profiles, timeout = 2000} = {}) => {
+    if (!saves.size && !profiles) return;
+    const writes = Array.from(saves.values(),write => write.done);
+    if (profiles) writes.push(profiles);
     return new Promise(resolve => {
       const timer = setTimeout(resolve,timeout);
-      Promise.all(Array.from(saves.values(),write => write.done)).then(() => {
+      Promise.allSettled(writes).then(() => {
         clearTimeout(timer);
         resolve();
       });
