@@ -297,7 +297,11 @@ fn Step::fpu(
         s.st_pop(1)
       }
     }
-    Advance(amount) => s.rotate_stack(amount)
+    Advance(amount) => {
+      // FINCSTP and FDECSTP clear C1. A push or pop may have set it.
+      s.put(FSW, s.bin(And, FSW, s.lit(0xfdffUL)))
+      s.rotate_stack(amount)
+    }
     Examine => s.fp_examine()
     _ => abort("unhandled FPU operation")
   }
