@@ -63,6 +63,23 @@ state of each load becomes the input to the store. The test compares
 both store widths, all eight stack positions and all four rounding
 modes at each supported precision.
 
+The split store regressions also exercise a read-only suffix at every
+page split for 14 x87 stores. Pulmu checks a pending exception before the
+operand. A new exception that suppresses the store leaves the destination
+untouched. A precision exception alone still requires write permission.
+
+On Windows x64, this optional [store fault probe](../lib/tests/fixtures/x87-store-faults-native.c)
+compares a normal store with a fault and retry on two pages it allocates.
+It runs the test thread on each logical CPU in the process affinity mask.
+Each row reports write faults and the number of times the writable prefix
+had changed at the fault. Counts can differ between cores. The probe fails
+if the final bytes or x87 status differ from the ordinary store.
+
+```powershell
+zig cc -O2 -mno-red-zone lib/tests/fixtures/x87-store-faults-native.c -o build/x87-store-faults-native.exe
+.\build\x87-store-faults-native.exe
+```
+
 ## Check SSE against a separate CPU
 
 Run `node --test lib/tests/pulmu-sse.mjs` from the repository root.
