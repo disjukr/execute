@@ -128,6 +128,42 @@ fn x87_mixed(op : Int32, a : UInt64, b : UInt64) -> UInt64 {
 }
 
 ///|
+/// Adjust a nearest PC=24 result for the rounding control in FCW.
+/// The low word holds a finite binary32, the high word only the
+/// new PE and C1. A caller must exclude inexact results at or below
+/// the smallest normal. All ones requests the precise handler.
+///
+/// PC=24 still uses the extended exponent range. When PE is set,
+/// C1 tells which endpoint nearest selected. Move one binary32 step
+/// only when the requested direction needs the other endpoint.
+/// Retry cancellation under RC=down to get the exact zero sign.
+pub fn single_directed(packed : UInt64, op : Int32, control : UInt64) -> UInt64 {
+  let mode = (control >> 10).to_int() & 3
+  if mode == 0 || packed == 0xffffffffffffffffUL {
+    return packed
+  }
+  if packed >> 32 == 0UL {
+    if mode == 1 && (op == ADD || op == SUB) && (packed & 0x7fffffffUL) == 0UL {
+      return 0xffffffffffffffffUL
+    }
+    return packed
+  }
+  let up = if (packed & 0x80000000UL) != 0UL { mode == 1 } else { mode == 2 }
+  let increment = INCREMENT.to_uint64() << 32
+  if up == ((packed & increment) != 0UL) {
+    return packed
+  }
+  if up {
+    if (packed & 0x7fffffffUL) == 0x7f7fffffUL {
+      return 0xffffffffffffffffUL
+    }
+    return (packed + 1UL) | increment
+  }
+  // Both fast paths exclude the smallest normal and subnormals.
+  (packed - 1UL) ^ increment
+}
+
+///|
 fn single_result(packed : UInt64, route : Int32) -> X87Result {
   let exp = (packed >> 23) & 255UL
   let high = ((packed >> 16) & 0x8000UL) | (packed >> 32 << 16)
@@ -148,11 +184,11 @@ fn x87_binary(
 ) -> X87Result {
   let op = desc & 31
   let mut route = 5
-  if (control & 0xf3fUL) == 0x3fUL {
+  if (control & 0x33fUL) == 0x3fUL && ((desc >> 11) & 7) == EXT {
     let a = single_input((desc >> 5) & 7, x, xh)
     let b = if op == SQRT { a } else { single_input((desc >> 8) & 7, y, yh) }
     if a != -1 && b != -1 {
-      let packed = x87_single(op, a, b)
+      let packed = single_directed(x87_single(op, a, b), op, control)
       if packed != 0xffffffffffffffffUL {
         return single_result(packed, 6)
       }
@@ -177,7 +213,7 @@ fn x87_binary(
           return fast
         }
       } else {
-        let packed = x87_mixed(op, a, b)
+        let packed = single_directed(x87_mixed(op, a, b), op, control)
         // Trace 14 distinguishes mixed inputs from pure PC24 (trace 6).
         if packed != 0xffffffffffffffffUL {
           return single_result(packed, 14)

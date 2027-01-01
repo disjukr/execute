@@ -33,7 +33,10 @@ test "mixed PC24 only rounds a binary64 result away from both kinds of boundary"
     for b in [one + 1UL, one - 1UL, one + 0x10000001UL, one + 0xfffffffUL] {
       assert_eq(check_pc(mul, TOP, e, b, 0UL, cw), 14)
       assert_eq(check_pc(code(DIV, F64, EXT, EXT), b, 0UL, TOP, e, cw), 14)
-      for control in [0x5fUL, 0x17fUL, 0x37fUL, 0x47fUL, 0x87fUL, 0xc7fUL] {
+      for control in [0x47fUL, 0x87fUL, 0xc7fUL] {
+        assert_eq(check_pc(mul, TOP, e, b, 0UL, control), 14)
+      }
+      for control in [0x5fUL, 0x17fUL, 0x37fUL, 0x45fUL, 0x85fUL, 0xc5fUL] {
         assert_eq(check_pc(mul, TOP, e, b, 0UL, control), 5)
       }
     }
@@ -68,8 +71,50 @@ test "mixed PC24 preserves x87 exponents, signs, PE and C1" {
     let sig = if k == EXT { TOP | (y << 11) } else { y }
     let e = if k == EXT { 16383UL | ((y >> 48) & 32768UL) } else { 0UL }
     let op = ADD + (bits() >> 34).to_int() % 5
-    ignore(check_pc(code(op, EXT, k, EXT), x, h, sig, e, 0x7fUL))
-    ignore(check_pc(code(op, k, EXT, EXT), sig, e, x, h, 0x7fUL))
+    for ctrl in [0x7fUL, 0x47fUL, 0x87fUL, 0xc7fUL] {
+      ignore(check_pc(code(op, EXT, k, EXT), x, h, sig, e, ctrl))
+      ignore(check_pc(code(op, k, EXT, EXT), sig, e, x, h, ctrl))
+    }
+  }
+}
+
+///|
+test "directed PC24 handles both signs, endpoints, ties and cancellation" {
+  let one = 0x3f800000UL
+  let max = 0x7f7fffffUL
+  let add = code(ADD, F32, F32, EXT)
+  let div = code(DIV, F32, F32, EXT)
+  let min = 0x00800000UL
+  // A non-extended destination must still use its own encoding.
+  for kind in [F32, F64] {
+    for ctrl in [0x7fUL, 0xc7fUL] {
+      assert_eq(
+        check_pc(code(ADD, F32, F32, kind), one, 0UL, one, 0UL, ctrl),
+        5,
+      )
+    }
+  }
+  for sign in [0UL, 0x80000000UL] {
+    for ctrl in [0x47fUL, 0x87fUL, 0xc7fUL] {
+      // The nearest endpoint is the largest binary32, but the
+      // next larger magnitude requires another exponent bit.
+      let grow = if sign != 0UL { ctrl == 0x47fUL } else { ctrl == 0x87fUL }
+      let route = check_pc(add, max | sign, 0UL, one | sign, 0UL, ctrl)
+      assert_eq(route, if grow { 8 } else { 6 })
+      assert_eq(check_pc(div, one | sign, 0UL, 0x40400000UL, 0UL, ctrl), 6)
+      for k in [0UL, min, one, one + 1UL, max] {
+        let x = k | sign
+        let opposite = x ^ 0x80000000UL
+        ignore(check_pc(add, x, 0UL, opposite, 0UL, ctrl))
+        for y in [0UL, min, min + 1UL, 0x33800000UL, one, one + 1UL, max] {
+          for op in [ADD, SUB, MUL, DIV, SQRT] {
+            let desc = code(op, F32, F32, EXT)
+            ignore(check_pc(desc, x, 0UL, y, 0UL, ctrl))
+            ignore(check_pc(desc, x, 0UL, y | 0x80000000UL, 0UL, ctrl))
+          }
+        }
+      }
+    }
   }
 }
 
