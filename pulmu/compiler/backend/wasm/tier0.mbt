@@ -277,6 +277,7 @@ fn Code::t_access(
   slow : Int32,
   fixed~ : Int32 = 0,
   direct64~ : Bool = false,
+  control~ : Bool = false,
 ) -> Unit {
   fn call(index : Int32) -> Unit {
     let direct = index == 2 || (index == 3 && direct64)
@@ -300,6 +301,15 @@ fn Code::t_access(
   }
   if fixed != 0 {
     call(if fixed == 4 { 2 } else { 3 })
+  } else if control {
+    // The batch planner excludes control instructions. Only a word
+    // or dword can occur here, with no leased loop to release.
+    c.t_word(24, 4UL)
+    c.raw(b"\xa7\x04\x40")
+    call(2)
+    c.op(0x05)
+    call(1)
+    c.op(0x0b)
   } else {
     c.raw(b"\x02\x40")
     c.t_leased_access(write)
@@ -313,7 +323,7 @@ fn Code::t_access(
     call(1)
     c.raw(b"\x0b\x0b\x0b")
   }
-  let slow = if fixed != 0 { slow } else { slow + 1 }
+  let slow = if fixed != 0 || control { slow } else { slow + 1 }
   c.get(STOP)
   c.raw(b"\x50\x45\x04\x40")
   c.get(STOP)
@@ -329,7 +339,7 @@ fn Code::t_access(
     c.raw(b"\x42\x09\x7e")
     c.set(STOP)
   }
-  if fixed == 0 {
+  if fixed == 0 && !control {
     c.op(0x0b)
   }
 }

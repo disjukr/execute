@@ -169,14 +169,14 @@ fn Code::t_control(c : Code, op : Int32, slow : Int32) -> Unit {
     c.t_address()
     c.t_get(8)
     c.set(T_DATA)
-    return c.t_access(true, slow)
+    return c.t_access(true, slow, control=true)
   }
   c.t_word(24, 2UL)
   c.raw(b"\xa7\x04\x40")
   c.t_fp_wait(slow + 1)
   c.op(0x0b)
   c.t_address()
-  c.t_access(false, slow)
+  c.t_access(false, slow, control=true)
   // LDMXCSR rejects reserved high bits after the read. Report
   // the original PC without touching the register or rereading
   // memory. A zero-extended FLDCW operand always passes.
