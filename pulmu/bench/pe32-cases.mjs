@@ -141,7 +141,7 @@ function code(asm) {
   return out;
 }
 
-function record(module,name,asm,stack=0x700000n) {
+function record(module,name,asm,stack=0x700000n,constants) {
   const budget=6144n;
   const memory=new WebAssembly.Memory({initial:2n,maximum:2n,shared:true,address:"i64"});
   const space=new PageSpace(module,memory);
@@ -149,6 +149,10 @@ function record(module,name,asm,stack=0x700000n) {
   space.map(0x600000n,0x15000n,3);
   space.map(stack,0x18000n,3);
   const data=Buffer.from(memory.buffer); code(asm).copy(data,65536);
+  if(constants) {
+    space.map(0x530000n,0x1a000n,1);
+    Buffer.from(constants,"hex").copy(data,0x1a000);
+  }
   for(let i=0;i<4096;i++) data[0x15000+i]=(i*71+(i>>4)+0x23)&255;
   const frame=new BigUint64Array(memory.buffer,0,FRAME_BYTES/8);
   frame.set([0x27n,0x10000n,0x5d1n,0x600400n,stack+2048n,stack+2048n,0x600000n,0x600800n]);
@@ -161,6 +165,7 @@ function record(module,name,asm,stack=0x700000n) {
   for(const row of res.slice.mappings) {
     if(row[0]===start.toString(16)) row[4]=true;
     else if(row[0]==="600000" || row[0]===stack.toString(16)) row[3]=7;
+    else if(constants && row[0]==="530000") row[3]=1;
     else throw Error("Unexpected fixture mapping");
   }
   return {version:1,abi:ABI,image:"bench.exe",rva:0,wide:false,stage:name,parts:[res.slice]};
@@ -168,6 +173,18 @@ function record(module,name,asm,stack=0x700000n) {
 
 export function* pe32Cases(module) {
   for(const [name,asm] of Object.entries(programs)) yield record(module,name,asm);
+  // Sample an image constant page with no entry in the writable index.
+  // The two successors vary the register inputs to the next trip.
+  const next=" eb @tail tail: 49 f6c101 74 @odd 40 eb @both odd: 42 eb @both both: 31c2 eb @l";
+  yield record(module,"palette","l: 83e00f 0fb69000005300 8b049510005300 0103 0303"+next,0x700000n,
+    "0008040c020a060e0109050d030b070f"+
+    "312213006244230091704e00c4a28100c2e6f30086c6ee003278cc001d379300"+
+    "3d5027006174480081ae700099d2a400825ec800a2a3f4008257930069405700");
+  // x87 conversion of three channels using one scale and one offset.
+  const channel="d80d00005300 d80504005300";
+  yield record(module,"calibrate","c70300002041 c7430400002042 c743080000403f l: "+
+    "d903 "+channel+" d91f d94304 "+channel+" d95f04 d94308 "+channel+" d95f08"+next,
+    0x700000n,"000040bf00008040");
   // Pages 0x600 and 0x641 compete for the same tag. Both remain
   // resident in the private index. Alternate loads, stack or frame
   // transfers, then return to the first page.

@@ -27,6 +27,30 @@ static void setup(void) {
     }
 }
 
+/* Expand two packed four-bit indices through read-only byte and
+ * dword tables. The source and output stay on writable pages. */
+NOINLINE static U palette(void) {
+    static const unsigned char reverse[] = {
+        0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15
+    };
+    static const U rgb[] = {
+        0x132231, 0x234462, 0x4e7091, 0x81a2c4,
+        0xf3e6c2, 0xeec686, 0xcc7832, 0x93371d,
+        0x27503d, 0x487461, 0x70ae81, 0xa4d299,
+        0xc85e82, 0xf4a3a2, 0x935782, 0x574069
+    };
+    for (U pass = 0; pass < 256; pass++) {
+        for (U i = 0; i < N; i++) {
+            U v = a[i] + (b[i] >> 12) + pass;
+            U l = rgb[reverse[v & 15]], r = rgb[(v >> 4) & 15];
+            b[i] += ((l & 0xfefefe) + (r & 0xfefefe)) >> 1;
+        }
+    }
+    U s = 0;
+    for (U i = 0; i < N; i++) s ^= b[i] + i;
+    return s;
+}
+
 NOINLINE static U gather(void) {
     U j = 0, s = 0;
     for (U i = 0; i < N * 1024; i++) {
