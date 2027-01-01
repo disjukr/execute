@@ -67,11 +67,16 @@ fn atan2(f : Format, y : Value, x : Value) -> Evaluated {
   let swap = greater_magnitude(y, x)
   let (a, b) = if swap { (x, y) } else { (y, x) }
   let delta = a.exp - b.exp
-  if !swap && !x.neg && (delta < -40 || (delta == -40 && a.sig < b.sig)) {
-    // For |y/x| below 2^-40 the observed x87 rounds the quotient
-    // directly, even when exact. Subtracting a cubic correction here
-    // could spuriously underflow the smallest normal in directed modes.
-    return inexact_approximation(f, divide(f, y, x))
+  let exponent = delta - (a.sig < b.sig).to_int()
+  if !swap && !x.neg && exponent < -40 {
+    // For tiny angles the measured x87 rounds a quotient truncated
+    // to 67 bits. Only the top three bits of the remainder fraction
+    // participate in rounding. Folding lower bits into a sticky bit
+    // can turn the largest subnormal into the smallest normal.
+    let q = quotient_significand(a.sig, b.sig)
+    let r = quotient_remainder(a.sig, b.sig, q)
+    let tail = quotient_word(r, 0UL, b.sig) >> 29 << 61
+    return inexact_approximation(f, rounded(f, y.neg, exponent, q, tail))
   }
   let num = @bigint.BigInt::from_uint64(a.sig) << FRACTION
   let den = @bigint.BigInt::from_uint64(b.sig)
