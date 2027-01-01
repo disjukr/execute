@@ -109,12 +109,13 @@ fn Code::t_get(c : Code, shift : Int32) -> Unit {
 
 ///|
 fn Code::t_address(c : Code, lea~ : Bool = false) -> Unit {
-  // Keep the original register numbering on flat accesses. RIP
-  // already contributes to the constant part of a flat address.
+  // Flat and segmented bases use the same frame offset. Only
+  // the two absent-base codes need to skip the register load.
   c.t_operand(1)
   c.set(T_ADDR)
-  c.t_word(32, 16UL)
-  c.raw(b"\x50\x04\x40")
+  c.t_word(32, 31UL)
+  c.lit(@tape.NO_BASE32.to_uint64())
+  c.raw(b"\x54\x04\x40")
   c.get(T_ADDR)
   c.t_get_mode(32)
   c.op(0x7c)
@@ -129,18 +130,12 @@ fn Code::t_address(c : Code, lea~ : Bool = false) -> Unit {
   c.set(T_ADDR)
   c.op(0x0b)
   if !lea {
+    // Unsigned range test for BASE32 .. NO_BASE32 inclusive.
     c.t_word(32, 31UL)
-    c.raw(b"\x42\x10\x56\x04\x40")
-    c.t_word(32, 8UL)
-    c.raw(b"\xa7\x04\x40")
-    c.get(T_ADDR)
-    c.get(FRAME)
-    c.t_word(29, 56UL)
-    c.op(0x7c)
-    c.mem(0x29, 3, 0)
-    c.op(0x7c)
-    c.set(T_ADDR)
-    c.op(0x0b)
+    c.lit(@tape.BASE32.to_uint64())
+    c.op(0x7d)
+    c.lit((@tape.NO_BASE32 - @tape.BASE32).to_uint64())
+    c.raw(b"\x58\x04\x40")
     // Trim the entire effective offset before adding the current
     // full-width segment base, including on a shared tape hit.
     c.get(T_ADDR)

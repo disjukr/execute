@@ -22,11 +22,15 @@ pub const REP_COPY = 8
 
 ///|
 /// Segmented dword addressing occupies base codes that cannot name
-/// a flat GPR. The lower three bits of BASE32 | reg select EAX..EDI.
-pub const BASE32 = 24
+/// a flat GPR. Keep BASE32 through NO_BASE32 contiguous, and the
+/// two absent-base codes above every register-bearing mode.
+pub const BASE32 = 16
 
 ///|
-pub const NO_BASE32 = 17
+pub const NO_BASE32 = 24
+
+///|
+pub const NO_BASE64 = 25
 
 ///|
 pub fn base_reg(word : UInt64) -> Int32 {

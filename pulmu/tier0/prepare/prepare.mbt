@@ -7,10 +7,9 @@ fn prepared_address(a : @x86.Address) -> Bool {
 }
 
 ///|
-/// A flat address keeps its base register or 16 for no base. A
-/// segmented dword offset uses 24..31 for EAX..EDI or 17 for no base.
-/// Neither can enter a transfer or loop that requires a plain GPR.
-/// Both forms share bit 5 and the six scaled-index bits.
+/// Flat GPRs use 0..15 and segmented GPRs use 16..23. Both keep
+/// their frame slot in the low nibble. Codes 24 and 25 omit the base.
+/// Bit 5 signals an index. The shift and slot occupy the next six bits.
 fn mode(a : @x86.Address) -> Int32 {
   let base = if a.address_bits == 32 {
     if a.base < 0 {
@@ -18,8 +17,9 @@ fn mode(a : @x86.Address) -> Int32 {
     } else {
       @tape.BASE32 | a.base
     }
-  } else if a.base < 0 {
-    16
+  } else if a.base < 0 || a.base == @ir.PC {
+    // RIP already contributes the next PC to the bias.
+    @tape.NO_BASE64
   } else {
     a.base
   }

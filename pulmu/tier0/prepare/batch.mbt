@@ -31,7 +31,7 @@ pub fn group_transfers(code : FixedArray[UInt64]) -> Unit {
       // mode for comparing sources, and only a frame slot for execution.
       if address < 16 {
         false
-      } else if address >= @tape.BASE32 && address < 32 {
+      } else if address >= @tape.BASE32 && address < @tape.NO_BASE32 {
         true
       } else {
         continue
@@ -259,7 +259,8 @@ pub fn batch(
     // A dword offset wraps independently of its segment. The
     // descriptor is only a prediction. Each access checks the actual
     // translated address, including a changing base or wrapped index.
-    let segmented = (r & 31) > 16
+    let selector = r & 31
+    let segmented = selector >= @tape.BASE32 && selector <= @tape.NO_BASE32
     if (!segmented && r >= 16) ||
       (
         base >= 0 &&
