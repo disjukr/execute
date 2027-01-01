@@ -699,8 +699,13 @@ committing the result and all popped register images.
 
 A [PE32 x87 window](compiler/backend/wasm/x87_window.mbt) with at least
 two intermediate binary32 stores can select a direct arm once for the
-whole expression. All ranges must fit on private pages under one live
-lease. Both arms access memory in program order and share the recovery
+whole expression. Under a live private lease the emitter checks each
+register range against the writable page index. Absolute binary32 reads
+can also share a probe per fixed virtual page, including a matching
+readable tag when the page is absent from the index. A fixed operand
+must fit entirely inside one page. Only the translation is shared, so
+an earlier write through an alias is visible to the next read.
+Both arms access memory in program order and share the recovery
 point after each store. The direct arm can reuse a stored word when no
 partial write or potentially aliased base intervenes. A narrower input
 bound is still checked. The compiler reports the number of these

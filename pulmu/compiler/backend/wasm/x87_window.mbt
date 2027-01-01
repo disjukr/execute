@@ -1,7 +1,15 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-/// All reads and writes of one SingleExpression have stable GPR bases.
+#derive(Eq)
+priv enum FloatBase {
+  Register(Int32)
+  ReadPage(UInt64)
+}
+
+///|
+/// Addresses in a single expression are relative to an unchanged
+/// register or a fixed virtual page. The page contents may change.
 /// Group only the original masked PE32 operands, retaining the exact
 /// displacement and the last effective address for FDP. On any miss
 /// the first pointer is zero. Every operand takes its original
@@ -11,6 +19,7 @@ priv struct FloatWindow {
   offsets : Map[UInt64, (Int32, Int32)]
   saved_reads : Int32
   staged : Bool
+  read_pages : Int32
 }
 
 ///|
@@ -39,7 +48,7 @@ fn Code::fp_window(
   guard c.outline || !c.short_access || staged else { return None }
   // A base may name the same physical bytes as another one. This
   // proves access rights only. Never move a read across a write.
-  let ranges : Array[(Int32, Int32, Int32)] = []
+  let ranges : Array[(FloatBase, Int32, Int32)] = []
   let operands = []
   let mut read_bases = 0
   let mut saved_reads = 0
@@ -58,8 +67,17 @@ fn Code::fp_window(
     } else {
       addr
     }
-    guard private_field(step.nodes, addr) is Some((reg, d)) else {
-      return false
+    let (anchor, d) = if read &&
+      addr >= @ir.SLOTS &&
+      step.nodes[addr - @ir.SLOTS] is Literal(n) &&
+      n <= 0xffffffffUL &&
+      (n & 4095UL) <= 4092UL {
+      (FloatBase::ReadPage(n & 0xfffff000UL), (n & 4095UL).to_int())
+    } else {
+      guard private_field(step.nodes, addr) is Some((reg, offset)) else {
+        return false
+      }
+      (FloatBase::Register(reg), offset)
     }
     // The region proof may cover a preceding expression as well.
     // Leave those captures and uses to the existing paired lowering.
@@ -68,7 +86,7 @@ fn Code::fp_window(
     }
     let mut group = -1
     for i, (base, low, high) in ranges {
-      if reg == base {
+      if anchor == base {
         ranges[i] = (base, low.min(d), high.max(d + 4))
         group = i
         break
@@ -77,7 +95,7 @@ fn Code::fp_window(
     if group < 0 {
       guard ranges.length() < 4 else { return false }
       group = ranges.length()
-      ranges.push((reg, d, d + 4))
+      ranges.push((anchor, d, d + 4))
     }
     if read {
       saved_reads += ((read_bases & (1 << group)) != 0).to_int()
@@ -111,7 +129,24 @@ fn Code::fp_window(
       c.raw(b"\x50\x45\x0d\x00")
     }
   }
-  for g, (reg, low, high) in ranges {
+  // A constant may sit on a code page with no data tag. Check
+  // fixed pages before computing any register-based address.
+  let mut read_pages = 0
+  for g, (base, low, _) in ranges {
+    guard base is ReadPage(page) else { continue }
+    read_pages = read_pages | (1 << g)
+    let slot = c.slot(pointer + g)
+    c.lit(page)
+    c.set(MOVE_ADDRESS)
+    c.indexed_pointer(4096, slot, read_cache=true)
+    if low != 0 {
+      c.lit(low.to_uint64())
+      c.op(0x7c)
+    }
+    c.set(slot)
+  }
+  for g, (base, low, high) in ranges {
+    guard base is Register(reg) else { continue }
     let slot = c.slot(pointer + g)
     if reg == @ir.SP &&
       c.stack_fields is Some((bias, lower, upper)) &&
@@ -147,7 +182,7 @@ fn Code::fp_window(
   for (pc, g, d) in operands {
     offsets[pc] = (pointer + g, d - ranges[g].1)
   }
-  Some({ first: pointer, offsets, saved_reads, staged, })
+  Some({ first: pointer, offsets, saved_reads, staged, read_pages, })
 }
 
 ///|
@@ -161,22 +196,34 @@ fn Code::fp_window_move(
   write : Bool,
   forwarded : Int32?,
 ) -> Unit {
-  if window.staged {
-    // The entire direct arm was emitted ahead of this sequence.
-    if write {
-      c.move_call(FP_ADDRESS, 4, Some(FP_BITS), ALIAS, 0, window_miss=true)
-    } else {
-      c.move_call(FP_ADDRESS, 4, None, FP_BITS, 0, window_miss=true)
-    }
-    return
-  }
   let (span, offset) = window.offsets[step.pc]
-  c.value(window.first)
-  c.raw(b"\x50\x04\x40")
-  if write {
-    c.move_call(FP_ADDRESS, 4, Some(FP_BITS), ALIAS, 1, window_miss=true)
-  } else {
-    c.move_call(FP_ADDRESS, 4, None, FP_BITS, 1, window_miss=true)
+  // A fixed page can fail before any register was tested. Keep
+  // per-operand probes for the dynamic addresses on this path.
+  // Repeating the lease probe for a literal rarely helps.
+  let fixed = (window.read_pages & (1 << (span - window.first))) != 0
+  if !window.staged {
+    c.value(window.first)
+    c.raw(b"\x50\x04\x40")
+  }
+  c.move_call(
+    FP_ADDRESS,
+    4,
+    if write {
+      Some(FP_BITS)
+    } else {
+      None
+    },
+    if write {
+      ALIAS
+    } else {
+      FP_BITS
+    },
+    (!window.staged).to_int(),
+    window_miss=window.read_pages == 0,
+    retry_lease=!fixed,
+  )
+  if window.staged {
+    return
   }
   c.op(0x05)
   if write {
