@@ -71,6 +71,7 @@ fn Code::observe_transfer(
   cycle : Bool,
   record_return : Bool,
   actual~ : UInt64? = None,
+  vote~ : Int32? = None,
 ) -> Unit {
   fn transfer_pc() -> Unit {
     match actual {
@@ -97,6 +98,9 @@ fn Code::observe_transfer(
       c.value(@ir.PC)
       c.address(fallthrough)
       c.op(if back { 0x51 } else { 0x52 })
+      if vote is Some(saved) {
+        c.with_index(0x22, saved)
+      }
       c.raw(b"\xad\x42\x20\x86")
       c.op(if back { 0x7d } else { 0x7c })
     }
@@ -124,7 +128,11 @@ fn Code::observe_transfer(
     c.lit(0x100000001UL)
     c.value(@ir.PC)
     c.address(fallthrough)
-    c.raw(b"\x52\x1b")
+    c.op(0x52)
+    if vote is Some(saved) {
+      c.with_index(0x22, saved)
+    }
+    c.op(0x1b)
   } else {
     c.lit(1UL)
   }

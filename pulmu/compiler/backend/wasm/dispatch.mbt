@@ -380,9 +380,20 @@ fn Code::link(
   closed_region~ : Bool = false,
   prepaid_suffix~ : Bool = false,
   branch~ : @optimize.BranchFlag? = None,
+  vote~ : (Int32, UInt64)? = None,
 ) -> Unit {
   let fixed = if repeating { None } else { @cfg.fixed_target(last) }
   let closed = c.short_access && fixed is None && @cfg.two_targets(block)
+  fn test_target(pc : UInt64, flags : @optimize.BranchFlag?) -> Unit {
+    if closed && vote is Some((saved, zero)) {
+      c.with_index(0x20, saved)
+      if pc == zero {
+        c.op(0x45)
+      }
+    } else {
+      c.compare_pc(pc, flags, true)
+    }
+  }
   // A known successor with a whole-block guard already checks zero.
   // Do not enter a new page, an unguarded single instruction or an
   // unknown dispatch with an empty budget.
@@ -419,9 +430,8 @@ fn Code::link(
   if test_self {
     // Only the self edge may retain the stripe. Publish before any
     // other label, even when the next block is a direct fallthrough.
-    c.value(@ir.PC)
-    c.address(block.pc)
-    c.raw(b"\x51\x0d\x00")
+    test_target(block.pc, None)
+    c.with_index(0x0d, 0)
     c.publish_word()
   }
   let base = block.pc & 0xfffffffffffff000UL
@@ -485,7 +495,7 @@ fn Code::link(
       }
       return
     }
-    c.compare_pc(target, branch, true)
+    test_target(target, branch)
     c.with_index(0x0d, label)
     tested = true
   }

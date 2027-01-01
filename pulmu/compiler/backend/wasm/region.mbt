@@ -2133,6 +2133,7 @@ pub fn emit(
   } else {
     None
   }
+  let mut vote_local = -1
   let mut advised_blocks = 0
   let mut avoided_mixed = 0
   let mut avoided_arrays = 0
@@ -2586,6 +2587,7 @@ pub fn emit(
       c.return_cycle32(words, edges[count - 1], depth, epoch_address)
     }
     let mut branch = None
+    let mut vote = None
     // At an interior self edge the regular cycle emitter supplies
     // the backedge, local budget guard and loop-invariant motion.
     let independent_return = leaf is Some({ prefix: None, .. }) &&
@@ -3652,7 +3654,29 @@ pub fn emit(
           words.length() + count - pos < 128 &&
           @cfg.returns(terminal)
       }
-      c.observe_transfer(block, words.length(), cycle, target)
+      // Reuse the comparison already needed to publish a branch vote.
+      // The test is zero on fallthrough. For a cycle the final
+      // comparison corrects the sum of self edges, so zero means self.
+      let fall = block.steps[block.steps.length() - 1].next
+      if pe32 &&
+        c.short_access &&
+        !target &&
+        @cfg.two_targets(block) &&
+        block.successors.contains(fall) &&
+        (!cycle || block.successors.contains(block.pc)) &&
+        block.successors.any(t => labels.contains(t)) {
+        if vote_local < 0 {
+          vote_local = c.typed_slot(0x7f)
+        }
+        vote = Some((vote_local, if cycle { block.pc } else { fall }))
+      }
+      c.observe_transfer(
+        block,
+        words.length(),
+        cycle,
+        target,
+        vote=vote.map(pair => pair.0),
+      )
       words.push(summary_word(block, key, mixed_result, cycle, array_refused))
       if target {
         words.push(0)
@@ -3789,6 +3813,7 @@ pub fn emit(
           @cfg.returns(block.steps[block.steps.length() - 1])
         ),
       branch~,
+      vote~,
     )
     if cycle {
       c.op(0x0b)
