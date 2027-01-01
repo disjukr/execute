@@ -326,7 +326,7 @@ pub(all) enum SingleGrouping {
 ///|
 /// A final arithmetic result needs its own C1. Earlier results can
 /// omit the direction when a later instruction will overwrite it.
-/// Arithmetic requires PE to be sticky at run time.
+/// Only the binary32 arithmetic path requires sticky PE at entry.
 pub fn single_x87(
   steps : Array[@ir.Step],
   parts : Array[Fragment],

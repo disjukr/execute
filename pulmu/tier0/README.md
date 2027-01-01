@@ -67,6 +67,9 @@ fraction bits. Keep them through the calculation and use a rounded
 binary64 result only when it lies strictly between a binary32 number
 and the next rounding midpoint. This determines the final value, PE
 and C1 without relying on double rounding at a tie.
+For 53-bit precision the same binary64 residual as the JIT supplies PE
+and C1 for each instruction. At 64-bit precision only exact binary64
+results pass. Failed checks leave both the stack and flags untouched.
 
 [Register-only x87 operations](../compiler/backend/wasm/tier0_registers.mbt)
 copy both halves of every 80-bit value, even for an unsupported encoding.

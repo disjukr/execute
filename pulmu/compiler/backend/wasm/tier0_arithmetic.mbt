@@ -127,7 +127,7 @@ fn Code::t_math_compute(c : Code, double : Bool, mixed~ : Bool = false) -> Unit 
     if mixed {
       c.fp_calculate64(2, kind, 0, 1)
     } else if double {
-      c.fp_wide_result(2, kind, 0, 1, None)
+      c.fp_wide_result(2, kind, 0, 1, T_NEXT, final_round=true)
     } else {
       c.fp_calculation(kind, 0, 1)
       c.raw(b"\xbc\xad")
@@ -252,8 +252,8 @@ fn tier0_x87_arithmetic() -> Code {
   c.tee(T_NEXT)
   c.lit(0xc3fUL)
   c.raw(b"\x83\x42\x3f\x52\x0d\x00")
-  // Round to binary32 in PC=24. At 53 or 64 bits, accept only
-  // operations proved exact in binary64, including their inverse.
+  // At PC=24 guard single rounding. At PC=53 record PE and C1.
+  // PC=64 still needs an exact operation.
   c.raw(b"\x02\x40")
   c.get(T_NEXT)
   c.lit(0x300UL)
@@ -276,7 +276,18 @@ fn tier0_x87_arithmetic() -> Code {
   c.get(T_NEXT)
   c.lit(0x100UL)
   c.raw(b"\x51\x0d\x00")
+  // T_NEXT holds the PC=64 bit through the operation. Publish
+  // only PE and C1 after the last guard.
+  c.get(T_NEXT)
+  c.lit(0x100UL)
+  c.op(0x83)
+  c.set(T_NEXT)
   c.t_math_compute(true)
+  c.get(T_TEMP)
+  c.get(T_NEXT)
+  c.lit(0x220UL)
+  c.raw(b"\x83\x84")
+  c.set(T_TEMP)
   c.raw(b"\x0c\x01\x0b\x0c\x01\x0b")
   // No further retries. Write the destination before a possible pop.
   c.t_math_bit(@tape.FP_PEER)

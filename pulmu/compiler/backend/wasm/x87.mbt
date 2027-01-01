@@ -758,7 +758,8 @@ fn Code::fp_result(
   prior : (Int32, Int32)?,
   window : FloatWindow?,
   checks : FixedArray[@optimize.SingleCheck]?,
-  strict : Int32?,
+  wide_state : Int32?,
+  final_round~ : Bool = false,
 ) -> Unit {
   let typed = checks is Some(row) && row[i] is FloatProduct
   let slot = if typed {
@@ -791,7 +792,10 @@ fn Code::fp_result(
     }
     Calculate(op, left, right) => {
       if double {
-        return c.fp_wide_result(i, op, left, right, strict)
+        guard wide_state is Some(state) else {
+          abort("missing binary64 rounding state")
+        }
+        return c.fp_wide_result(i, op, left, right, state, final_round~)
       }
       c.fp_calculation(op, left, right)
       if typed {
@@ -1465,20 +1469,27 @@ fn Code::fp_expression(
   if repeat {
     c.op(0x0b)
   }
-  let strict = if plan.wide_arithmetic &&
-    !(plan.stages[last].exit is Rounded(_, _, _, _)) {
+  let rounded = if plan.wide_arithmetic &&
+    plan.stages[last].exit is Rounded(id, _, _, _) {
+    id
+  } else {
+    -1
+  }
+  // Keep the PC=64 bit and sticky PE in the same local. C1 is
+  // needed only if arithmetic ends the entire expression.
+  let wide_state = if plan.wide_arithmetic {
     let flag = c.slot(changed + 1)
     c.value(@ir.FCW)
     c.lit(0x100UL)
     c.op(0x83)
     c.value(@ir.FSW)
-    c.raw(b"\x42\x20\x83\x50\xad\x84")
+    c.raw(b"\x42\x20\x83\x84")
     c.set(flag)
     Some(flag)
   } else {
     None
   }
-  let pointer = changed + 1 + (strict is Some(_)).to_int()
+  let pointer = changed + 1 + (wide_state is Some(_)).to_int()
   let window = if prune_stores {
     None
   } else {
@@ -1495,6 +1506,7 @@ fn Code::fp_expression(
   let mut memory = None
   for k, stage in plan.stages {
     let mut loaded = -1
+    let mut arithmetic = false
     // Only an immediately preceding binary32 store may supply a
     // value. Each stage is free of writes before its terminal effect.
     let prior = if k > 0 &&
@@ -1569,9 +1581,21 @@ fn Code::fp_expression(
         shared_reads += span.loads.length() - 1
         loaded = c.fp_read_span(step, id, span, plan.values)
       }
-      c.fp_result(i, v, i <= loaded, double, prior, window, checks, strict)
+      c.fp_result(
+        i,
+        v,
+        i <= loaded,
+        double,
+        prior,
+        window,
+        checks,
+        wide_state,
+        final_round=i == rounded,
+      )
       if v is Memory(_, _, _) {
         memory = Some(FP_ADDRESS)
+      } else if v is Calculate(_, _, _) {
+        arithmetic = true
       }
     }
     let overwritten = prune_stores &&
@@ -1618,6 +1642,16 @@ fn Code::fp_expression(
       }
       Test(_, _, _) | Finish | Rounded(_, _, _, _) => ()
     }
+    // A retry restores the last completed store. Intermediate PE
+    // must only reach the frame once all guards of this stage pass.
+    if arithmetic &&
+      wide_state is Some(state) &&
+      !(stage.exit is Rounded(_, _, _, _)) {
+      c.value(@ir.FSW)
+      c.get(state)
+      c.raw(b"\x42\x20\x83\x84")
+      c.set(VALUE + @ir.FSW)
+    }
     if @ir.x87_observation() {
       let begin = if k == 0 { 0 } else { plan.stages[k - 1].count }
       for i in begin..<stage.count {
@@ -1654,6 +1688,13 @@ fn Code::fp_expression(
     // enough bits to restore every cell, including popped values.
     c.remember_float(final_stage, double)
     c.fp_commit(final_stage, memory, double)
+    if rounded >= 0 && wide_state is Some(flags) {
+      c.value(@ir.FSW)
+      c.get(flags)
+      c.lit(0x220UL)
+      c.raw(b"\x83\x84")
+      c.set(VALUE + @ir.FSW)
+    }
     // A typed value is private to a single expression. Later expressions
     // reuse the physical local but have unrelated SSA numbers.
     if c.product is Some((id, slot)) && id >= 0 {

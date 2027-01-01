@@ -693,8 +693,8 @@ An adjacent irrational constant load and popping store select between
 precomputed destination words using the control word. The popped cell
 keeps the full 80-bit value, even for a binary32 store. This also records
 the store's rounding direction in C1 and sets the precision flag.
-Arithmetic additionally requires 24-bit precision, nearest rounding and
-a sticky precision flag. A failed numeric guard resumes the original
+Binary32 arithmetic additionally requires 24-bit precision, nearest
+rounding and a sticky precision flag. A failed numeric guard resumes the original
 instructions just after the last committed store, or at the start of the
 expression if no store succeeded. A store that changed code exits after
 committing the result and all popped register images.
@@ -744,6 +744,17 @@ other public entries, the JIT can keep binary64 words until recovery
 representations and rounding. Mixed layouts keep the binary32 encoding
 and expand wide results immediately. Each new invocation starts with
 the caller's actual TOP and an empty mask of pending images.
+
+For [binary64 arithmetic](compiler/backend/wasm/x87_wide.mbt) with
+53-bit precision, nearest rounding and masked exceptions, a residual
+determines whether the hardware result is exact and whether its
+magnitude rounded up. The JIT tracks a new PE locally until a store
+succeeds or the expression completes. It computes the direction only
+if the last arithmetic operation must publish C1. A retry after a
+store keeps the flags from that store and discards later changes.
+At 64-bit precision an inexact operation still retries in the extended
+handler. Exponent boundaries and unsupported operands retain the
+same recovery path.
 
 The [PE32 self-loop planner](compiler/optimize/float_trip.mbt) can
 combine integer index updates and x87 products and sums on this layout.
