@@ -10,6 +10,7 @@ fn loop_homes(
   carry : Bool,
   vectors : @optimize.LoopVectors?,
   separate~ : Bool = false,
+  checked~ : Bool,
 ) -> FixedArray[Int32] {
   let end = plan.nodes.length()
   let last = FixedArray::make(end, -1)
@@ -40,7 +41,11 @@ fn loop_homes(
   }
   for i = end - 1; i >= 0; i = i - 1 {
     // A dead XMM result can still raise an exception.
-    if last[i] < 0 && plan.nodes[i] is Float4(_, _, _, _, _, _) {
+    if last[i] < 0 &&
+      (
+        plan.nodes[i] is Float4(_, _, _, _, _, _) ||
+        (checked && plan.nodes[i] is FloatEval(_, _, _, _, _, _))
+      ) {
       last[i] = i
     }
     if last[i] >= 0 &&
@@ -409,6 +414,51 @@ fn Code::loop_fp_guard(
 }
 
 ///|
+/// A failed lane must leave the complete previous trip visible. Any
+/// packed operation records PE itself. Scalar operations discard only
+/// an already masked, sticky PE, or prove exact integer inputs below.
+fn Code::walk_float32(c : Code, plan : @optimize.LoopBody) -> (Bool, Int32?) {
+  let mut packed = false
+  let mut scalar = false
+  let mut words = true
+  for node in plan.nodes {
+    match node {
+      Float4(_, _, _, _, _, _) => packed = true
+      FloatEval(code, _, _, _, _, _) => {
+        scalar = true
+        if ((code >> 5) & 7) != @fp.I32 {
+          words = false
+        }
+      }
+      _ => ()
+    }
+  }
+  guard packed || scalar else { return (false, None) }
+  c.value(@ir.MXCSR)
+  if !packed && words {
+    // Every dword in [-2^24, 2^24] is exactly representable as f32.
+    // Compare the biased unsigned word with 2^25. When PE is masked
+    // and already set, permit the full range instead.
+    let limit = c.typed_slot(0x7f)
+    c.lit(0x6000UL)
+    c.raw(b"\x83\x50\x45\x0d\x00\x41\x7f\x41")
+    c.signed(1L << 25)
+    c.value(@ir.MXCSR)
+    c.lit(0x1020UL)
+    c.op(0x83)
+    c.lit(0x1020UL)
+    c.raw(b"\x51\x1b")
+    c.with_index(0x21, limit)
+    return (true, Some(limit))
+  }
+  c.lit(if scalar { 0x7020UL } else { 0x7000UL })
+  c.op(0x83)
+  c.lit(if scalar { 0x1020UL } else { 0x1000UL })
+  c.raw(b"\x52\x0d\x00")
+  (true, None)
+}
+
+///|
 /// Enclose the ordinary precise emitter in the remaining outer block.
 /// Every miss branches out of the inner block with no guest effects.
 /// Success joins the original link, polling and budget accounting.
@@ -448,15 +498,10 @@ fn Code::loop_body(
   } else {
     @ir.SLOTS + n + 1
   }
-  let packed = private32 && plan.nodes.any(n => n is Float4(_, _, _, _, _, _))
-  // The walk cannot write control bits. Test rounding and the
-  // precision mask once, then retain the sticky bits per operation.
-  if packed {
-    c.value(@ir.MXCSR)
-    c.lit(0x7000UL)
-    c.op(0x83)
-    c.lit(0x1000UL)
-    c.raw(b"\x52\x0d\x00")
+  let (checked, exact_words) = if private32 {
+    c.walk_float32(plan)
+  } else {
+    (false, None)
   }
   let window = if private32 || (snapshot is Some(_) && (flags & 8) != 0) {
     c.loop_window(plan, scratch)
@@ -487,9 +532,10 @@ fn Code::loop_body(
     tiled,
     vectors,
     separate=private32 && tiled,
+    checked~,
   )
   let repeat = if private32 && tiled {
-    Some(walk_carry(plan, homes, pc, complete=packed))
+    Some(walk_carry(plan, homes, pc, complete=checked))
   } else {
     None
   }
@@ -568,9 +614,33 @@ fn Code::loop_body(
         c.with_index(0x0d, tiled.to_int())
         c.precision4(op, a, ah, b, bh, ctrl)
       }
+      FloatEval(code, a, _, b, _, _) if private32 && @ir.sse_arithmetic(code) => {
+        c.checked_arithmetic(
+          code & 31,
+          (code >> 11) & 7,
+          a,
+          b,
+          FP_STATUS,
+          tiled.to_int(),
+        )
+        c.get(FP_STATUS)
+      }
+      FloatEval(code, a, _, _, _, _) if private32 && @ir.sse_integer(code) => {
+        c.guard_integer(a, ((code >> 5) & 7) == @fp.F32, tiled.to_int())
+        c.integer_lane(code, a)
+      }
       FloatEval(code, a, _, _, _, _) => {
         c.value(a)
         if ((code >> 5) & 7) == @fp.I32 {
+          if exact_words is Some(limit) {
+            c.raw(b"\xa7\x41")
+            c.signed(1L << 24)
+            c.op(0x6a)
+            c.with_index(0x20, limit)
+            c.op(0x4b)
+            c.with_index(0x0d, tiled.to_int())
+            c.value(a)
+          }
           c.raw(b"\xa7\xb2")
         } else {
           c.op(0xb4)

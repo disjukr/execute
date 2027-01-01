@@ -78,6 +78,25 @@ test "PE32 packed walks reject misaligned recurrences and incompatible offsets" 
 }
 
 ///|
+test "PE32 scalar SSE speculation covers complete walks with an invariant control word" {
+  let prefix = b"\xf3\x0f\x10\x06\xf3\x0f\x59\xc1"
+  let tail = b"\x89\x07\x83\xc6\x04\x83\xc7\x04\x49\x75\xe9"
+  let trunc = b"\xf3\x0f\x2c\xc0"
+  let block = ssa_block(0UL, prefix + trunc + tail, [0UL, 23UL])
+  let (plan, _, _) = private_body32(block).unwrap()
+  assert_eq(
+    plan.nodes.filter(n => n is FloatEval(_, _, _, _, _, _)).length(),
+    2,
+  )
+  assert_false(plan.writes.any(p => p.0 == @ir.MXCSR))
+  // LDMXCSR and narrowing need independent rounding or status handling.
+  for op in [b"\x0f\xae\x56\x04", b"\xf2\x0f\x5a\xc0"] {
+    let b = ssa_block(0UL, prefix + op + tail, [0UL, 23UL])
+    assert_true(private_body32(b) is None)
+  }
+}
+
+///|
 test "PE32 packed arithmetic keeps the status dependency inside a repeating walk" {
   // MOVUPS, ADDPS, MULPS, MOVUPS followed by a counted latch.
   let prefix = b"\x0f\x10\x06\x0f\x58\xc1"

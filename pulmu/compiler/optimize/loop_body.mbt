@@ -185,10 +185,9 @@ pub fn loop_body(
 }
 
 ///|
-/// The private PE32 backend has no version snapshot or floating-point
-/// recovery. Packed integer operations have no such dependencies.
-/// Prove that every access is a fixed field and that the whole trip
-/// can run without a trap or a helper after the page probes.
+/// The private PE32 backend has no version snapshot. Prove that
+/// every access is a fixed field, and check speculative arithmetic
+/// before committing the first store or register for each trip.
 pub fn private_body32(block : @cfg.Block) -> (LoopBody, Int32, Bool)? {
   let once = !block.successors.contains(block.pc)
   let candidate = match
@@ -400,6 +399,19 @@ fn form_body(
           guard mem.read(v, source, width) is Some(id) else { return None }
           id
         }
+        FloatEval(code, a, hi, b, bh, ctrl) if private32 => {
+          guard input(ctrl) == @ir.MXCSR &&
+            input(hi) == zero &&
+            input(bh) == zero &&
+            (
+              @ir.sse_arithmetic(code) ||
+              @ir.sse_integer(code) ||
+              code == @fp.code(@fp.COPY, @fp.I32, @fp.I32, @fp.F32, sse=true)
+            ) else {
+            return None
+          }
+          v.add(FloatEval(code, input(a), zero, input(b), zero, @ir.MXCSR))
+        }
         FloatEval(code, a, hi, b, bh, ctrl) => {
           guard input(ctrl) == @ir.MXCSR &&
             input(hi) == zero &&
@@ -420,9 +432,8 @@ fn form_body(
         }
         Float4(_, _, _, _, _, _) | Float4Half(_, _) if private32 =>
           v.add(map_inputs(node, input))
-        // checked_float4 accepts only exact or inexact normal results
-        // and exact zeros. The private guard masks precision, so every
-        // possible unmasked exception already goes to the slow path.
+        // Every private lane rejects exceptional inputs or results
+        // before committing. PE is either masked or proved absent.
         TrapIf(_, 19) if private32 => zero
         TrapIf(cond, 19) => {
           guard input(cond) == zero else { return None }

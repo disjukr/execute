@@ -163,7 +163,7 @@ fn Code::pair(
   match (first, second) {
     (FloatEval(code, a, ah, b, bh, ctrl), FloatMeta(id)) if id == @ir.SLOTS + i &&
       (code & 16384) != 0 &&
-      (((code >> 11) & 7) is (@fp.F32 | @fp.F64) || sse_integer(code)) => {
+      (((code >> 11) & 7) is (@fp.F32 | @fp.F64) || @ir.sse_integer(code)) => {
       let dest = self.slot(id)
       let meta = self.slot(id + 1)
       let fast = self.nearest_sse(code, a, b, ctrl, dest, meta)

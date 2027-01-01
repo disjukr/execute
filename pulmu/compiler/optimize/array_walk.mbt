@@ -179,8 +179,13 @@ fn walk_spans(
       (!s.branches || k == steps.length() - 1) else {
       return None
     }
+    let scalar = private32 &&
+      !once &&
+      !per_trip &&
+      s.writes.any(w => w.0 == @ir.MXCSR) &&
+      s.nodes.any(n => n is FloatEval(_, _, _, _, _, _))
     for (reg, id) in s.writes {
-      if private32 && reg == @ir.MXCSR && s.binary_float4() is None {
+      if private32 && reg == @ir.MXCSR && !scalar && s.binary_float4() is None {
         return None
       }
       if reg < @ir.PC {
@@ -201,13 +206,15 @@ fn walk_spans(
         }
         Load(_, _, _) => ()
         n if private32 && packed_integer(n) => ()
+        FloatEval(_, _, _, _, _, _) | FloatMeta(_) | TrapIf(_, 19) if scalar =>
+          ()
         Float4(_, _, _, _, _, _) | Float4Half(_, _) | TrapIf(_, 19) if private32 &&
           !once &&
           !per_trip &&
           s.binary_float4() is Some(_) => ()
         // The numeric evaluator operates on bits and MXCSR only.
         // A lane trap still exits at the original in-order instruction.
-        // PE32 only accepts the register operations validated above.
+        // The private emitter accepts only the cases validated above.
         FloatEval(_, _, _, _, _, _)
         | FloatMeta(_)
         | FloatBinary(_, _, _, _)

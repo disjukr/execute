@@ -19,7 +19,7 @@ fn walk_carry(
   pc : UInt64,
   complete~ : Bool,
 ) -> WalkCarry {
-  // A later packed trip can fail its lane checks. Make every
+  // A later floating-point trip can fail its lane checks. Make every
   // preceding trip visible before starting the next one.
   let early = FixedArray::make(@ir.SLOTS + plan.nodes.length(), complete)
   let read = FixedArray::make(@ir.SLOTS, false)

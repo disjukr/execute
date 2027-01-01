@@ -65,12 +65,72 @@ fn Code::float_result(
 }
 
 ///|
-fn sse_integer(code : Int32) -> Bool {
-  let op = code & 31
-  let kind = (code >> 5) & 7
-  (op == @fp.COPY || op == @fp.TRUNCATE) &&
-  (kind == @fp.F32 || kind == @fp.F64) &&
-  code == @fp.code(op, kind, kind, @fp.I32, sse=true)
+/// Check local exits at the given depth. A scalar fallback evaluates
+/// the current instruction. A private walk retries the current trip
+/// before publishing any writes to the frame or guest memory.
+fn Code::checked_arithmetic(
+  self : Code,
+  op : Int32,
+  kind : Int32,
+  a : Int32,
+  b : Int32,
+  dest : Int32,
+  fail : Int32,
+) -> Unit {
+  let (width, mask, normal, infinity) = if kind == @fp.F32 {
+    (32, 0x7fffffffUL, 0x00800000UL, 0x7f800000UL)
+  } else {
+    (64, 0x7fffffffffffffffUL, 0x0010000000000000UL, 0x7ff0000000000000UL)
+  }
+  fn magnitude(id : Int32) -> Unit {
+    self.value(id)
+    self.lit(mask)
+    self.op(0x83)
+  }
+  fn reject_subnormal(id : Int32) -> Unit {
+    magnitude(id)
+    self.lit(1UL)
+    self.op(0x7d)
+    self.lit(normal - 1UL)
+    self.op(0x54)
+    self.with_index(0x0d, fail)
+  }
+  reject_subnormal(a)
+  if b != a {
+    reject_subnormal(b)
+  }
+  let action : @x86.FloatOp = match op {
+    @fp.ADD => FAdd
+    @fp.SUB => FSub
+    @fp.MUL => FMul
+    @fp.DIV => FDiv
+    _ => FSqrt
+  }
+  self.float_binary(action, width, a, if op == @fp.SQRT { a } else { b })
+  self.tee(dest)
+  self.lit(mask)
+  self.op(0x83)
+  self.tee(FP_PACKED)
+  // Rounding to the smallest normal can still signal underflow.
+  self.lit(normal + 1UL)
+  self.op(0x7d)
+  self.lit(infinity - normal - 1UL)
+  self.raw(b"\x5a\x04\x40")
+  self.get(FP_PACKED)
+  self.raw(b"\x50\x45")
+  self.with_index(0x0d, fail + 1)
+  // A rounded zero from nonzero inputs can conceal inexact underflow.
+  if op == @fp.MUL || op == @fp.DIV {
+    magnitude(a)
+    self.op(0x50)
+    if op == @fp.MUL && b != a {
+      magnitude(b)
+      self.raw(b"\x50\x72")
+    }
+    self.op(0x45)
+    self.with_index(0x0d, fail + 1)
+  }
+  self.op(0x0b)
 }
 
 ///|
@@ -116,7 +176,7 @@ fn Code::integer_lane(self : Code, code : Int32, a : Int32) -> Unit {
 }
 
 ///|
-/// For floating results, require masked, sticky precision for potentially inexact results.
+/// Potentially inexact floating results need masked, sticky PE.
 /// The result is speculative until all normal-range checks have passed.
 /// A rejected lane falls through to the complete SSE evaluator.
 fn Code::nearest_sse(
@@ -159,33 +219,7 @@ fn Code::nearest_sse(
   let signed = code == @fp.code(@fp.COPY, @fp.I32, @fp.I32, @fp.F32, sse=true) ||
     code == @fp.code(@fp.COPY, @fp.I64, @fp.I64, @fp.F32, sse=true)
   let narrow = code == @fp.code(@fp.COPY, @fp.F64, @fp.F64, @fp.F32, sse=true)
-  guard signed ||
-    narrow ||
-    (
-      (kind == @fp.F32 || kind == @fp.F64) &&
-      op >= @fp.ADD &&
-      op <= @fp.SQRT &&
-      code == @fp.code(op, kind, kind, kind, sse=true)
-    ) else {
-    return false
-  }
-  let (width, mask, normal, infinity) = if kind == @fp.F32 {
-    (32, 0x7fffffffUL, 0x00800000UL, 0x7f800000UL)
-  } else {
-    (64, 0x7fffffffffffffffUL, 0x0010000000000000UL, 0x7ff0000000000000UL)
-  }
-  fn magnitude(id : Int32) -> Unit {
-    self.value(id)
-    self.lit(mask)
-    self.op(0x83)
-  }
-  fn reject_subnormal(id : Int32) -> Unit {
-    magnitude(id)
-    self.lit(1UL)
-    self.op(0x7d)
-    self.lit(normal - 1UL)
-    self.raw(b"\x54\x0d\x00")
-  }
+  guard signed || narrow || @ir.sse_arithmetic(code) else { return false }
   self.raw(b"\x02\x40\x02\x40")
   self.value(ctrl)
   self.lit(0x7020UL)
@@ -234,40 +268,7 @@ fn Code::nearest_sse(
     self.raw(b"\x0c\x01\x0b")
     return true
   }
-  reject_subnormal(a)
-  if b != a {
-    reject_subnormal(b)
-  }
-  let action : @x86.FloatOp = match op {
-    @fp.ADD => FAdd
-    @fp.SUB => FSub
-    @fp.MUL => FMul
-    @fp.DIV => FDiv
-    _ => FSqrt
-  }
-  self.float_binary(action, width, a, if op == @fp.SQRT { a } else { b })
-  self.tee(dest)
-  self.lit(mask)
-  self.op(0x83)
-  self.tee(FP_PACKED)
-  // Rounding to the smallest normal can still signal underflow.
-  self.lit(normal + 1UL)
-  self.op(0x7d)
-  self.lit(infinity - normal - 1UL)
-  self.raw(b"\x5a\x04\x40")
-  self.get(FP_PACKED)
-  self.raw(b"\x50\x45\x0d\x01")
-  // A rounded zero from nonzero inputs can conceal inexact underflow.
-  if op == @fp.MUL || op == @fp.DIV {
-    magnitude(a)
-    self.op(0x50)
-    if op == @fp.MUL && b != a {
-      magnitude(b)
-      self.raw(b"\x50\x72")
-    }
-    self.raw(b"\x45\x0d\x01")
-  }
-  self.op(0x0b)
+  self.checked_arithmetic(op, kind, a, b, dest, 0)
   self.lit(0UL)
   self.set(meta)
   self.raw(b"\x0c\x01\x0b")

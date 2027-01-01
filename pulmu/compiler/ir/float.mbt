@@ -295,6 +295,25 @@ fn Step::finish_sse(s : Step) -> Unit {
 }
 
 ///|
+pub fn sse_integer(code : Int32) -> Bool {
+  let op = code & 31
+  let kind = (code >> 5) & 7
+  (op == @fp.COPY || op == @fp.TRUNCATE) &&
+  (kind == @fp.F32 || kind == @fp.F64) &&
+  code == @fp.code(op, kind, kind, @fp.I32, sse=true)
+}
+
+///|
+pub fn sse_arithmetic(code : Int32) -> Bool {
+  let op = code & 31
+  let kind = (code >> 11) & 7
+  (kind == @fp.F32 || kind == @fp.F64) &&
+  op >= @fp.ADD &&
+  op <= @fp.SQRT &&
+  code == @fp.code(op, kind, kind, kind, sse=true)
+}
+
+///|
 /// Recognize the register-only form for compiled register chains.
 /// Memory operands and square root have different inputs and must
 /// not be treated as two-address operations.
