@@ -1943,7 +1943,8 @@ pub fn emit(
   // Select partial copies here as well. Even a small module with
   // no other candidate needs the lease imports before numbering globals.
   let sections = Map([])
-  let private_spans : Map[Int32, Bool] = Map([])
+  let private_order : Map[Int32, Bool] = Map([])
+  let mut private_spans = 0
   let mut private_checks_saved = 0
   let private_segments = Map([])
   let invariant_records = if pe32 &&
@@ -1987,8 +1988,9 @@ pub fn emit(
         (b, 0)
       }
       if @optimize.private_body32(b) is Some((plan, saved, ordered)) {
+        private_order[i] = ordered
         if !repeats {
-          private_spans[i] = ordered
+          private_spans += 1
           private_checks_saved += saved
         }
         bodies[i] = plan
@@ -2070,7 +2072,7 @@ pub fn emit(
   let mut profiled_write_groups = 0
   let mut profiled_sections = 0
   let mut profiled_checks_saved = 0
-  let mut private_records = private_spans.length()
+  let mut private_records = private_spans
   let mixed_skips = if measure is Some(_) {
     Some(FixedArray::make(10, 0))
   } else {
@@ -2466,7 +2468,7 @@ pub fn emit(
       None
     }
     let body = bodies.get(index)
-    let ordered = private_spans.get(index)
+    let ordered = private_order.get(index)
     let motion = if cycle &&
       body is None &&
       !bulk_moves.contains(index) &&
@@ -3285,7 +3287,7 @@ pub fn emit(
         } else {
           None
         }
-        let private_miss = ordered is Some(_) ||
+        let private_miss = (!cycle && ordered is Some(_)) ||
           (section is Some(group) && i >= group.first && i <= group.last) ||
           (
             !optimize &&
@@ -3956,7 +3958,7 @@ pub fn emit(
     mark(72, changed_counters)
     mark(73, restricted_loops)
     mark(74, array_loops)
-    mark(111, bodies.length() - private_spans.length())
+    mark(111, bodies.length() - private_spans)
     mark(112, loop_packs)
     if leaf is Some(plan) {
       mark(113, 1)
@@ -3983,7 +3985,7 @@ pub fn emit(
     mark(92, profiled_checks_saved)
     mark(132, private_records)
     mark(133, private_checks_saved)
-    mark(134, private_spans.length())
+    mark(134, private_spans)
     mark(135, wide_groups)
     mark(136, wide_steps)
     mark(137, later_pc)

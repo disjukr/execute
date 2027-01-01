@@ -78,6 +78,21 @@ test "PE32 packed walks reject misaligned recurrences and incompatible offsets" 
 }
 
 ///|
+test "PE32 private walks distinguish reloads after a store to another span" {
+  let latch = b"\x83\xc6\x04\x83\xc7\x04\x49\x75\xf1"
+  fn ordered(ops : Bytes) -> Bool {
+    let block = ssa_block(0UL, ops + latch, [0UL, 15UL])
+    let (_, _, ok) = private_body32(block).unwrap()
+    ok
+  }
+  // Read ESI and EDI before the store, or reload the EDI word
+  // itself. Neither case moves an ESI read above an EDI store.
+  assert_true(ordered(b"\x8b\x06\x8b\x17\x89\x07"))
+  assert_true(ordered(b"\x8b\x06\x89\x07\x8b\x17"))
+  assert_false(ordered(b"\x8b\x06\x89\x07\x8b\x16"))
+}
+
+///|
 test "pack only terminal binary32 trees with adjacent, ordered destinations" {
   // Use scalar integer inputs rather than an indexed array.
   let nodes : Array[@ir.Node] = []

@@ -207,9 +207,9 @@ pub fn private_body32(block : @cfg.Block) -> (LoopBody, Int32, Bool)? {
     form_body(block, walk, false, false) is Some(body) else {
     return None
   }
-  guard once else { return Some((body, 0, false)) }
-  // All loads precede the store commit. Disjointness is unnecessary
-  // for one trip if no load moved above a store to a different span.
+  // Each private trip loads its inputs anew and commits every store
+  // before the backedge. Physical overlap between spans is harmless
+  // if no load moved above a store to a different span within a trip.
   // Stores remain in order. Elimination covers only complete overwrites.
   let mut checks = 0
   let mut written = 0
@@ -226,7 +226,7 @@ pub fn private_body32(block : @cfg.Block) -> (LoopBody, Int32, Bool)? {
       written = written | bit
     }
   }
-  Some((body, checks - walk.spans.length(), ordered))
+  Some((body, if once { checks - walk.spans.length() } else { 0 }, ordered))
 }
 
 ///|

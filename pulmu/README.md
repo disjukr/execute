@@ -1220,6 +1220,11 @@ The fast path checks the lease, segment assumptions and fuel before
 committing. If a load could move above a write to a different span,
 their physical byte ranges must be disjoint. A failed guard preserves
 the original block and its short-budget behavior.
+The same order test applies to private PE32 loops. A trip reads its own
+inputs again after the previous stores commit. If no read passes a store
+to another span, even converging or overlapping source and destination
+ranges can continue to the next page or budget limit. A reload that
+would pass a possibly aliased store still requires physical separation.
 
 A prologue may supply the pointers to a long unrolled copy. If the
 whole block fails the proof, the [planner](compiler/optimize/loop_body.mbt)
