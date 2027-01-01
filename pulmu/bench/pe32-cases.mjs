@@ -89,6 +89,8 @@ const programs={
   freload:"c7030000c03f c743040000003f c74308000080bf c7430c00008040 c7431000002040 c743140000803e l: d903 d95c2404 d9442404 d84b0c d95c2404 d9442404 d84b08 d95c2408 d9442404 d8442408 d95c240c d944240c d95c2410 d9442408 d95c2414 eb @tail tail: 49 f6c101 74 @a 40 eb @b a: 42 eb @b b: 31c2 eb @l",
   // FLD / FST(P) retain logical stack order. Include exact signed
   // zeros and a double whose last bits must be rounded on store.
+  // FLD1, FLDZ, duplicate, change signs, exchange and drop three cells.
+  fcells:"l: d9e8 d9ee d9c1 d9e0 d9c9 d9e1 ddd2 ddd9 ddd8 ddd8 dfe0 49 75 @l",
   fstack:"l: d903 d94304 d94308 d9430c d95b10 d95b14 d95b18 d95b1c 49 75 @l",
   fzero:"c70300000080 l: d903 d95314 d95b18 49 75 @l",
   fround:"c7430455555555 c743085555d53f l: dd4304 d95b20 49 75 @l",
