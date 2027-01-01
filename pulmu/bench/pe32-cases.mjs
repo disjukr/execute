@@ -193,6 +193,21 @@ export function* pe32Cases(module) {
     "8b4630 89471c f20f104638 f20f114720 0f104640 0f114728 c3";
   yield record(module,"project",copy);
   yield record(module,"overprint","8d7e0c "+copy);
+  // Turn the page's pseudo-random bytes into finite inputs in [1,2).
+  // XMM4/5 hold 0.75 and 1.2, XMM6/7 the fraction mask and exponent.
+  const packed="b8ffff7f00 660f6ef0 0fc6f600 b80000803f 660f6ef8 0fc6ff00 "+
+    "b80000403f 660f6ee0 0fc6e400 b89a99993f 660f6ee8 0fc6ed00 again: be00006000 ";
+  const pair="b940000000 l: 0f1006 0f54c6 0f56c7 0f104e10 0f54ce 0f56cf ";
+  const advance=" 0f1107 0f114f10 83c620 83c720 49 75 @l eb @again";
+  const mix=pair+"0f59c4 0f58c1 0f5ccd 0f59c8 0f58c5"+advance;
+  yield record(module,"blend4",packed+"bf00086000 "+mix);
+  // Half a vector of each output becomes input to the next trip.
+  yield record(module,"feed4",packed+"bf08006000 "+mix);
+  yield record(module,"ratio4",packed+"bf00086000 "+pair+"0f5ec1 0f59c5 0f5cc8"+advance);
+  // Reassemble four scalar fields before the packed transform.
+  yield record(module,"merge4",packed+"bf00086000 b980000000 l: "+
+    "f30f1006 f30f104e04 0f14c1 f30f104e08 f30f10560c 0f14ca 0f16c1 "+
+    "0f54c6 0f56c7 0f59c4 0f58c5 0f1107 83c610 83c710 49 75 @l eb @again");
   // Pages 0x600 and 0x641 compete for the same tag. Both remain
   // resident in the private index. Alternate loads, stack or frame
   // transfers, then return to the first page.
