@@ -103,7 +103,7 @@ export class Compiler {
       "x87BoundInputs","x87Proven","x87Simple","x87Full","x87ProductLocals",
       "privateRecords","privateChecksSaved","privateSpanBlocks","wideX87Groups","wideX87Steps",
       "deferredPCs","deferredFlagSets","lazyFlagInputs","branchLoops","directCallChains","orderedX87Windows","forwardedX87Loads",
-      "callerX87Frames","wideX87Frames"];
+      "callerX87Frames","wideX87Frames","deferredX87Tags","hoistedX87Guards"];
     let last;
     if (this.#vm.measureCompile) {
       // (module (import "e" "t" (func (param i32 i32))) (export "t" (func 0)))

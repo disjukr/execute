@@ -830,6 +830,7 @@ fn Code::fp_guard(
   c : Code,
   plan : @optimize.SingleStage,
   wide_math : Bool,
+  fail : Int32,
 ) -> Unit {
   let prior = c.float_facts.unwrap_or(unknown_float)
   if wide_math {
@@ -839,7 +840,8 @@ fn Code::fp_guard(
     c.lit(0xe3fUL)
     c.op(0x83)
     c.lit(0x23fUL)
-    c.raw(b"\x52\x0d\x00")
+    c.op(0x52)
+    c.with_index(0x0d, fail)
   } else if prior.mode < 1 + plan.arithmetic.to_int() {
     if @ir.x87_observation() {
       c.fp_reason(1)
@@ -851,13 +853,14 @@ fn Code::fp_guard(
     c.op(0x52)
     if plan.arithmetic {
       if @ir.x87_observation() {
-        c.raw(b"\x0d\x00\x41\x00")
+        c.with_index(0x0d, fail)
+        c.raw(b"\x41\x00")
         c.fp_reason(2)
       }
       c.value(@ir.FSW)
       c.raw(b"\x42\x20\x83\x50\x72")
     }
-    c.raw(b"\x0d\x00")
+    c.with_index(0x0d, fail)
   }
   let empty = plan.empty & prior.empty.lnot()
   // Only temporaries above the incoming TOP are known live without
@@ -892,7 +895,7 @@ fn Code::fp_guard(
     c.lit(occupied.to_uint64())
     c.raw(b"\x83\x50\x45\x72")
   }
-  c.raw(b"\x0d\x00")
+  c.with_index(0x0d, fail)
 }
 
 ///|
@@ -975,25 +978,30 @@ fn Code::fp_image(
     c.fp_expand(slot, c.slot(FP_VALUE + id), double)
   }
   if live {
-    // All surviving writes are either normal (tag 0) or zero (tag 1).
-    c.value(@ir.FSW)
-    c.raw(b"\x42\x0a\x88")
-    if i != 0 {
-      c.lit((2 * i).to_uint64())
-      c.op(0x7c)
-    }
-    c.raw(b"\x42\x0e\x83")
-    c.set(c.slot(FP_BITS))
-    c.value(@ir.FTW)
-    c.lit(3UL)
-    c.value(FP_BITS)
-    c.raw(b"\x86\x42\x7f\x85\x83")
-    c.value(FP_TEMP)
-    c.raw(b"\x50\xad")
-    c.value(FP_BITS)
-    c.raw(b"\x86\x84")
-    c.set(VALUE + @ir.FTW)
+    c.fp_tag(i, c.slot(FP_TEMP))
   }
+}
+
+///|
+fn Code::fp_tag(c : Code, i : Int32, magnitude : Int32) -> Unit {
+  // All surviving writes are either normal (tag 0) or zero (tag 1).
+  c.value(@ir.FSW)
+  c.raw(b"\x42\x0a\x88")
+  if i != 0 {
+    c.lit((2 * i).to_uint64())
+    c.op(0x7c)
+  }
+  c.raw(b"\x42\x0e\x83")
+  c.set(c.slot(FP_BITS))
+  c.value(@ir.FTW)
+  c.lit(3UL)
+  c.value(FP_BITS)
+  c.raw(b"\x86\x42\x7f\x85\x83")
+  c.get(magnitude)
+  c.raw(b"\x50\xad")
+  c.value(FP_BITS)
+  c.raw(b"\x86\x84")
+  c.set(VALUE + @ir.FTW)
 }
 
 ///|
@@ -1411,7 +1419,18 @@ fn Code::fp_expression(
   let saved = FP_VALUE + plan.values.length()
   let changed = saved + 1
   c.raw(b"\x02\x40\x02\x40")
-  c.fp_guard(plan.stages[last], plan.wide_arithmetic)
+  let repeat = c.cells is Some({ guard_once: true, .. })
+  if repeat {
+    // Only a previous successful trip through this expression can
+    // have left pending cells. TOP, occupancy and FCW are invariant.
+    c.raw(b"\x02\x40")
+    c.get(FP_PENDING)
+    c.raw(b"\x50\x45\x0d\x00")
+  }
+  c.fp_guard(plan.stages[last], plan.wide_arithmetic, repeat.to_int())
+  if repeat {
+    c.op(0x0b)
+  }
   let strict = if plan.wide_arithmetic &&
     !(plan.stages[last].exit is Rounded(_, _, _, _)) {
     let flag = c.slot(changed + 1)

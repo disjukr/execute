@@ -726,9 +726,17 @@ can keep popped images in locals across iterations. Each block must
 restore the incoming stack height at its boundary. A loop that owns
 all its temporaries can defer their physical tags until a partial exit.
 A self edge can also update or pop a caller operand. These layouts
-(`callerX87Frames`) check the caller's physical tags and update them
-at each committed group or store checkpoint. Unsupported operations
-that access raw cells or observe tags reject the layout.
+(`callerX87Frames`) check the caller's physical tags and normally
+update them at each committed group or store checkpoint. Unsupported
+operations that access raw cells or observe tags reject the layout.
+
+If every checkpoint preserves TOP and occupancy and no other label
+can reuse an accumulator as a scratch register, the JIT reconstructs
+the changed tags from the last committed significands (`deferredX87Tags`).
+For a single expression in a single block with an invariant control word,
+a pending image proves its first successful trip. Later trips may reuse
+the control and occupancy checks (`hoistedX87Guards`). Each operand
+still has to pass its address, precision and range checks.
 
 When every group in such a frame uses binary64, including groups at
 other public entries, the JIT can keep binary64 words until recovery

@@ -100,7 +100,7 @@ fn float_sites(
       )
       is Some((until, plan)) {
       // A baseline may repeat the layout on a balanced self edge.
-      // Changing a caller cell then requires ordinary tag updates.
+      // Caller updates need a separate proof to defer physical tags.
       guard grouping is Dense32 || !block.successors.contains(block.pc) else {
         return None
       }
@@ -136,13 +136,49 @@ pub(all) struct BaselineCells {
   sites : Array[Map[Int32, FloatSite]]
   caller : Bool
   wide : Bool
+  accumulators : Int32
+  single_guard : Bool
+}
+
+///|
+/// If every checkpoint keeps TOP and the set of occupied cells,
+/// a normal or zero tag may be reconstructed from the final value.
+/// All consumers check occupancy alone. Neither a raw tag observer
+/// nor a change of TOP can occur between commits.
+/// Distinct public entries must not use the same cell as a temporary
+/// and as a caller-owned accumulator.
+fn fixed_accumulators(groups : Array[Map[Int32, FloatSite]]) -> Int32 {
+  let mut live = 0
+  let mut empty = 0
+  for sites in groups {
+    for _, site in sites {
+      for stage in site.plan.stages {
+        guard stage.height == 0 && (stage.vacant & stage.empty.lnot()) == 0 else {
+          return 0
+        }
+        empty = empty | stage.empty
+        for i, id in stage.slots {
+          let bit = 1 << (2 * i)
+          if id >= 0 && (stage.vacant & bit) == 0 {
+            guard (stage.occupied & bit) != 0 else { return 0 }
+            live = live | bit
+          }
+        }
+      }
+    }
+  }
+  if (live & empty) == 0 {
+    live
+  } else {
+    0
+  }
 }
 
 ///|
 /// A public label needs the same layout for a fresh stack and for
 /// every incoming link. All blocks must balance. On a self edge
 /// we can amortize a fixed layout even if an accumulator belongs
-/// to the caller. Keep its physical tags current at every commit.
+/// to the caller. Prove which tags can be restored at exit.
 /// Raw operations still reject the entire layout.
 pub fn baseline_frame32(
   blocks : Array[@cfg.Block],
@@ -179,7 +215,16 @@ pub fn baseline_frame32(
       }
       true
     })
-  Some({ sites, caller, wide, })
+  let accumulators = if caller { fixed_accumulators(sites) } else { 0 }
+  // A successful trip through the sole expression sets a pending
+  // bit. No other entry, tag mutation or control word write may
+  // make that bit a stale proof of the initial guards. Arithmetic
+  // can set sticky precision, but cannot clear it.
+  let single_guard = accumulators != 0 &&
+    blocks.length() == 1 &&
+    sites[0].length() == 1 &&
+    !blocks[0].steps.any(step => step.writes.any(w => w.0 == @ir.FCW))
+  Some({ sites, caller, wide, accumulators, single_guard, })
 }
 
 ///|

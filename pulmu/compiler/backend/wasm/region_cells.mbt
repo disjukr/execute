@@ -12,6 +12,8 @@ priv struct Cells {
   mut shifted : Bool
   defer_tags : Bool
   wide : Bool
+  accumulators : Int32
+  guard_once : Bool
 }
 
 ///|
@@ -88,6 +90,11 @@ fn Code::save_cells(c : Code, homes : Cells) -> Unit {
         if live != word {
           c.op(0x0b)
         }
+      }
+      if (homes.accumulators & (1 << (2 * i))) != 0 {
+        // This cell is occupied and has actually been written. The
+        // expanded significand distinguishes both zeros from normals.
+        c.fp_tag(i, VALUE + slot)
       }
       c.save(slot, VALUE + slot)
       c.save(slot + 1, VALUE + slot + 1)

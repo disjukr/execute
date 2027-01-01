@@ -176,6 +176,8 @@ interface PulmuMetrics {
   forwardedX87Loads?:number;
   callerX87Frames?:number;
   wideX87Frames?:number;
+  deferredX87Tags?:number;
+  hoistedX87Guards?:number;
   loopBodies?:number;
   loopPacks?:number;
   workerStarts?:number;

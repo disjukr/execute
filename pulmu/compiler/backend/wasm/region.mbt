@@ -2195,6 +2195,12 @@ pub fn emit(
     None => baseline_frame.map(frame => frame.sites)
   }
   let caller_cells = baseline_frame is Some({ caller: true, .. })
+  let accumulators = match baseline_frame {
+    Some(frame) => frame.accumulators
+    None => 0
+  }
+  let guard_once = baseline_frame is Some({ single_guard: true, .. }) &&
+    !@ir.x87_observation()
   let baseline_x87 = pe32_float &&
     (cells is Some(_) || (!batch && blocks.any(b => has_x87(b, 12))))
   let prove_single = optimize || baseline_x87
@@ -2215,7 +2221,10 @@ pub fn emit(
       height: 0,
       inputs: 0,
       written: 0UL,
-      defer_tags: !caller_cells && (baseline_x87 || defer_tags),
+      accumulators,
+      guard_once,
+      defer_tags: (!caller_cells || accumulators != 0) &&
+      (baseline_x87 || defer_tags),
       wide: baseline_frame is Some({ wide: true, .. }),
       shifted: false,
     })
@@ -4028,6 +4037,8 @@ pub fn emit(
     mark(143, c.x87_forwarded)
     mark(144, caller_cells.to_int())
     mark(145, c.wide_cells().to_int())
+    mark(146, accumulators.popcnt())
+    mark(147, guard_once.to_int())
     mark(106, c.range_reads)
     mark(107, c.range_scans)
     mark(93, single_groups)

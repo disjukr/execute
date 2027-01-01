@@ -154,6 +154,45 @@ test "a balanced PE32 self edge may update a live caller slot" {
 }
 
 ///|
+test "x87 tag recovery requires invariant occupancy at every checkpoint" {
+  fn backedge(bytes : Bytes) -> @cfg.Block {
+    ssa_block(0UL, bytes, [0UL, bytes.length().to_uint64()], long_mode=false)
+  }
+
+  fn frame(bytes : Bytes) -> BaselineCells {
+    let b = backedge(bytes)
+    baseline_frame32([b], _ => baseline(b.steps), None, cycles=true).unwrap()
+  }
+
+  let sum = b"\xd9\x03\xde\xc1\x49\x75\xf9"
+  assert_true(frame(sum) is { accumulators: 1, single_guard: true, .. })
+  // Two independent expressions may share the tag proof, but one
+  // completed group is insufficient to skip the other group's guard.
+  let pair = b"\xd9\x03\xde\xc1\x40\xd9\x03\xde\xc2\x49\x75\xf4"
+  assert_true(frame(pair) is { accumulators: 5, single_guard: false, .. })
+  // Storing the pushed value before FADDP exposes a different TOP
+  // at the intermediate checkpoint, even though the block balances.
+  let partial = b"\xd9\x03\xd9\x17\xde\xc1\x49\x75\xf7"
+  assert_true(frame(partial) is { accumulators: 0, single_guard: false, .. })
+  // FST ST(1) accepts an empty destination. Neither the live tag nor
+  // the occupancy check for a subsequent iteration can be deferred.
+  let hole = b"\xd9\x03\xdd\xd1\xd9\x1f\x49\x75\xf7"
+  assert_eq(frame(hole).accumulators, 0)
+  // One public loop updates ST(7). The other uses it as a temporary.
+  // A pending bit alone does not distinguish their two writes.
+  let first = backedge(b"\xd8\xc7\xdc\xc7\x49\x75\xf9")
+  let second = ssa_block(32UL, sum, [32UL, 39UL], long_mode=false)
+  let both = [first, second]
+  let mixed = baseline_frame32(
+    both,
+    i => baseline(both[i].steps),
+    None,
+    cycles=true,
+  ).unwrap()
+  assert_eq(mixed.accumulators, 0)
+}
+
+///|
 test "deferred tag writes require an owned stack at every store" {
   for mode in [false, true] {
     fn accepts(bytes : Bytes, depth : Int32) -> Bool {
