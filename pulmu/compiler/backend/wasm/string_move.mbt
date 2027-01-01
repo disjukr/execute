@@ -217,6 +217,41 @@ fn Code::copy_stream(
 }
 
 ///|
+/// Turn FIRST elements into a byte length and a signed cursor advance.
+/// The streams always receive the lowest physical address of the range.
+fn Code::string_span(
+  c : Code,
+  width : Int32,
+  pointers : Array[Int32],
+  backwards : Int32,
+  delta : Int32,
+) -> Unit {
+  let shift = width.ctz()
+  c.get(FIRST)
+  if shift > 0 {
+    c.lit(shift.to_uint64())
+    c.op(0x86)
+  }
+  c.tee(MOVE_ADDRESS)
+  c.set(delta)
+  c.get(backwards)
+  c.raw(b"\xa7\x04\x40")
+  c.lit(0UL)
+  c.get(MOVE_ADDRESS)
+  c.op(0x7d)
+  c.set(delta)
+  for ptr in pointers {
+    c.get(ptr)
+    c.get(delta)
+    c.op(0x7c)
+    c.lit(width.to_uint64())
+    c.op(0x7c)
+    c.set(ptr)
+  }
+  c.op(0x0b)
+}
+
+///|
 /// Copy complete elements starting at a legacy REP instruction. The
 /// private branch validates both streams up front. If that probe fails,
 /// retain both translations from one committed scalar iteration.
@@ -227,7 +262,6 @@ fn Code::repeat_move32(
   read : Int32,
   depth : Int32,
 ) -> Unit {
-  let shift = width.ctz()
   // Keep these locals distinct from the two embedded scalar checks.
   let base = @ir.SLOTS + step.nodes.length()
   let src = c.slot(base)
@@ -301,28 +335,7 @@ fn Code::repeat_move32(
     c.raw(b"\x0c\x01\x0b")
   }
   c.raw(b"\x0c\x01\x0b")
-  c.get(FIRST)
-  if shift > 0 {
-    c.lit(shift.to_uint64())
-    c.op(0x86)
-  }
-  c.tee(MOVE_ADDRESS)
-  c.set(delta)
-  c.get(backwards)
-  c.raw(b"\xa7\x04\x40")
-  c.lit(0UL)
-  c.get(MOVE_ADDRESS)
-  c.op(0x7d)
-  c.set(delta)
-  for ptr in [src, dst] {
-    c.get(ptr)
-    c.get(delta)
-    c.op(0x7c)
-    c.lit(width.to_uint64())
-    c.op(0x7c)
-    c.set(ptr)
-  }
-  c.op(0x0b)
+  c.string_span(width, [src, dst], backwards, delta)
   // Drop a previous batch before taking the sorted physical pair.
   // No service, exit or further probe is allowed while it is held.
   c.publish_word()

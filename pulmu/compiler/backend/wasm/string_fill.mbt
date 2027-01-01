@@ -119,6 +119,29 @@ fn Code::fill_pattern(c : Code, width : Int32) -> Unit {
 }
 
 ///|
+/// Fill TARGET bytes at MOVE_ADDRESS with the low accumulator pattern.
+fn Code::fill_stream(c : Code, width : Int32) -> Unit {
+  if width > 1 {
+    // Use memory.fill for repeated bytes (in particular zero).
+    c.value(0)
+    c.value(0)
+    c.raw(b"\x42\x08\x86\x85")
+    c.lit(if width == 2 { 0xff00UL } else { 0xffffff00UL })
+    c.raw(b"\x83\x50\x45\x04\x40")
+    c.fill_pattern(width)
+    c.op(0x05)
+  }
+  c.get(MOVE_ADDRESS)
+  c.value(0)
+  c.op(0xa7)
+  c.get(TARGET)
+  c.raw(b"\xfc\x0b\x00")
+  if width > 1 {
+    c.op(0x0b)
+  }
+}
+
+///|
 /// Limit the additional stores by both page offsets. REMAINDER holds
 /// DF and DI already points at the next element in that direction.
 fn Code::fill_room(c : Code, width : Int32, ptr : Int32) -> Unit {
@@ -234,24 +257,7 @@ fn Code::fill_tail(c : Code, step : @ir.Step, bits : Int32) -> Unit {
   c.op(0x7c)
   c.set(MOVE_ADDRESS)
   c.op(0x0b)
-  if width > 1 {
-    // Use memory.fill for repeated bytes (in particular zero).
-    c.value(0)
-    c.value(0)
-    c.raw(b"\x42\x08\x86\x85")
-    c.lit(if width == 2 { 0xff00UL } else { 0xffffff00UL })
-    c.raw(b"\x83\x50\x45\x04\x40")
-    c.fill_pattern(width)
-    c.op(0x05)
-  }
-  c.get(MOVE_ADDRESS)
-  c.value(0)
-  c.op(0xa7)
-  c.get(TARGET)
-  c.raw(b"\xfc\x0b\x00")
-  if width > 1 {
-    c.op(0x0b)
-  }
+  c.fill_stream(width)
   c.value(7)
   c.get(REMAINDER)
   c.op(0x7c)
