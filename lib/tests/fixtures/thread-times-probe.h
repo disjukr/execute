@@ -3,7 +3,10 @@ static HANDLE timing_ready,timing_resume;
 static DWORD WINAPI timed_guest_thread(void *unused)
 {
     LARGE_INTEGER frequency,start,now;
-    if (!SetEvent(timing_ready) || WaitForSingleObject(timing_resume,5000)!=WAIT_OBJECT_0 ||
+    /* Publish readiness in the wait request itself. A separate SetEvent
+     * can wake the observer while this thread is still running the code
+     * leading to its wait, before the last cycle charge is visible. */
+    if (SignalObjectAndWait(timing_ready,timing_resume,5000,FALSE)!=WAIT_OBJECT_0 ||
         !QueryPerformanceFrequency(&frequency) || !QueryPerformanceCounter(&start)) ExitProcess(175);
     do {
         if (!QueryPerformanceCounter(&now)) ExitProcess(175);
