@@ -12,7 +12,7 @@ import {summary} from "../pulmu/bench/gap.mjs";
 import {readPe32Compiler} from "../pulmu/bench/pe32.mjs";
 import {sliceTimings} from "./tier1-runner.mjs";
 
-const cases=["gather","records","stream","branch","sort","points","raster","tokens","callbacks","quantize","links","bins","consume","stereo","blend"];
+const cases=["gather","records","stream","branch","sort","points","raster","tokens","callbacks","quantize","links","bins","consume","stereo","blend","extents"];
 const {values:o,positionals}=parseArgs({allowPositionals:true,options:{
   runtime:{type:"string"},before:{type:"string"},after:{type:"string"},out:{type:"string"},
   rounds:{type:"string",default:"6"},warmup:{type:"string",default:"1"},

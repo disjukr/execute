@@ -74,6 +74,11 @@ const programs={
   // A pair of two-term dot products. The sources are ordinary
   // finite single-precision values. Each iteration writes two words.
   stereo:"c7030000c03f c743040000003f c74308000080bf c7430c00000040 l: d903 d84b04 40 d94308 d84b0c dec1 d91f d94304 d84b08 42 d9430c d80b dec1 d95f04 49 75 @l",
+  // A multi-entry loop alternates two integer tails. Convert a
+  // center and half-widths to six endpoints. The second case stores,
+  // reloads and overwrites stack words within one x87 expression.
+  extents:"c7030000c03f c743040000003f c74308000080bf c7430c00008040 c7431000002040 c743140000803e l: d903 d8630c d91f d94304 d86310 d95f04 d94308 d86314 d95f08 d903 d8430c d95f0c d94304 d84310 d95f10 d94308 d84314 d95f14 eb @tail tail: 49 f6c101 74 @a 40 eb @b a: 42 eb @b b: 31c2 eb @l",
+  freload:"c7030000c03f c743040000003f c74308000080bf c7430c00008040 c7431000002040 c743140000803e l: d903 d95c2404 d9442404 d84b0c d95c2404 d9442404 d84b08 d95c2408 d9442404 d8442408 d95c240c d944240c d95c2410 d9442408 d95c2414 eb @tail tail: 49 f6c101 74 @a 40 eb @b a: 42 eb @b b: 31c2 eb @l",
   // FLD / FST(P) retain logical stack order. Include exact signed
   // zeros and a double whose last bits must be rounded on store.
   fstack:"l: d903 d94304 d94308 d9430c d95b10 d95b14 d95b18 d95b1c 49 75 @l",

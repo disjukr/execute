@@ -205,6 +205,52 @@ NOINLINE static U stereo(void) {
     return sum;
 }
 
+/* Build componentwise intervals from a center and three half-widths.
+ * Both the low and high endpoints contribute to the final checksum. */
+struct Interval { struct Point low, high; };
+static struct Interval boxes[N];
+
+NOINLINE static void endpoints(const struct Point *p, const struct Point *w, struct Interval *out) {
+    out->low.x = p->x - w->x;
+    out->low.y = p->y - w->y;
+    out->low.z = p->z - w->z;
+    out->high.x = p->x + w->x;
+    out->high.y = p->y + w->y;
+    out->high.z = p->z + w->z;
+}
+
+static U hash_point(U hash, const struct Point *p) {
+    union { float f; U bits; } x = { p->x }, y = { p->y }, z = { p->z };
+    return ((hash * 33 + x.bits) ^ y.bits) * 33 + z.bits;
+}
+
+NOINLINE static U extents(void) {
+#if defined(_WIN32) && !defined(__SSE2__)
+    unsigned short saved, single = 0x7f;
+    __asm__ volatile ("fnstcw %0" : "=m"(saved));
+    __asm__ volatile ("fldcw %0" : : "m"(single) : "memory");
+#endif
+    for (U i = 0; i < N; i++) {
+        U x = a[i];
+        v[i] = (struct Point){ x * 0x1p-24f, x & 255, (x >> 8) & 255 };
+        u[i] = (struct Point){ x & 15, (x >> 16) & 31, x >> 27 };
+    }
+    U sum = 0;
+    for (U pass = 0; pass < 96; pass++) {
+        for (U i = 0; i < N; i++) endpoints(v + i, u + i, boxes + i);
+        v[pass].x = boxes[pass * 31].high.z;
+        sum = hash_point(sum, &boxes[pass].low);
+    }
+    for (U i = 0; i < N; i++) {
+        sum = hash_point(sum, &boxes[i].low);
+        sum = hash_point(sum, &boxes[i].high);
+    }
+#if defined(_WIN32) && !defined(__SSE2__)
+    __asm__ volatile ("fldcw %0" : : "m"(saved) : "memory");
+#endif
+    return sum;
+}
+
 NOINLINE static U raster(void) {
     U s = 0;
     for (U pass = 0; pass < 3; pass++) {
