@@ -87,10 +87,15 @@ const programs={
   // reloads and overwrites stack words within one x87 expression.
   extents:"c7030000c03f c743040000003f c74308000080bf c7430c00008040 c7431000002040 c743140000803e l: d903 d8630c d91f d94304 d86310 d95f04 d94308 d86314 d95f08 d903 d8430c d95f0c d94304 d84310 d95f10 d94308 d84314 d95f14 eb @tail tail: 49 f6c101 74 @a 40 eb @b a: 42 eb @b b: 31c2 eb @l",
   freload:"c7030000c03f c743040000003f c74308000080bf c7430c00008040 c7431000002040 c743140000803e l: d903 d95c2404 d9442404 d84b0c d95c2404 d9442404 d84b08 d95c2408 d9442404 d8442408 d95c240c d944240c d95c2410 d9442408 d95c2414 eb @tail tail: 49 f6c101 74 @a 40 eb @b a: 42 eb @b b: 31c2 eb @l",
-  // FLD / FST(P) retain logical stack order. Include exact signed
-  // zeros and a double whose last bits must be rounded on store.
+  // Sum four squares using register products and popping adds. The
+  // final square root also exercises inexact rounding at PC=24.
+  fquad:"c7030000c03f c743040000003f c74308000080bf c7430c00000040 l: d903 d8c8 d94304 d8c8 dec1 d94308 d8c8 dec1 d9430c d8c8 dec1 d9fa d95b10 49 75 @l",
+  // Fold status into EDX after FCOM, FCOMPP, FTST and FCOMP m32real.
+  fcompare:"c7030000c03f c743040000003f c74308000080bf l: d903 d94304 d8d1 dfe0 31c2 ded9 dfe0 31c2 d94308 d9e4 dfe0 31c2 d85b04 dfe0 31c2 49 75 @l",
   // FLD1, FLDZ, duplicate, change signs, exchange and drop three cells.
   fcells:"l: d9e8 d9ee d9c1 d9e0 d9c9 d9e1 ddd2 ddd9 ddd8 ddd8 dfe0 49 75 @l",
+  // FLD / FST(P) retain logical stack order. Include exact signed
+  // zeros and a double whose last bits must be rounded on store.
   fstack:"l: d903 d94304 d94308 d9430c d95b10 d95b14 d95b18 d95b1c 49 75 @l",
   fzero:"c70300000080 l: d903 d95314 d95b18 49 75 @l",
   fround:"c7430455555555 c743085555d53f l: dd4304 d95b20 49 75 @l",
