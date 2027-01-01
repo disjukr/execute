@@ -33,6 +33,9 @@ pub(all) struct TripProbe {
   low : Int32
   high : Int32
   single_page : Bool
+  // On the anchor this includes every user of its translation.
+  // On a separate page each member checks its own access.
+  writes : Bool
 }
 
 ///|
@@ -64,7 +67,7 @@ fn trip_probes(
     } else {
       forms.push(linear_node(node, forms, s.nodes))
     }
-    guard node is Check(addr, 4, false, _) && forms[addr] is Some(form) else {
+    guard node is Check(addr, 4, false, writes) && forms[addr] is Some(form) else {
       continue
     }
     let row = form.row
@@ -79,17 +82,25 @@ fn trip_probes(
         let old = probes[p]
         probes[p] = {
           ..old,
+          writes: old.writes || writes,
           low: old.low.min(delta),
           high: old.high.max(delta + 4),
         }
-        probes[id] = { anchor: p, delta, low: 0, high: 0, single_page, }
+        probes[id] = { anchor: p, delta, low: 0, high: 0, single_page, writes, }
         shared = true
         break
       }
     }
     if !shared {
       groups.push((id, row))
-      probes[id] = { anchor: id, delta: 0, low: 0, high: 4, single_page, }
+      probes[id] = {
+        anchor: id,
+        delta: 0,
+        low: 0,
+        high: 4,
+        single_page,
+        writes,
+      }
     }
   }
   probes

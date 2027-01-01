@@ -38,8 +38,9 @@ fn Code::trip_pointer(
   addr : Int32,
   width : Int32,
   probes : Map[Int32, @optimize.TripProbe]?,
-  read_cache~ : Bool = false,
+  writes : Bool,
 ) -> Unit {
+  let mut read_cache = !writes
   let mut shift = 0
   let mut size = width
   if probes is Some(table) && table.get(id) is Some(group) {
@@ -59,7 +60,7 @@ fn Code::trip_pointer(
         c.raw(b"\x04\x7e")
         c.value(addr)
         c.set(MOVE_ADDRESS)
-        c.indexed_pointer(width, TARGET, depth=1)
+        c.indexed_pointer(width, TARGET, depth=1, read_cache~)
         c.op(0x05)
       }
       c.value(group.anchor)
@@ -72,6 +73,9 @@ fn Code::trip_pointer(
       }
       return
     }
+    // A load can be the first access to a span that a later
+    // instruction writes through the same physical pointer.
+    read_cache = !group.writes
     if group.single_page {
       shift = -group.low
       size = group.high - group.low
@@ -199,7 +203,8 @@ fn Code::branch_trip(
       }
       match node {
         Literal(_) | CodeAddress(_) => continue
-        Check(addr, width, _, _) => c.trip_pointer(id, addr, width, probes)
+        Check(addr, width, _, writes) =>
+          c.trip_pointer(id, addr, width, probes, writes)
         Load(pointer, _, width) =>
           if plan.updates is Some(u) {
             c.word_read(u.reads[pointer], pointer, width)

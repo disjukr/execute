@@ -1166,6 +1166,10 @@ but still reads their values on every trip. The first branch must
 select the update block before any of its guest data is read.
 If a later read has an unresolved overlap with a pending store, or a
 probe fails, the public header executes the uncommitted trip in order.
+Read-only operands can also use a live readable tag when the writable
+index has no entry. A translation shared with a later store needs write
+permission from the start, including when the first operation is a read.
+A member on a neighbouring page checks its own access independently.
 Only a completed backedge writes the bytes, debits the budget and
 contributes to transfer counts. Both exit paths retain their original
 labels and precise flag results. The private loop releases any inherited

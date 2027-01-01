@@ -136,13 +136,7 @@ fn Code::word_path(
           continue
         }
         Check(addr, width, _, writes) =>
-          c.trip_pointer(
-            id,
-            addr,
-            width,
-            probes,
-            read_cache=!writes && !path.probes.contains(id),
-          )
+          c.trip_pointer(id, addr, width, probes, writes)
         Load(ptr, _, width) => c.word_read(path.reads[ptr], ptr, width)
         _ => {
           if c.save_word(i) {
