@@ -710,6 +710,9 @@ more consecutive x87 operations with at least three binary32 stores.
 The shared compiler keeps its batching policy for self loops. The
 synchronous path checks the same lease and falls back to its existing
 per-operand translations whenever the group cannot be proved.
+For two-page repairs, the same direct arm also requires zero bases
+for the affected segments. A miss uses the complete segmented addresses
+and checks both pages of each crossing in the original order.
 
 Dense PE32 self loops can keep popped images in fixed locals across
 batched stores. Every stage must own the cells it touches, and each

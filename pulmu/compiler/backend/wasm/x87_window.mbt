@@ -31,8 +31,7 @@ fn Code::fp_window(
   }
   // The synchronous adapter has no per-operand index shortcut here.
   // It can use only the complete arm with the original slow accesses.
-  let staged = c.short_access &&
-    !double &&
+  let staged = !double &&
     plan.stages.length() >= 3 &&
     plan.stages.all(s => {
       s.exit is (Write(_, @fp.F32, _) | Finish | Test(_, _, _))

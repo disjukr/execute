@@ -261,7 +261,11 @@ fn Code::fp_memory(
   }
   // Validate a private translation for this operand. Crossings,
   // aliasing writes and lost leases still need both page checks.
-  let fast = !c.short_access && c.leased
+  // The slow arm of a complete window has already missed its
+  // private check. Keep both pages and the original segment bias.
+  let fast = !c.short_access &&
+    c.leased &&
+    !(window is Some({ staged: true, .. }))
   if fast {
     // Use the same block depth for a failed window and a failed
     // single translation. Neither can skip a tail-page check.
