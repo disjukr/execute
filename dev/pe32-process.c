@@ -514,6 +514,25 @@ NOINLINE static U quantize(void) {
     return s;
 }
 
+/* Look up a key in a two-choice table. Only matching tags can
+ * consume a value. Keep misses and hits in the checksum. */
+NOINLINE static U lookup_pair(const struct Item *entry, U key) {
+    if ((entry->key & 255) == key) return entry->value;
+    if ((entry->weight & 255) == key) return entry->next;
+    return key + 1;
+}
+
+NOINLINE static U lookups(void) {
+    U sum = 0;
+    for (U pass = 0; pass < 128; pass++) {
+        for (U i = 0; i < N; i++) {
+            U key = (pass ^ a[i]) & 255;
+            sum += lookup_pair(&table[indices[i]], key);
+        }
+    }
+    return sum;
+}
+
 static int checksum(void) {
     setup();
     return (CASE() & 0x3fffffffU) + 1;
