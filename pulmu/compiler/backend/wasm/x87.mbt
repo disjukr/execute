@@ -293,7 +293,7 @@ fn Code::fp_memory(
     }
     c.private_slow()
   }
-  if c.batch || !c.shared {
+  if c.stream_banks() || !c.shared {
     c.bank = translation_bank(step, id)
   }
   c.map_operand(fast.to_int(), FP_ADDRESS, width, write, FP_POINTER)
@@ -379,7 +379,7 @@ fn Code::fp_read_span(
     read()
     c.private_slow()
   }
-  c.bank = if c.batch { translation_bank(step, id) } else { 0 }
+  c.bank = if c.stream_banks() { translation_bank(step, id) } else { 0 }
   c.map_operand(
     if fast {
       3

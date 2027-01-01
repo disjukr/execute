@@ -203,12 +203,38 @@ fn register_bank(reg : Int32) -> Int32 {
 }
 
 ///|
+/// PE32 has several independent streams even in a read-only loop
+/// or a split repair where no store stripe is held across steps.
+fn Code::stream_banks(c : Code) -> Bool {
+  c.batch || (c.paged && c.relocate is Some((_, false)))
+}
+
+///|
 /// Keep independent address streams in different locals. A scaled
 /// index uses the general bank, leaving an unscaled base (including
 /// a register plus a literal displacement) in its register's bank.
 /// Only the full page tag can hit. Reads and writes use separate
 /// (tag, address delta, stripe) triples even for the same register.
 fn translation_bank(step : @ir.Step, a : Int32) -> Int32 {
+  // PE32 wraps the effective offset before adding DS, ES, CS or
+  // SS. Look through those nodes only to choose a cache. translate
+  // still tags the complete linear address, with separate rights.
+  let a = if a >= @ir.SLOTS &&
+    step.nodes[a - @ir.SLOTS] is Bin(Add, seg, offset) &&
+    seg >= @ir.DATA_BASES &&
+    seg < @ir.DATA_BASES + 4 {
+    offset
+  } else {
+    a
+  }
+  let a = if a >= @ir.SLOTS &&
+    step.nodes[a - @ir.SLOTS] is Bin(And, source, mask) &&
+    mask >= @ir.SLOTS &&
+    step.nodes[mask - @ir.SLOTS] is Literal(0xffffffffUL) {
+    source
+  } else {
+    a
+  }
   if a < @ir.SLOTS {
     return register_bank(a)
   }

@@ -424,7 +424,8 @@ fn Code::step(
       i += 1
       continue
     }
-    if (self.batch || (self.paged && !self.shared)) && node is Check(a, _, _, _) {
+    if node is Check(a, _, _, _) &&
+      (self.stream_banks() || (self.paged && !self.shared)) {
       self.bank = translation_bank(step, a)
     }
     if grouped_reads && self.shared && !self.held && node is Load(ptr, _, _) {
@@ -2406,8 +2407,8 @@ pub fn emit(
     let separate = inputs is Some(incoming) && incoming[index] == 0
     c.batch = batch && (!separate || (cycle && writes))
     if separate {
-      // An unbatched access uses the general bank, even after a block
-      // that assigned a register-specific bank to its last operand.
+      // Start in the general bank. Never inherit a register-specific
+      // choice from the last operand of an unrelated block.
       c.bank = 0
     }
     // A two-block loop can also reuse a translation. In particular
