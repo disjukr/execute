@@ -27,7 +27,7 @@ static void check_wide_resolver(void)
     ADDRINFOEXW *answer=NULL,extended={.ai_family=AF_INET,.ai_socktype=SOCK_STREAM};
     HANDLE token=NULL;
     OVERLAPPED op={0};
-    struct timeval deadline={.tv_usec=40000};
+    struct timeval deadline={.tv_usec=40000},long_deadline={.tv_sec=10};
     if (GetAddrInfoW(L"echo.test",L"https",&hints,&standard) || !standard ||
         !standard->ai_canonname || standard->ai_canonname[0]!='e' ||
         standard->ai_family!=AF_INET || !standard->ai_next || standard->ai_next->ai_family!=AF_INET6 ||
@@ -73,6 +73,13 @@ static void check_wide_resolver(void)
         GetAddrInfoExOverlappedResult(&op)!=WSAETIMEDOUT) ExitProcess(89);
     if (GetAddrInfoExW(L"slow.test",NULL,NS_DNS,NULL,NULL,&answer,&deadline,NULL,NULL,NULL)!=WSAETIMEDOUT ||
         answer) ExitProcess(90);
+    /* A timed request that completes before its deadline still owns
+     * its answer, including after a timeout reused the same OVERLAPPED. */
+    if (GetAddrInfoExW(L"127.0.0.1",NULL,NS_ALL,NULL,&extended,&answer,&long_deadline,&op,NULL,&token)!=WSA_IO_PENDING ||
+        WaitForSingleObject(resolver_done,10000) || GetAddrInfoExOverlappedResult(&op) ||
+        !answer || ((SOCKADDR_IN *)answer->ai_addr)->sin_addr.s_addr!=htonl(INADDR_LOOPBACK) ||
+        GetAddrInfoExCancel(&token)!=WSA_INVALID_HANDLE) ExitProcess(94);
+    FreeAddrInfoExW(answer);
     CloseHandle(resolver_done);
 }
 

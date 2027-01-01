@@ -8,7 +8,6 @@
 
 #ifdef _WIN64
 __declspec(dllimport) NTSTATUS WINAPI NtQuerySystemTime(LARGE_INTEGER *);
-__declspec(dllimport) NTSTATUS WINAPI NtQueryPerformanceCounter(LARGE_INTEGER *,LARGE_INTEGER *);
 __declspec(dllimport) NTSTATUS WINAPI RtlSleepConditionVariableSRW(CONDITION_VARIABLE *,SRWLOCK *,LARGE_INTEGER *,ULONG);
 __declspec(dllimport) void WINAPI RtlWakeConditionVariable(CONDITION_VARIABLE *);
 __declspec(dllimport) void WINAPI RtlWakeAllConditionVariable(CONDITION_VARIABLE *);
@@ -24,6 +23,7 @@ unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
 #else
 #include "../wow64/threadpool.h"
 #endif
+#include "relative-timer-clock.h"
 
 #define TRACE(...) ((void)0)
 #define assert(expression) do { if (!(expression)) __builtin_trap(); } while (0)
@@ -119,14 +119,6 @@ static void timer_unlock(void) { RtlReleaseSRWLockExclusive(&timerqueue.lock); }
 static struct threadpool_object *impl_from_TP_TIMER(TP_TIMER *timer)
 {
     return (struct threadpool_object *)timer;
-}
-
-static ULONGLONG relative_timer_clock(void)
-{
-    LARGE_INTEGER now,frequency;
-    NtQueryPerformanceCounter(&now,&frequency);
-    return (now.QuadPart/frequency.QuadPart)*10000000ull+
-        (now.QuadPart%frequency.QuadPart)*10000000ull/frequency.QuadPart;
 }
 
 static void update_timers(ULONGLONG unused)

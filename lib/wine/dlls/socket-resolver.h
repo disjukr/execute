@@ -3,6 +3,7 @@
  * adapter. An application may release all its storage as soon as a
  * cancellation or timeout completes, even if that adapter is still busy.
  */
+#include "relative-timer-clock.h"
 #include "wine-wide-resolver.inc"
 
 static int lookup_status(int code)
@@ -40,6 +41,7 @@ struct address_query {
     LPLOOKUPSERVICE_COMPLETION_ROUTINE callback;
     ADDRINFOEXW **result;
     PTP_TIMER timer;
+    ULONGLONG deadline;
     BOOL private_event;
     struct addrinfo hints;
     const WCHAR *node,*service;
@@ -98,9 +100,18 @@ static void CALLBACK resolve_address(PTP_CALLBACK_INSTANCE instance,void *contex
     ADDRINFOEXW *addresses=NULL;
     EnterCriticalSection(&socket_cs);
     BOOL active=!!query->op;
+    BOOL timed=active && query->timer;
     LeaveCriticalSection(&socket_cs);
     if (active) {
         int error=getaddrinfoW(query->node,query->service,&query->hints,&addresses);
+        /* The timer worker may still be starting when a late reply
+         * arrives. Enforce the same deadline on the resolver path.
+         * Cancellation and notification still go through the token. */
+        if (timed && relative_timer_clock()>=query->deadline) {
+            FreeAddrInfoExW(addresses);
+            addresses=NULL;
+            error=WSAETIMEDOUT;
+        }
         complete_address_query(query->token,error,addresses);
     }
     free(query);
@@ -145,7 +156,9 @@ static int submit_address_query(const WCHAR *node,const WCHAR *service,struct ad
     if (handle) *handle=query->token;
     if (timeout) {
         LARGE_INTEGER due;
-        due.QuadPart=-((LONGLONG)timeout->tv_sec*10000000+(LONGLONG)timeout->tv_usec*10);
+        LONGLONG ticks=(LONGLONG)timeout->tv_sec*10000000+(LONGLONG)timeout->tv_usec*10;
+        query->deadline=relative_timer_clock()+ticks;
+        due.QuadPart=-ticks;
         SetThreadpoolTimer(query->timer,(FILETIME *)&due,0,0);
     }
     LeaveCriticalSection(&socket_cs);
