@@ -215,6 +215,23 @@ export function* pe32Cases(module) {
   yield record(module,"merge4",packed+"bf00086000 b980000000 l: "+
     "f30f1006 f30f104e04 0f14c1 f30f104e08 f30f10560c 0f14ca 0f16c1 "+
     "0f54c6 0f56c7 0f59c4 0f58c5 0f1107 83c610 83c710 49 75 @l eb @again");
+  // Keep the sign and mantissa, set the exponent to make every
+  // source finite and nonzero. Compare truncation with nearest-even,
+  // four-lane conversion and a write feeding the next iteration.
+  const signed="b8ffff7f80 660f6ef0 0fc6f600 b800000043 660f6ef8 0fc6ff00 ";
+  const scalar=signed+"b80000903f 660f6ec8 b8000020c1 660f6ed0 again: be00006000 ";
+  const read=" l: f30f1006 0f54c6 0f56c7 ";
+  const step=" 83c604 83c704 49 75 @l eb @again";
+  const array=scalar+"bf00086000 b900020000"+read;
+  const trunc="f30f59c1 f30f58c2 f30f2cc0 01c2 0107"+step;
+  yield record(module,"toInt",array+trunc);
+  yield record(module,"toIntMix",scalar+"bf04006000 b9ff010000"+read+trunc);
+  yield record(module,"roundInt",array+"f30f59c1 f30f5cc2 f30f2dc0 31c2 8907"+step);
+  yield record(module,"toIntD",array+"f30f5ac0 f20f2cc0 01c2 0107"+step);
+  const lanes=signed+"again: be00006000 bf00086000 b980000000 l: 0f1006 0f54c6 0f56c7 ";
+  const store=" 0f1107 83c610 83c710 49 75 @l eb @again";
+  yield record(module,"toInt4",lanes+"f30f5bc0"+store);
+  yield record(module,"roundInt4",lanes+"660f5bc0"+store);
   // Pages 0x600 and 0x641 compete for the same tag. Both remain
   // resident in the private index. Alternate loads, stack or frame
   // transfers, then return to the first page.
