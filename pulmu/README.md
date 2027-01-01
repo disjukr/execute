@@ -1383,9 +1383,15 @@ consistently reaches one other module, a small callee or return path can
 join it at a CPU slice boundary. This emits ordinary Tier 1 code, with
 the same indirect target checks and instruction budget. All entry pages
 must be current and retain the other pages as dependencies. The combined
-module uses absolute addresses and stays private to this worker. Larger
-functions continue through the link cache to avoid inflating the dispatch
-table and the number of live registers.
+module stays private to this worker. Synchronous joins use absolute
+addresses, while offloaded jobs use offsets from the triggering page.
+
+The usual limit is 40 labels. With private path profiling enabled and
+page promotions off, a PE32 worker can join up to 96 labels on the same
+page if one side has at most eight. Both modules must still own all the
+labels at nomination and delivery. A competing installation, a borrowed
+label or an incomplete answer keeps the previous bindings. Larger pairs
+remain eligible for path selection.
 The baseline can link observed indirect targets and fuse a recurring
 round trip across two pages. The latter module
 stays local to its worker. It checks the generation on page transitions

@@ -2322,7 +2322,16 @@ export class PagedCpu {
     // handoff would then become invisible to the edge sampler. Still
     // allow small extensions and same-page consolidation.
     const separate = merge && this.#options.pages?.hotPaths && (a & MASK) !== (b & MASK);
-    if (!roots || roots.length > 40 || separate) {
+    // With page promotion disabled, a small same-page neighbour can
+    // complete a frequently executed PE32 loop. Preserve the entire
+    // entry set, including cold labels. Keep larger or borrowed graphs
+    // available to the existing path selector.
+    const large = roots?.length > 40;
+    const extend = large && roots.length <= 96 && small && !busy &&
+      !this.#longMode && this.#offload && one.tier === 1 && this.#options.pages?.hotPaths &&
+      this.#options.pages.promotions === false && roots.every(pc => (pc & MASK) === (a & MASK)) &&
+      this.#ownsPath(roots, one, two);
+    if (!roots || (large && !extend) || separate) {
       if (this.#samples && one.tier === 1) {
         this.#paths ??= {pathLarge:0, pathRequested:0, pathInstalled:0, pathInputs:0, pathOutputs:0,
           pathEstimatedMs:0, pathSavingsMs:0, pathCompileMs:0, pathInstallMs:0};
@@ -2390,7 +2399,7 @@ export class PagedCpu {
       if (tier === 1) promotionEvent(trace, "mergeJob");
       this.#compileRegion(origin, chunks, message, result => {
         if (chunks.get(origin).entries.get(a) !== one || chunks.get(b & MASK).entries.get(b) !== two) return;
-        if ((path || merge) && !this.#ownsPath(roots, one, two)) return;
+        if ((path || merge || extend) && !this.#ownsPath(roots, one, two)) return;
         if (tier === 1 && result.compileMs > 0) this.#recordCost(result.compileMs, roots.length);
         const begin = path && performance.now();
         if (!this.#installJoin(a, b, one, two, chunks, roots, result.module, result.wasmBytes, origin, plan.edges, !!path)) return;
