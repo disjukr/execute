@@ -557,6 +557,65 @@ NOINLINE static U lookups(void) {
     return sum;
 }
 
+/* Force the Win32 kernels with binary64 results to use the same
+ * rounding precision as Wasm. All operands stay far inside the
+ * binary64 exponent range. Fold both words into the checksum. */
+static double channel[N], buffer[N];
+
+static void setup_double(void) {
+#ifdef _WIN32
+    unsigned short control = 0x27f;
+    __asm__ volatile ("fldcw %0" : : "m"(control) : "memory");
+#endif
+    for (U i = 0; i < N; i++) {
+        channel[i] = ((int)(a[i] >> 8) - 8388608) / 8191.0;
+        buffer[i] = (double)(a[i] & 65535) + 1.25;
+    }
+}
+
+static U fold_double(double d) {
+    union { double d; U half[2]; } v = { d };
+    return mix(v.half[0]) ^ v.half[1];
+}
+
+/* A live x87 accumulator crosses both rounded divisions and sums.
+ * The input shifts by one element at a time. */
+NOINLINE static double ratio_sum(const double *x, const double *y) {
+    double total = 0;
+    for (U i = 0; i < N / 2; i++) total += x[i] / y[i];
+    return total;
+}
+
+NOINLINE static U ratios(void) {
+    setup_double();
+    U sum = 0;
+    for (U i = 0; i < 384; i++)
+        sum = mix(sum) + fold_double(ratio_sum(channel + i, buffer));
+    return sum;
+}
+
+/* A one-pole filter stores every output and feeds it into the next
+ * iteration. A store can overwrite C1 while PE stays set. */
+NOINLINE static void lowpass(double *dst, const double *src, double alpha) {
+    double previous = src[N - 1];
+    for (U i = 0; i < N; i++) {
+        previous += alpha * (src[i] - previous);
+        dst[i] = previous;
+    }
+}
+
+NOINLINE static U smoothing(void) {
+    setup_double();
+    for (U i = 0; i < 96; i++) {
+        lowpass(buffer, channel, 0.3725);
+        lowpass(channel, buffer, 0.825);
+    }
+    U sum = 0;
+    for (U i = 0; i < N; i++)
+        sum = mix(sum) + fold_double(channel[i]) + fold_double(buffer[i]);
+    return sum;
+}
+
 static int checksum(void) {
     setup();
     return (CASE() & 0x3fffffffU) + 1;
