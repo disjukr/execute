@@ -183,26 +183,30 @@ test("binary32 range counters distinguish normal checks and count only the execu
   const guard=(base,width,mask=0x7fffffff)=>`
     local.get 0 i64.const ${mask} i64.and local.tee 2
     i64.const ${base} i64.sub i64.const ${width} i64.ge_u`;
+  const leaf=abs=>`
+    local.get 0 i32.wrap_i64 f32.reinterpret_i32 ${abs} i32.reinterpret_f32 local.tee 3
+    i32.const 796917760 i32.sub i32.const 469762048 i32.gt_u`;
   const bytes=assemble(`(module
-    (func (export "f") (param i64 i32) (result i32) (local i64)
+    (func (export "f") (param i64 i32) (result i32) (local i64 i32)
+      ${leaf("")} drop
       ${guard(0x800000,0x7f000000,0xffffffff)} drop
       ${guard(0x800000,0x7f000000)} drop
       local.get 0 i64.const 2147483647 i64.and local.tee 2
       i64.const 796917760 i64.sub i64.const 469762048 i64.gt_u drop
       local.get 1
       if (result i32)
+        ${leaf("f32.abs")} drop
         ${guard(0x800001,0x7effffff)}
       else
         ${guard(0x3f800000,0x800000)}
       end))`);
   const probe=countedOperations(bytes),body=new WebAssembly.Instance(probe.module);
-  assert.equal(probe.declared.entry.f32LeafInputs,1);
-  const counts=({f32NormalChecks:n,f32RangeChecks:r,f32ProductChecks:p})=>[n,r,p];
-  assert.deepEqual(counts(probe.declared.entry),[1,1,1]);
+  const counts=({f32NormalChecks:n,f32RangeChecks:r,f32ProductChecks:p,f32LeafInputs:l})=>[n,r,p,l];
+  assert.deepEqual(counts(probe.declared.entry),[1,1,1,2]);
   assert.equal(body.exports.f(0xbf800000n,0),0);
-  assert.deepEqual(counts(probe.sample(body).entry),[1,1,0]);
+  assert.deepEqual(counts(probe.sample(body).entry),[1,1,0,1]);
   assert.equal(body.exports.f(0x00800000n,1),1);
-  assert.deepEqual(counts(probe.sample(body).entry),[1,0,1]);
+  assert.deepEqual(counts(probe.sample(body).entry),[1,0,1,2]);
 });
 
 test("a paired baseline can keep its second export and count only the selected branch",()=>{

@@ -93,12 +93,20 @@ function movesLikeSlowAccess(code,i) {
 // range variant narrows one or both ends for downstream operations.
 // A stack span or a 64-bit exponent check must not count as binary32.
 export function binary32Check(code,i) {
-  if (code[i]!=="i64.ge_u" && code[i]!=="i64.gt_u" || code[i-2]!=="i64.sub" ||
-      code[i-5]!=="i64.and" || code[i-6]!=="i64.const 2147483647" ||
-      !/^local\.tee /.test(code[i-4]) ||
-      !/^i64\.const \d+$/.test(code[i-3]) || !/^i64\.const \d+$/.test(code[i-1])) return;
+  // Typed leaves take the absolute value before reading the bits.
+  // Older recordings and fp_normal mask the sign in an i64 instead.
+  const typed=code[i]==="i32.gt_u";
+  if (typed) {
+    if (code[i-6]!=="f32.abs" || code[i-5]!=="i32.reinterpret_f32" ||
+        code[i-2]!=="i32.sub") return;
+  } else if (code[i]!=="i64.ge_u" && code[i]!=="i64.gt_u" ||
+      code[i-6]!=="i64.const 2147483647" || code[i-5]!=="i64.and" ||
+      code[i-2]!=="i64.sub") return;
+  const literal=typed?/^i32\.const \d+$/:/^i64\.const \d+$/;
+  if (!/^local\.tee /.test(code[i-4]) ||
+      !literal.test(code[i-3]) || !literal.test(code[i-1])) return;
   const lower=Number(code[i-3].slice(10));
-  const inclusive=code[i]==="i64.gt_u";
+  const inclusive=typed || code[i]==="i64.gt_u";
   const width=Number(code[i-1].slice(10))+Number(inclusive);
   if (lower<0x800000 || !width || lower+width>0x7f800000) return;
   if (inclusive) return "f32LeafInputs";
