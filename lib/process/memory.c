@@ -370,10 +370,14 @@ uint64_t pulmu_page_lookup(uint64_t va,unsigned access)
         ((access&WRITE) && !(state&PTE_DIRTY))) return UINT64_MAX;
     if (state&PTE_IMAGE) page_in(va);
     /* The same PTE certifies both rights. A clean write-watch page must
-     * still fault on its first write. Never cache section or code aliases. */
+     * still fault on its first write. Section aliases need a fresh lease. */
     unsigned flags=((state&PTE_SECTION) ? PULMU_SECTION : 0) |
                    (may_write_code(state) ? PULMU_CODE : 0);
     if (!flags) flags=(unsigned)(state>>1)&((state&PTE_DIRTY) ? READ|WRITE : READ);
+    /* A private RX mapping often supplies constants and jump tables.
+     * Only a successful data read may publish its translation. Never
+     * grant a write tag or cache an executable page that can change. */
+    else if (access==READ && flags==PULMU_CODE && !(state&(WRITE<<1))) flags|=READ;
     return (uintptr_t)physical(state) | flags;
 }
 void *vm_host(uintptr_t va) {
