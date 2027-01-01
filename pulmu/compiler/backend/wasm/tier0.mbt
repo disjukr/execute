@@ -502,6 +502,22 @@ fn Code::t_action(c : Code, op : Int32, slow : Int32) -> Unit {
       } else {
         c.t_x87_register(slow)
       }
+    @tape.X87_ARITH =>
+      if @ir.x87_observation() {
+        c.with_index(0x0c, slow)
+      } else {
+        c.t_word(8, @tape.FP_MEMORY.to_uint64())
+        c.raw(b"\xa7\x04\x40")
+        c.t_address()
+        c.op(0x0b)
+        c.get(FRAME)
+        c.get(T_PC)
+        c.get(T_WORD)
+        c.get(T_ADDR)
+        c.with_index(0x10, T_X87_ARITH)
+        c.op(0x45)
+        c.with_index(0x0d, slow)
+      }
     @tape.FLD32 | @tape.FST32 =>
       if @ir.x87_observation() {
         c.with_index(0x0c, slow)

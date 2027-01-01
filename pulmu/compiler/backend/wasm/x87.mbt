@@ -509,6 +509,7 @@ fn Code::fp_normal(
   id : Int32,
   product : (Int32, Int32?)?,
   limits~ : (UInt64, UInt64)? = None,
+  fail~ : Int32 = 0,
 ) -> Unit {
   c.fp_magnitude(id)
   c.tee(c.slot(FP_TEMP))
@@ -528,17 +529,20 @@ fn Code::fp_normal(
     // A division needs a zero numerator, a product either zero input.
     c.raw(b"\x04\x40")
     c.value(FP_TEMP)
-    c.raw(b"\x50\x45\x0d\x01")
+    c.raw(b"\x50\x45")
+    c.with_index(0x0d, fail + 1)
     c.fp_magnitude(left)
     c.raw(b"\x50\x45")
     if right is Some(j) {
       c.fp_magnitude(j)
       c.raw(b"\x50\x45\x71")
     }
-    c.raw(b"\x0d\x01\x0b")
+    c.with_index(0x0d, fail + 1)
+    c.op(0x0b)
   } else {
     c.value(FP_TEMP)
-    c.raw(b"\x50\x45\x71\x0d\x00")
+    c.raw(b"\x50\x45\x71")
+    c.with_index(0x0d, fail)
   }
 }
 
@@ -1047,6 +1051,7 @@ fn Code::fp_increment(
   op : Int32,
   left : Int32,
   right : Int32,
+  precision~ : Bool = false,
 ) -> Unit {
   fn wide(id : Int32) -> Unit {
     c.fp_number(id)
@@ -1094,7 +1099,18 @@ fn Code::fp_increment(
       wide(if op == @fp.DIV { left } else { result })
     }
   }
-  c.raw(b"\xa2\x44\x00\x00\x00\x00\x00\x00\x00\x00\x64\xad\x42\x09\x86")
+  if precision {
+    // Tier 0 can arrive with PE clear. The finite residual product
+    // is positive on a magnitude increment and nonzero on either
+    // inexact direction. Ignore the sign of an exact zero.
+    c.raw(b"\xa2\xbd")
+    c.tee(c.slot(FP_TEMP))
+    c.raw(b"\x42\x00\x55\xad\x42\x09\x86")
+    c.value(FP_TEMP)
+    c.raw(b"\x42\x01\x86\x50\x45\xad\x42\x05\x86\x84")
+  } else {
+    c.raw(b"\xa2\x44\x00\x00\x00\x00\x00\x00\x00\x00\x64\xad\x42\x09\x86")
+  }
 }
 
 ///|

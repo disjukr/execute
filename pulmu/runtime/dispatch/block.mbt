@@ -54,6 +54,10 @@ fn Snapshot::build(
       return self.unpack_tape(pc, count, frame)
     }
   }
+  // A shared tape can reach a CPU with different page tags. Publish
+  // portable arithmetic operations and check availability again when
+  // executing. On checked-only private tapes, keep a bound memory handler.
+  let cached = set != 0UL || @frame.can_lease()
   let mut hints : Array[Int32]? = None
   let words = []
   let mut at = pc
@@ -90,7 +94,7 @@ fn Snapshot::build(
     let (word, a, b) = if next > mask {
       (@tape.encode(@tape.HANDLER, ins.len), 0UL, 0UL)
     } else {
-      @prepare.encode(ins, next, pe32=!self.wide)
+      @prepare.encode(ins, next, pe32=!self.wide, cached~)
     }
     let op = (word & 255UL).to_int()
     if op == @tape.BRANCH {
@@ -105,7 +109,12 @@ fn Snapshot::build(
     let mut terminal = false
     // The same x87 observations and heat credit must reach a later
     // baseline even when the tape can complete the common case.
-    if op is (@tape.HANDLER | @tape.FLD32 | @tape.FST32 | @tape.X87_REG) {
+    if op
+      is (@tape.HANDLER
+      | @tape.FLD32
+      | @tape.FST32
+      | @tape.X87_REG
+      | @tape.X87_ARITH) {
       complex = true
       if sample {
         match ins.op {

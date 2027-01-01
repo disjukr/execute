@@ -153,6 +153,7 @@ pub fn encode(
   ins : @x86.Instruction,
   next : UInt64,
   pe32~ : Bool,
+  cached~ : Bool,
 ) -> (UInt64, UInt64, UInt64) {
   let n = ins.len
   let general = (@tape.encode(@tape.HANDLER, n), 0UL, 0UL)
@@ -218,6 +219,43 @@ pub fn encode(
         0UL,
         0UL,
       )
+    X87(Arithmetic(kind, dst, src, reverse, pop), code) if pe32 &&
+      kind is (@fp.ADD | @fp.SUB | @fp.MUL | @fp.DIV | @fp.SQRT) => {
+      let order = if reverse != (dst != 0) { @tape.FP_REVERSE } else { 0 }
+      let result = if dst != 0 { @tape.FP_PEER } else { 0 }
+      let operation = kind |
+        result |
+        order |
+        (if pop { @tape.FP_DROP } else { 0 })
+      match src {
+        Stack(i) if dst == 0 || i == 0 =>
+          (
+            @tape.encode(
+              @tape.X87_ARITH,
+              n,
+              a=operation,
+              b=(i + dst) * 2,
+              detail=code,
+            ),
+            0UL,
+            0UL,
+          )
+        Real(a, @fp.F32) if cached && dst == 0 && !pop && prepared_address(a) =>
+          (
+            @tape.encode(
+              @tape.X87_ARITH,
+              n,
+              a=operation | @tape.FP_MEMORY,
+              mode=mode(a),
+              width=4,
+              detail=code,
+            ),
+            bias(a, next),
+            0UL,
+          )
+        _ => general
+      }
+    }
     // Keep the original 11 FOP bits even when a different ModR/M
     // byte selects the same memory operation. The low slot indicates
     // a pop after a successful store.

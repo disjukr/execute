@@ -449,7 +449,11 @@ fn Block::extra_work(self : Block) -> Int32 {
         extra += 1
         continue i + n * 3
       }
-      @tape.HANDLER | @tape.FLD32 | @tape.FST32 | @tape.X87_REG => extra += 6
+      @tape.HANDLER
+      | @tape.FLD32
+      | @tape.FST32
+      | @tape.X87_REG
+      | @tape.X87_ARITH => extra += 6
       @tape.PUSH_MEM32 | @tape.CALL_MEM32 => extra += 2
       @tape.ALU | @tape.TEST_REG | @tape.FIELD | @tape.SHIFT | @tape.PRODUCT =>
         extra += 2

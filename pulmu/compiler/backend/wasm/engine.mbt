@@ -94,7 +94,7 @@ pub fn engine_tier0(maximum : UInt64) -> Bytes {
   let m = Code::new()
   m.raw(b"\x00asm\x01\x00\x00\x00")
   let types = Code::new()
-  types.op(10)
+  types.op(11)
   types.entry_type()
   types.raw(b"\x60\x04\x7e\x7e\x7e\x7f\x01\x7e") // plan
   types.raw(b"\x60\x02\x7e\x7e\x01\x7e") // probe
@@ -105,13 +105,15 @@ pub fn engine_tier0(maximum : UInt64) -> Bytes {
   types.raw(b"\x60\x00\x01\x7e") // upper, status
   types.raw(b"\x60\x04\x7e\x7e\x7f\x7e\x01\x7e") // transfer
   types.raw(b"\x60\x03\x7e\x7e\x7f\x01\x7e") // bound handler
+  types.raw(b"\x60\x04\x7e\x7e\x7e\x7e\x01\x7f") // x87 arithmetic
   m.op(1)
   m.payload(types)
   let imports = Code::new()
-  imports.op(23)
+  imports.op(24)
   imports.raw(b"\x08dispatch\x09leaseTags\x03\x7f\x01")
   imports.raw(b"\x03env\x08lowPages\x03\x7e\x00")
   imports.raw(b"\x07adapter\x05trace\x03\x7f\x00")
+  imports.raw(b"\x07adapter\x07sharing\x03\x7f\x00")
   imports.raw(b"\x06engine\x09planBlock\x00\x01")
   imports.raw(b"\x06engine\x0eexecuteDecoded\x00\x09")
   imports.raw(b"\x06engine\x0bfinishBlock\x00\x03")
@@ -130,12 +132,13 @@ pub fn engine_tier0(maximum : UInt64) -> Bytes {
   m.op(2)
   m.payload(imports)
   // Entry, REP helper and sorted pair acquisition. Only the entry is exported.
-  m.raw(b"\x03\x04\x03\x00\x09\x04\x07\x05\x01\x01f\x00\x12")
+  m.raw(b"\x03\x05\x04\x00\x09\x04\x0a\x07\x05\x01\x01f\x00\x12")
   let bodies = Code::new()
-  bodies.op(3)
+  bodies.op(4)
   bodies.payload(tier0_loop())
   bodies.payload(tier0_repeat32())
   bodies.payload(lock_pair(true))
+  bodies.payload(tier0_x87_arithmetic())
   m.op(10)
   m.payload(bodies)
   Bytes::from_array(m.bytes[:])

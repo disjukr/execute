@@ -164,7 +164,24 @@ pub const FST32 = 51
 pub const X87_REG = 52
 
 ///|
-pub const COUNT = 53
+pub const X87_ARITH = 53
+
+///|
+pub const COUNT = 54
+
+///|
+/// Low four bits are the arithmetic opcode. ST(0) is the first
+/// operand until REVERSE; the peer can also receive the result.
+pub const FP_PEER = 16
+
+///|
+pub const FP_REVERSE = 32
+
+///|
+pub const FP_DROP = 64
+
+///|
+pub const FP_MEMORY = 128
 
 ///|
 /// X87_REG stores an action in a and twice the logical ST index in b.

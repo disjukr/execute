@@ -133,6 +133,7 @@ fn Block::sample(b : Block) -> Unit {
       | @tape.FLOAT
       | @tape.FLOAT4
       | @tape.COMPARE_FLOAT => 38
+      @tape.X87_ARITH => if @tape.bytes(word) == 4 { 32 } else { 45 }
       @tape.HANDLER => 39
       @tape.DECODE | @tape.SYSTEM | @tape.TRAP => 40
       @tape.GO
