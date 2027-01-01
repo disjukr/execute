@@ -72,3 +72,91 @@ test "mixed PC24 preserves x87 exponents, signs, PE and C1" {
     ignore(check_pc(code(op, k, EXT, EXT), sig, e, x, h, 0x7fUL))
   }
 }
+
+///|
+test "PC53 captures product residuals hidden by rounding the inverse" {
+  let values = [
+    0UL,
+    TOP,
+    1UL,
+    0x000fffffffffffffUL,
+    0x0010000000000000UL,
+    0x0010000000000001UL,
+    0x3c90000000000000UL,
+    0x3ca0000000000000UL,
+    0x3fefffffffffffffUL,
+    0x3ff0000000000000UL,
+    0x3ff0000000000001UL,
+    0x3ff0000000000002UL,
+    0x3ff8000000000000UL,
+    0x3fffffffffffffffUL,
+    0xbff0000000000001UL,
+    0x4000000000000000UL,
+    0x4008000000000000UL,
+    0x7fefffffffffffffUL,
+    0x7ff0000000000000UL,
+    0x7ff0000000000001UL,
+    0x7ff8000000000000UL,
+  ]
+  let cw = 0x27fUL
+  // 1/3 rounded back through *3 is 1, yet PE is set. The
+  // adjacent quotients also exercise opposite signs of C1.
+  for op in [ADD, SUB, MUL, DIV, SQRT] {
+    let desc = code(op, F64, F64, EXT)
+    for x in values {
+      for y in values {
+        ignore(check_pc(desc, x, 0UL, y, 0UL, cw))
+      }
+    }
+    assert_eq(
+      check_pc(desc, 0x3ff0000000000001UL, 0UL, 0x4008000000000000UL, 0UL, cw),
+      15,
+    )
+    for control in [0x25fUL, 0x67fUL, 0xa7fUL, 0xe7fUL] {
+      assert_eq(
+        check_pc(
+          desc, 0x3ff0000000000001UL, 0UL, 0x4008000000000000UL, 0UL, control,
+        ),
+        5,
+      )
+    }
+  }
+  let third = x87_result(
+    code(DIV, EXT, F64, EXT),
+    TOP,
+    16383UL,
+    0x4008000000000000UL,
+    0UL,
+    cw,
+  )
+  assert_eq(third.route, 15)
+  assert_eq(third.hi >> 16, INEXACT.to_uint64())
+  assert_eq(check_pc(MUL, TOP | 1UL, 16383UL, TOP, 16383UL, cw), 5)
+}
+
+///|
+test "PC53 matches extended arithmetic across signs and exponent gaps" {
+  let mut seed = 0xc7bb0792ec2da11bUL
+  fn bits() -> UInt64 {
+    seed = seed * 6364136223846793005UL + 1442695040888963407UL
+    seed
+  }
+  for i in 0..<12000 {
+    let x = TOP | (bits() << 11)
+    let y = TOP | (bits() << 11)
+    let e = 15361UL + (bits() >> 32) % 2046UL
+    let h = (bits() & 32768UL) | e
+    let f = (bits() & 32768UL) |
+      (if i % 2 == 0 {
+        e - 58UL + (bits() >> 58)
+      } else {
+        15361UL + (bits() >> 32) % 2046UL
+      })
+    for op in [ADD, SUB, MUL, DIV, SQRT] {
+      ignore(check_pc(op, x, h, y, f, 0x27fUL))
+    }
+    let n = bits()
+    ignore(check_pc(code(DIV, EXT, I32, EXT), x, h, n, 0UL, 0x27fUL))
+    ignore(check_pc(code(MUL, F32, EXT, EXT), n, 0UL, y, f, 0x27fUL))
+  }
+}

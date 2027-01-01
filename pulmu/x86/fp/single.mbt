@@ -158,23 +158,31 @@ fn x87_binary(
       }
       route = 8
     } else {
-      let ax = double_input((desc >> 5) & 7, x, xh)
-      let ay = if op == SQRT {
-        ax
+      route = 7
+    }
+  }
+  // Reject full extended registers before unpacking either input.
+  // The second operand of SQRT is unused.
+  let pc53 = (control & 0xf3fUL) == 0x23fUL
+  if (route == 7 || pc53) &&
+    ((desc >> 11) & 7) == EXT &&
+    (desc != op || ((x | (if op == SQRT { x } else { y })) & 2047UL) == 0UL) {
+    let a = double_input((desc >> 5) & 7, x, xh)
+    let b = if op == SQRT { a } else { double_input((desc >> 8) & 7, y, yh) }
+    if a != 0xffffffffffffffffUL && b != 0xffffffffffffffffUL {
+      if pc53 {
+        let fast = x87_double(op, a, b)
+        // Trace 15 has exact binary64 inputs and a PC53 result.
+        if fast.route == 15 {
+          return fast
+        }
       } else {
-        double_input((desc >> 8) & 7, y, yh)
-      }
-      if ax != 0xffffffffffffffffUL &&
-        ay != 0xffffffffffffffffUL &&
-        ((desc >> 11) & 7) == EXT {
-        let packed = x87_mixed(op, ax, ay)
+        let packed = x87_mixed(op, a, b)
+        // Trace 14 distinguishes mixed inputs from pure PC24 (trace 6).
         if packed != 0xffffffffffffffffUL {
-          // Trace 14 distinguishes the mixed-input proof from a
-          // calculation with two exact binary32 inputs (trace 6).
           return single_result(packed, 14)
         }
       }
-      route = 7
     }
   }
   // Two normal ST registers have no source exceptions or NaNs.
