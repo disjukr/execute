@@ -91,6 +91,33 @@ NOINLINE static U stream(void) {
     return s;
 }
 
+/* Classify each sample against a record's ordered limits. Every arm
+ * reads a distinct payload and feeds the next checksum. */
+struct Band { U lower, middle, upper, bias[4]; };
+static struct Band bands[64];
+
+NOINLINE static U thresholds(void) {
+    for (U i = 0; i < 64; i++) {
+        U offset = table[i].key & 0x1fffffffU;
+        bands[i] = (struct Band){
+            offset + 0x30000000U, offset + 0x70000000U, offset + 0xb0000000U,
+            { a[i], a[i + 64], a[i + 128], a[i + 192] }
+        };
+    }
+    U s = 0;
+    for (U j = 0; j < 192; j++) {
+        for (U i = 0; i < N; i++) {
+            const struct Band *p = &bands[(i + j) & 63];
+            U x = a[i] ^ s;
+            if (x < p->lower) s += p->bias[0];
+            else if (x < p->middle) s ^= p->bias[1];
+            else if (x < p->upper) s -= p->bias[2];
+            else s = x + p->bias[3];
+        }
+    }
+    return s;
+}
+
 NOINLINE static U branch(void) {
     U s = 0;
     for (U j = 0; j < 768; j++) {
