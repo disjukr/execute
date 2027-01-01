@@ -23,8 +23,8 @@ the compiler and generated code.
 
 See the [roadmap](ROADMAP.md), [implementation and test coverage](VERIFICATION.md)
 and [benchmark results](PROGRESS.md) for all four tiers. The
-[stability checks](STABILITY.md) distinguish failures, Windows build exclusions
-and hardware rounding differences. The [PE32 measurements](PE32.md) cover
+[stability checks](STABILITY.md) cover Windows compatibility, hardware
+rounding differences and follow-up fixes. The [PE32 measurements](PE32.md) cover
 paired replays, i386 programs, hardware checks and browser runs. These
 documents are in Korean.
 

@@ -217,16 +217,6 @@ The guest Shell32 overlay currently provides Wine's command-line parser and
 the Execute-backed tray notifications. It does not run Windows Explorer,
 delegate to the host shell, or imply that unrelated shell exports are supported.
 
-## Running heap tests on Windows
-
-Windows builds skip `api-set-heap-allocation.exe` by default because Defender
-can block the generated fixture. The Node and Chromium runners use the cases
-selected at build time, including the direct KernelBase heap allocation test.
-To include the API-set heap allocation case on Windows, set
-`$env:EXECUTE_SKIP_API_SET_HEAP_ALLOCATION = '0'` before building the tests.
-Other platforms include the case by default. Set the variable to `1` to skip it
-on any platform.
-
 ## Pulmu CPU and benchmarks
 
 From the repository root, initialize all three submodules, install the

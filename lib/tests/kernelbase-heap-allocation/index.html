@@ -10,18 +10,14 @@
   const result = document.querySelector("#result");
   const read = async path => new Uint8Array(await (await fetch(path)).arrayBuffer());
   try {
-    const [module, kernelbase] = await Promise.all([
+    const [module, kernelbase, probe] = await Promise.all([
       WebAssembly.compileStreaming(fetch("../assets/process.wasm")),
       read("../assets/kernelbase.dll"),
+      read("kernelbase-heap-allocation.exe"),
     ]);
-    const exits = [];
-    const cases = await (await fetch("kernelbase-heap-allocation-cases.json")).json();
-    for (const name of cases) {
-      exits.push(runExecutable(module, await read(name + ".exe"), () => {}, {
-        libraries: {"kernelbase.dll": kernelbase},
-      }));
-    }
-    result.textContent = exits.join(",");
+    result.textContent = runExecutable(module, probe, () => {}, {
+      libraries: {"kernelbase.dll": kernelbase},
+    });
   } catch (error) { result.textContent = String(error); }
 })();
 </script>

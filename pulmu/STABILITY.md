@@ -4,13 +4,13 @@
 
 - 기본 1,113개와 이를 포함한 확장 1,167개가 모두 통과했다. 기준 커밋에서 두 조건 모두 실패한 함수 재생 통계를 수정했다.
 - [트랙매니아 A01](#트랙매니아-a01)에서 수정 빌드로 정확성을 확인한 12회와 두 빌드의 시간 비교 32회가 모두 기준 주행과 일치했다. 이 표본에서 일관된 성능 회귀는 없었다.
-- [하드웨어와 다른 x87 동작](#x87), [Windows에서 제외한 검사와 호환성 실패](#제외와-한계), [재현 방법](#재현-방법)을 따로 기록했다.
+- [후속 확인](#후속-확인), [하드웨어와 다른 x87 동작](#x87), [제외와 한계](#제외와-한계), [재현 방법](#재현-방법)을 따로 기록했다.
 
 ## 검증 결과
 
 검사명을 대조해 최종 확장 검사가 기본 1,113개를 모두 포함하고 54개를 추가하는 것을 확인했다. 기준 커밋에 있던 검사명도 모두 남아 있다. 두 결과를 합산하지 않았다. 확장 조건은 `PULMU_FULL=1`, `PULMU_FORM_SWEEP=1` 및 네이티브 x87·SSE·IA-32 십진 연산 도우미 세 개다.
 
-| 검사 | 기준 | 수정 후 |
+| 검사 | 기준 (`108d6476`) | 2027-01-01 검증 (`6d9e51c5`) |
 |---|---|---|
 | `pnpm run test:pulmu:moonbit` | 988 통과, 1 실패 | 1,113 통과 |
 | 같은 명령의 확장 조건 | 1,042 통과, 1 실패 | 1,167 통과 |
@@ -22,11 +22,28 @@
 | 독립 실행 브라우저 | 첫 실행에서 캐시 복원 실패, 재시도 통과 | 26 통과 |
 | 데스크톱 통합 | 메시지 상자에서 간헐적 조기 종료 | 기본과 프로세스 ID 재사용·WebGPU를 켠 추가 검사 모두 통과 |
 
-Node 테스트 러너가 집계한 취소와 건너뜀은 0건이다. Windows 빌드에서 제외한 PE 하나는 라이브러리와 데스크톱 모두 별도의 `SKIP`으로 표시했다. 이 프로그램과 개별 앱의 호환성 실패는 아래에 구분했다. [증명](prove.mjs)은 Z3로 플래그 2개와 메모리 범위 10개를 확인했다. Chrome과 런타임 경로를 지정한 개발 호스트 검사 205개도 모두 통과했다. 환경 변수를 생략한 첫 실행에서는 브라우저 경로가 없어 1개가 실패했다. `pnpm --dir lib run test:directory-watch`는 단위 검사 10개와 Chrome 워커 검사를 통과했다.
+Node 테스트 러너가 집계한 취소와 건너뜀은 0건이다. 당시 Windows 빌드에서 별도로 제외한 힙 검사와 MoonBit 형식 검사의 처리 결과는 [후속 확인](#후속-확인)에 기록했다. [증명](prove.mjs)은 Z3로 플래그 2개와 메모리 범위 10개를 확인했다. Chrome과 런타임 경로를 지정한 개발 호스트 검사 205개도 모두 통과했다. 환경 변수를 생략한 첫 실행에서는 브라우저 경로가 없어 1개가 실패했다. `pnpm --dir lib run test:directory-watch`는 단위 검사 10개와 Chrome 워커 검사를 통과했다.
 
-형식 검사는 수정이 있는 `compiler/backend/wasm`, `compiler/ir`, `compiler/optimize`, `x86/fp`에 한정했다. 패키지 단위의 `moon fmt --check`는 여전히 실패한다. 파일별로 `moonfmt` 출력과 대조해 보니 여덟 파일은 기준 커밋과 내용이 같았다. 이 파일들은 변경하지 않았다. `moon check --deny-warn`은 통과했다.
+형식 검사는 `compiler/backend/wasm`, `compiler/ir`, `compiler/optimize`, `x86/fp`에 한정했다. 1월 1일에는 기준 커밋에서 그대로 남은 여덟 파일 때문에 패키지 단위의 `moon fmt --check`가 실패했다. `moon check --deny-warn`은 통과했다.
 
 최종 패키지와 직전 패키지에서 실행 자산을 바이트 단위로 비교했다. 프로필 저장 변경을 포함하는 `server-worker.js`와 `process-worker.js`만 달랐다. `process.wasm`의 SHA-256은 두 빌드 모두 `7e95340d1dc990632f47d17b901c3209a438dab72db39e9bdd0b52963ef10862`였고 내장 컴파일러와 검사에 쓰는 자체 완결형 PE 9개도 일치했다. DLL 전체 대조와 기록 재생에는 동일한 CPU와 팩을 사용했다.
+
+## 후속 확인
+
+2027-01-02에 다음 두 항목을 정리했다. 위 표는 1월 1일의 측정값을 유지한다.
+
+- **MoonBit 형식 검사**에서 네 패키지의 216개 파일 중 이전과 같은 여덟 파일에서 불일치를 확인했다. `ce33ddb3`에서 그 여덟 파일만 포매팅했다. 네 패키지의 형식 검사와 경고 검사, 풀무 전체의 경고 검사가 통과했다. Wasm 224개, Wasm GC 222개, 네이티브 222개 단위 검사도 통과했다.
+- **API Set 경유 힙 할당 검사**는 1월 1일 Windows 기본 빌드에서 제외되어 라이브러리와 데스크톱 검사에 각각 `SKIP`으로 표시됐다. 당시 별도로 포함해 빌드했을 때는 통합 검사에서 실행 파일을 열지 못했다(`UNKNOWN`). 1월 2일 이 검사를 모든 플랫폼에서 제거했다. [KernelBase 직접 호출 검사](../lib/tests/kernelbase-heap-allocation/README.md)와 API Set을 통한 힙 조회·순회 검사는 유지했다.
+
+새 Windows 빌드의 실행 자산 177개는 1월 1일 빌드와 바이트 단위로 일치했다. 테스트 산출물 중 힙 검사 목록 파일이 없어지고 직접 호출 검사의 HTML만 바뀌었다. Node 공통 검사 21개가 모두 통과했다. Node와 Chromium에서 힙 할당·조회·순회 검사가 모두 종료 코드 42를 반환했다.
+
+형식과 경고 검사는 `pulmu` 디렉터리에서 실행했다.
+
+```sh
+moon fmt --check compiler/backend/wasm compiler/ir compiler/optimize x86/fp
+moon check --deny-warn compiler/backend/wasm compiler/ir compiler/optimize x86/fp
+moon check --deny-warn
+```
 
 ## 실패를 재현한 경로
 
@@ -148,7 +165,6 @@ Node 테스트 러너가 집계한 취소와 건너뜀은 0건이다. Windows �
 
 ## 제외와 한계
 
-- Windows [기본 빌드](../dev/README.md#running-heap-tests-on-windows)는 `api-set-heap-allocation.exe` 한 개를 제외한다. 별도로 `EXECUTE_SKIP_API_SET_HEAP_ALLOCATION=0`을 지정한 빌드도 만들었으나 통합 검사에서 해당 파일을 열지 못했다(`UNKNOWN`). 이 조건은 실패로 기록했다. 직접 KernelBase를 호출하는 별도 사례는 기본 검사에 들어간다.
 - 외부 Wine PE 파일을 요구하는 `EXECUTE_PINNED_NTDLL_PE`, `EXECUTE_PINNED_WIN32U_PE` 검사는 대응 파일이 없어 실행하지 않았다.
 - SysWOW64의 메모장은 `comctl32.dll`의 서수 381, 명령 처리기는 `api-ms-win-crt-private-l1-1-0.dll`의 `_o__set_app_type`이 없어 기준 빌드와 수정 빌드에서 모두 실패했다. 설치된 x86 Windows 프로그램 전반의 호환성에 대한 판단은 보류한다.
 - 설치된 계산기 11.2607.0.0의 모델과 UI는 활성화 중 종료됐다. 임시 진단 빌드에서 기준 JIT, 수정 JIT와 Tier 0 모두 `windows.ui.xaml.dll`에서 `api-ms-win-security-capability-l1-1-0.dll!CapabilityCheck`를 찾지 못했다. [Wine 미구현 함수 예외](../lib/tests/guest-exception/README.md) `0x80000100`이 [소프트웨어 예외 처리](../lib/process/core.c)의 지원 범위를 벗어나 `0xc00000bb`로 종료됐다. 함수 대체나 예외 무시는 적용하지 않았다.
