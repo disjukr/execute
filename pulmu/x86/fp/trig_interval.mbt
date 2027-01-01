@@ -21,7 +21,7 @@ fn reduce_angle(sig : UInt64, exp : Int32) -> ReducedAngle? {
     (0UL, h, l, (h >= 0xc90fdaa22168c234UL).to_uint64())
   } else {
     let shift = 63 - exp
-    let { hi, .. } = product(sig, 0xa2f9836e4e441529UL)
+    let { hi, .. } = product(sig, 0xa2f9836e4e44152aUL)
     let q = (hi + (1UL << (shift - 1))) >> shift
     (sig >> shift, sig << (exp + 1), 0UL, q)
   }
@@ -31,14 +31,12 @@ fn reduce_angle(sig : UInt64, exp : Int32) -> ReducedAngle? {
     }
     return Some({ hi: top, lo: tail, quadrant: 0, below: false, })
   }
-  // Truncate half pi at 192 fractional bits before multiplying by
-  // q < 2^63. Dropping the low product word adds less than one more
-  // unit of 2^-128, giving a total error strictly below two units.
-  let { hi: carry, .. } = product(q, 0x52049c1114cf98e8UL)
-  let { hi: a, lo: b, } = product(q, 0x898cc51701b839a2UL)
+  // trig_half_pi in Q128 is 1 : 921fb54442d18469 : 8000000000000000.
+  // The final word contributes q/2 to the high product and the
+  // parity bit to the low product. All three words are exact.
   let { hi: c, lo: d, } = product(q, 0x921fb54442d18469UL)
-  let low = b + carry
-  let high = d + a + (low < b).to_uint64()
+  let low = q << 63
+  let high = d + (q >> 1)
   let integer = q + c + (high < d).to_uint64()
   let l = tail - low
   let h = top - high - (tail < low).to_uint64()
@@ -52,7 +50,7 @@ fn reduce_angle(sig : UInt64, exp : Int32) -> ReducedAngle? {
   } else {
     (h, l)
   }
-  // The high word of pi/4 is followed by 0xc4c6... . Excluding
+  // The high word of pi/4 is followed by 0xc000... . Excluding
   // endpoint bins proves the sign and the nearest quadrant even
   // for a bad proposal. Two high units also ensure t^2/2 is nonzero.
   guard hi >= 2UL && hi < 0xc90fdaa22168c234UL else { return None }
@@ -61,11 +59,11 @@ fn reduce_angle(sig : UInt64, exp : Int32) -> ReducedAngle? {
 
 ///|
 /// Evaluate just the requested series on [0, pi/4]. Measure errors
-/// against sincos in units of 2^-128. Squaring the reduced angle adds
-/// less than 3 units of multiplication error to less than 4 from the
-/// input. Including the reference truncation leaves an error below 8.
+/// against sincos in units of 2^-128. The reduced angle is exact.
+/// Squaring it adds less than 3 units of multiplication error. Keep
+/// a conservative bound of 8 including the reference truncation.
 /// The first cosine term thus has error below 6, the first sine term
-/// below 2. Subsequent terms have error at most (6+8+3)/6 + 1 plus
+/// is exact. Subsequent terms have error at most (6+8+3)/6 + 1 plus
 /// the 224-bit truncation, again below 6. Both series vanish by 64!
 /// (>2^224), so 32 terms fit well inside fraction_round's radius.
 fn angle_series(t : ReducedAngle, cosine : Bool) -> WordPair {

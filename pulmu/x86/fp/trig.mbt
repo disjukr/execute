@@ -24,6 +24,12 @@ fn sincos(t : @bigint.BigInt) -> (@bigint.BigInt, @bigint.BigInt) {
 }
 
 ///|
+/// Intel SDM Vol. 1 §8.3.8 gives a 66-bit approximation to pi for
+/// FSIN, FCOS, FSINCOS and FPTAN. The residual is observable both
+/// near multiples of pi/2 and for large inputs. FPATAN uses pi.
+let trig_half_pi : @bigint.BigInt = 0x3243f6a8885a308d3N << (FRACTION - 65)
+
+///|
 fn trig(f : Format, op : Int32, x : Value) -> Evaluated {
   if x.exp == SPECIAL {
     return Evaluated::new(indefinite(), INVALID)
@@ -55,7 +61,7 @@ fn trig(f : Format, op : Int32, x : Value) -> Evaluated {
   }
   let sig = @bigint.BigInt::from_uint64(x.sig) << (FRACTION - 63)
   let z = if x.exp < 0 { sig >> -x.exp } else { sig << x.exp }
-  let half = pi >> 1
+  let half = trig_half_pi
   let q = (z + (half >> 1)) / half
   let base = q * half
   let below = z < base

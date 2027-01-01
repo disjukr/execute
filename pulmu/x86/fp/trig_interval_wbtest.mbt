@@ -2,15 +2,15 @@
 
 ///|
 test "trig reduction constants and the accepted quadrant enclose the full series" {
-  let half = pi >> 1
+  let half = trig_half_pi
   let fixed = half >> (FRACTION - 192)
   assert_eq((fixed >> 192).to_uint64(), 1UL)
   assert_eq((fixed >> 128).to_uint64(), 0x921fb54442d18469UL)
-  assert_eq((fixed >> 64).to_uint64(), 0x898cc51701b839a2UL)
-  assert_eq(fixed.to_uint64(), 0x52049c1114cf98e8UL)
+  assert_eq((fixed >> 64).to_uint64(), 0x8000000000000000UL)
+  assert_eq(fixed.to_uint64(), 0UL)
   let quarter = half >> 1
   assert_eq((quarter >> (FRACTION - 64)).to_uint64(), 0xc90fdaa22168c234UL)
-  assert_eq(((1N << (FRACTION + 65)) / pi).to_uint64(), 0xa2f9836e4e441529UL)
+  assert_eq(((1N << (FRACTION + 64)) / half).to_uint64(), 0xa2f9836e4e44152aUL)
   fn check(
     hi : UInt64,
     lo : UInt64,
@@ -35,7 +35,9 @@ test "trig reduction constants and the accepted quadrant enclose the full series
         let base = q * half
         assert_eq(t.below, z < base)
         let r = if z < base { base - z } else { z - base }
-        check(t.hi, t.lo, r, 2)
+        let exact = (@bigint.BigInt::from_uint64(t.hi) << 64) +
+          @bigint.BigInt::from_uint64(t.lo)
+        assert_eq(exact << (FRACTION - 128), r)
         let (sine, cosine) = sincos(r)
         let s = angle_series(t, false)
         let c = angle_series(t, true)
