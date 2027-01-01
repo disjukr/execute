@@ -29,9 +29,9 @@ fn Code::guard_prior_store(
 }
 
 ///|
-/// The first address checks both ends of the interval. An unsigned
-/// subtraction below zero or a carry through the end of a page makes
-/// indexed_pointer reject the whole group.
+/// A record used by many iterations is checked as a whole. With a
+/// varying base, retranslate just the member on a neighbouring page.
+/// A single operand spanning two pages always takes the scalar path.
 fn Code::trip_pointer(
   c : Code,
   id : Int32,
@@ -44,15 +44,38 @@ fn Code::trip_pointer(
   let mut size = width
   if probes is Some(table) && table.get(id) is Some(group) {
     if group.anchor != id {
+      let recheck = !group.single_page && group.delta != 0
+      if recheck {
+        c.value(group.anchor)
+        c.lit(4095UL)
+        c.op(0x83)
+        if group.delta > 0 {
+          c.lit((4092 - group.delta).to_uint64())
+          c.op(0x56)
+        } else {
+          c.lit((-group.delta).to_uint64())
+          c.op(0x54)
+        }
+        c.raw(b"\x04\x7e")
+        c.value(addr)
+        c.set(MOVE_ADDRESS)
+        c.indexed_pointer(width, TARGET, depth=1)
+        c.op(0x05)
+      }
       c.value(group.anchor)
       if group.delta != 0 {
         c.lit(group.delta.to_int64().reinterpret_as_uint64())
         c.op(0x7c)
       }
+      if recheck {
+        c.op(0x0b)
+      }
       return
     }
-    shift = -group.low
-    size = group.high - group.low
+    if group.single_page {
+      shift = -group.low
+      size = group.high - group.low
+    }
   }
   c.value(addr)
   if shift != 0 {

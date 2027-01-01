@@ -32,9 +32,14 @@ pub(all) struct TripUpdates {
 }
 
 ///|
-fn trip_updates(s : @ir.Step, keep : Int32, first : Int32) -> TripUpdates {
+fn trip_updates(
+  s : @ir.Step,
+  keep : Int32,
+  first : Int32,
+  separate~ : Bool = false,
+) -> TripUpdates {
   let fixed = trip_constants(s)
-  let probes = trip_probes(s, fixed)
+  let probes = trip_probes(s, fixed, separate~)
   let reads = Map([])
   for node in s.nodes {
     if node is Load(ptr, _, _) {
@@ -77,9 +82,11 @@ fn TripBuilder::lift(
   let v = g.v
   let mut condition = -1
   let last = b.steps.length() - 1
+  let limit = if g.header == g.latch { 8 } else if updates { 3 } else { 1 }
   let ids = g.scratch
   for i, s in b.steps {
     guard !s.barrier &&
+      s.x87 is None &&
       s.event is None &&
       (!s.branches || i == last) &&
       s.nodes.length() + @ir.SLOTS <= ids.length() else {
@@ -124,7 +131,7 @@ fn TripBuilder::lift(
     }
     for store in s.stores {
       guard index == g.latch &&
-        g.stores.length() < (if updates { 3 } else { 1 }) &&
+        g.stores.length() < limit &&
         store.offset == 0 &&
         store.address >= @ir.SLOTS &&
         s.nodes[store.address - @ir.SLOTS] is Check(_, w, false, true) &&
@@ -312,12 +319,14 @@ fn TripBuilder::finish(g : TripBuilder) -> BranchTrip? {
   let end = g.blocks[g.latch]
   let len = end.steps.length()
   let args = FixedArray::makei(@ir.SLOTS, i => i)
-  let gate = g.exit_test()
+  let single = g.header == g.latch
+  let gate = if single { None } else { g.exit_test() }
   let (work, hi, keep) = match gate {
     Some(gate) => {
       guard g.guarded(gate, args, one) is Some(result) else { return None }
       result
     }
+    None if single => (v.add(Literal(0UL)), 0, one)
     None => {
       guard @cfg.two_targets(first) &&
         g.arm(first.pc, args, one) is Some((work, hi)) else {
@@ -327,11 +336,12 @@ fn TripBuilder::finish(g : TripBuilder) -> BranchTrip? {
     }
   }
   let start = v.nodes.length()
-  // A guarded update loop earns a larger access budget because each
-  // validated operation also removes a writer's stripe acquisition.
-  let updates = gate is Some(_) && end.steps.any(s => s.single_update())
-  guard g.loads > 0 &&
-    g.lift(g.latch, args, one, updates~) is Some(cond) &&
+  // A single block can have its first load in the latch itself.
+  // In a branch path we require a dominating read in the header.
+  let updates = single ||
+    (gate is Some(_) && end.steps.any(s => s.single_update()))
+  guard g.lift(g.latch, args, one, updates~) is Some(cond) &&
+    g.loads > 0 &&
     cond >= 0 else {
     return None
   }
@@ -346,12 +356,12 @@ fn TripBuilder::finish(g : TripBuilder) -> BranchTrip? {
       writes.push((i, args[i]))
     }
   }
-  let (roots, fixed) = if gate is Some(_) {
+  let (roots, fixed) = if single || gate is Some(_) {
     ([], Some(g.fixed_votes()))
   } else {
     (g.votes, None)
   }
-  if updates {
+  if updates && !single {
     let mut first = start
     while first < v.nodes.length() && !(v.nodes[first] is Check(_, _, _, _)) {
       first += 1
@@ -409,7 +419,9 @@ fn TripBuilder::finish(g : TripBuilder) -> BranchTrip? {
     // Materialize that bit if it would overflow the capture bank.
     None => split_flags(step, slot => slot != @ir.CF, covered=true, extra~)
   }
-  let updates = if updates {
+  let updates = if single {
+    Some(trip_updates(step, repeat, -1, separate=true))
+  } else if updates {
     let first = roots.pop().unwrap().0
     Some(trip_updates(step, roots.pop().unwrap().0, first))
   } else {
@@ -428,6 +440,56 @@ fn TripBuilder::finish(g : TripBuilder) -> BranchTrip? {
     repeat,
     votes,
   })
+}
+
+///|
+fn TripBuilder::new(
+  blocks : Array[@cfg.Block],
+  labels : Map[UInt64, Int32],
+  observe : Bool,
+  header : Int32,
+  latch : Int32,
+) -> TripBuilder {
+  {
+    blocks,
+    labels,
+    observe,
+    header,
+    latch,
+    scratch: FixedArray::make(@ir.SLOTS + 96, 0),
+    v: {
+      nodes: [],
+      seen: Map([]),
+      facts: [],
+      inputs: FixedArray::make(@ir.SLOTS, any_bits),
+    },
+    stores: [],
+    votes: [],
+    mask: 0,
+    steps: blocks[latch].steps.length(),
+    forks: 0,
+    loads: 0,
+  }
+}
+
+///|
+/// A load-dependent address can be checked after the read that
+/// produces it. The original header still owns the final iteration.
+pub fn indexed_trip32(
+  blocks : Array[@cfg.Block],
+  labels : Map[UInt64, Int32],
+  index : Int32,
+  observe : Bool,
+) -> BranchTrip? {
+  let b = blocks[index]
+  guard b.steps.length() >= 4 &&
+    b.steps.length() <= 32 &&
+    @cfg.two_targets(b) &&
+    b.successors.contains(b.pc) &&
+    b.steps.any(s => !s.stores.is_empty()) else {
+    return None
+  }
+  TripBuilder::new(blocks, labels, observe, index, index).finish()
 }
 
 ///|
@@ -465,26 +527,7 @@ pub fn private_branches32(
       if attempted > 4 {
         return trips
       }
-      let g : TripBuilder = {
-        blocks,
-        labels,
-        observe,
-        header,
-        latch,
-        scratch: FixedArray::make(@ir.SLOTS + 96, 0),
-        v: {
-          nodes: [],
-          seen: Map([]),
-          facts: [],
-          inputs: FixedArray::make(@ir.SLOTS, any_bits),
-        },
-        stores: [],
-        votes: [],
-        mask: 0,
-        steps: b.steps.length(),
-        forks: 0,
-        loads: 0,
-      }
+      let g = TripBuilder::new(blocks, labels, observe, header, latch)
       if g.finish() is Some(plan) {
         trips[header] = plan
       }

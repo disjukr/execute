@@ -767,23 +767,34 @@ fn Code::indexed_pointer(
   bytes : Int32,
   scratch : Int32,
   read_cache~ : Bool = false,
+  depth~ : Int32 = 0,
 ) -> Unit {
   let tags = c.epoch_global.to_int()
   c.get(MOVE_ADDRESS)
   c.lit(0xffffffff00000fffUL)
   c.op(0x83)
   c.lit((4096 - bytes).to_uint64())
-  c.raw(b"\x56\x0d\x00")
+  c.op(0x56)
+  c.with_index(0x0d, depth)
   if read_cache {
     // Read-only constants are absent from the private RW index. On a
     // miss accept only a live tag for this exact readable page. Never
     // call the page service between preflight and the last trip.
     c.raw(b"\x02\x7e\x02\x40")
   }
-  c.low_frame(tags + 1, scratch, 0, address=MOVE_ADDRESS)
+  c.low_frame(
+    tags + 1,
+    scratch,
+    if read_cache {
+      0
+    } else {
+      depth
+    },
+    address=MOVE_ADDRESS,
+  )
   if read_cache {
     c.raw(b"\x0c\x01\x0b")
-    c.cached_read_frame(scratch, tags, 1)
+    c.cached_read_frame(scratch, tags, 1 + depth)
     c.op(0x0b)
   }
   c.get(MOVE_ADDRESS)

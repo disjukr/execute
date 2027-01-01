@@ -1167,6 +1167,16 @@ stripes before its probes and holds none across the backedge. It can
 therefore use the remaining dispatch budget beyond the normal periodic
 stripe release, still within the same mapping lease.
 
+When no dedicated array or record loop applies, a PE32 integer
+[self loop](compiler/optimize/branch_trip.mbt) of 4 to 32 instructions
+can use the same protocol with up to eight loads and eight stores.
+Each load can supply a new base or index, even after an earlier
+store. The compiler first checks one dword in a group of neighbouring
+fields. For a changing base, a field on another page gets its own
+translation. Such stores must keep separate physical overlap checks.
+A single operand split between pages resumes at the public header.
+The last iteration still executes the original branch and exit path.
+
 A [Tier 1 call chain](compiler/optimize/word_path.mbt) can cover up to
 nine blocks and 68 instructions on one PE32 code page. The compiler looks
 at loop headers before inner helpers, even if it discovered a callee

@@ -74,6 +74,62 @@ test "PE32 guarded latches move only stable probes above ordered updates" {
 }
 
 ///|
+test "PE32 indexed trips keep physical ranges separate for load-dependent fields" {
+  fn plan(bytes : Bytes, observe : Bool) -> BranchTrip? {
+    let len = bytes.length() + 3
+    let code = bytes + b"\x49\x75" + Bytes::make(1, (256 - len).to_byte())
+    let b = ssa_block(0UL, code, [0UL, len.to_uint64()])
+    indexed_trip32([b], Map([(0UL, 0)]), 0, observe)
+  }
+
+  // Store [EAX], [EAX-4]. Read [EAX], then [ESI]. Reload EAX
+  // after both stores, so its new value needs a distinct symbol.
+  let load = b"\x8b\x45\x00"
+  let stores = b"\x89\x10\x89\x50\xfc"
+  let body = load + stores + b"\x03\x10\x03\x16" + load + b"\x03\x10"
+  let trip = plan(body, true).unwrap()
+  assert_eq(trip.budget, 9)
+  assert_true(trip.fixed is Some([(0, 0x200000001UL)]))
+  assert_true(plan(body, false).unwrap().fixed is Some([]))
+  let u = trip.updates.unwrap()
+  assert_eq(u.first, -1)
+  let first = trip.step.stores[0]
+  let prior = u.probes[trip.step.stores[1].address]
+  assert_eq(prior.anchor, first.address)
+  assert_eq(prior.delta, -4)
+  assert_false(prior.single_page)
+  let mut loads = 0
+  for node in trip.step.nodes {
+    if node is Load(ptr, 0, 4) {
+      let read = u.reads[ptr]
+      if loads == 0 {
+        assert_true(u.fixed[ptr])
+        assert_true(u.probes[ptr].single_page)
+      } else if loads == 1 {
+        assert_eq(read.forwarded, Some(first.value))
+        assert_true(read.hazards.is_empty())
+      } else {
+        assert_true(read.forwarded is None)
+        assert_eq(read.hazards.length(), 2)
+      }
+      loads += 1
+    }
+  }
+  assert_eq(loads, 5)
+
+  // Incoming CF, implicit/explicit locks, x87 and a possible DIV
+  // exception cannot be silently lifted into a pure integer path.
+  for
+    op in [b"\x11\xc2", b"\x87\x06", b"\xf0\xff\x06", b"\xd9\x06", b"\xf7\xf1"] {
+    assert_true(plan(op + body, true) is None)
+  }
+  assert_true(plan(load + stores + stores + stores + stores, true) is Some(_))
+  assert_true(
+    plan(load + stores + stores + stores + stores + b"\x89\x10", true) is None,
+  )
+}
+
+///|
 test "PE32 branch trips bound both arms and reject non-speculative effects" {
   let blocks = [
     ssa_block(0UL, b"\x0f\xb6\x1e\x84\xdb\x78\x11", [24UL, 7UL]),

@@ -2221,6 +2221,20 @@ pub fn emit(
     )
   let branches = if private_cfg {
     let trips = @optimize.private_branches32(blocks, labels, summary is Some(_))
+    // Keep the existing span and streaming paths when they apply.
+    if invariant_records is Some(records) {
+      for i, b in blocks {
+        if b.successors.contains(b.pc) &&
+          !bodies.contains(i) &&
+          !bulk_moves.contains(i) &&
+          !arrays.contains(i) &&
+          !records.contains(i) &&
+          @optimize.indexed_trip32(blocks, labels, i, summary is Some(_))
+          is Some(trip) {
+          trips[i] = trip
+        }
+      }
+    }
     // Only the public baseline owns this relative stack layout.
     // A diagnostic build must observe each individual operation.
     if float_cycles && cells is Some(_) && !@ir.x87_observation() {
