@@ -550,7 +550,7 @@ fn Code::fp_normal(
 ///|
 /// For normal binary64 values and signed zero, the extended image is
 /// exact. Denormals, infinities and NaNs still use the x87 helper.
-fn Code::fp_double_input(c : Code, i : Int32) -> Unit {
+fn Code::fp_double_input(c : Code, i : Int32, fail~ : Int32 = 0) -> Unit {
   c.fp_magnitude(i, double=true)
   c.tee(c.slot(FP_TEMP))
   c.lit(0x0010000000000000UL)
@@ -558,7 +558,8 @@ fn Code::fp_double_input(c : Code, i : Int32) -> Unit {
   c.lit(0x7fe0000000000000UL)
   c.op(0x5a)
   c.value(FP_TEMP)
-  c.raw(b"\x50\x45\x71\x0d\x00")
+  c.raw(b"\x50\x45\x71")
+  c.with_index(0x0d, fail)
 }
 
 ///|
@@ -649,7 +650,13 @@ fn Code::fp_pack_exact(
 }
 
 ///|
-fn Code::fp_convert(c : Code, fmt : Int32, bits : Int32, double : Bool) -> Unit {
+fn Code::fp_convert(
+  c : Code,
+  fmt : Int32,
+  bits : Int32,
+  double : Bool,
+  fail~ : Int32 = 0,
+) -> Unit {
   c.value(bits)
   match fmt {
     @fp.F32 => ()
@@ -661,7 +668,8 @@ fn Code::fp_convert(c : Code, fmt : Int32, bits : Int32, double : Bool) -> Unit 
       c.tee(c.slot(FP_TEMP))
       c.raw(b"\xa7\xbe\xbb\xbd")
       c.value(bits)
-      c.raw(b"\x52\x0d\x00")
+      c.op(0x52)
+      c.with_index(0x0d, fail)
       c.value(FP_TEMP)
     }
     _ => {
@@ -673,7 +681,8 @@ fn Code::fp_convert(c : Code, fmt : Int32, bits : Int32, double : Bool) -> Unit 
         c.lit(0x1000000UL)
         c.raw(b"\xa7\x6a")
         c.lit(0x2000000UL)
-        c.raw(b"\xa7\x4b\x0d\x00")
+        c.raw(b"\xa7\x4b")
+        c.with_index(0x0d, fail)
         c.value(bits)
         c.op(0xa7)
       }

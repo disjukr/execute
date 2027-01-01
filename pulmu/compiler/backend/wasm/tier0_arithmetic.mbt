@@ -7,14 +7,14 @@ const T_X87_ARITH = 21
 const T_SHARING = 3
 
 ///|
-/// Sample m32real only if it fits a resident page. The result may
+/// Sample m32real or m64real only if it fits a resident page. The result may
 /// still need the extended handler, so no service or store is allowed.
 /// Local 3 holds the complete address including the segment base.
-fn Code::t_math_read(c : Code, slow : Int32) -> Unit {
+fn Code::t_math_read(c : Code, wide : Bool, slow : Int32) -> Unit {
   c.get(3)
   c.lit(0xffffffff00000fffUL)
   c.op(0x83)
-  c.lit(4092UL)
+  c.lit(if wide { 4088UL } else { 4092UL })
   c.op(0x56)
   c.with_index(0x0d, slow)
   c.raw(b"\x02\x7e\x02\x40")
@@ -23,7 +23,7 @@ fn Code::t_math_read(c : Code, slow : Int32) -> Unit {
   c.get(3)
   c.lit(4095UL)
   c.raw(b"\x83\x7c")
-  c.mem(0x35, 0, 0)
+  c.mem(if wide { 0x29 } else { 0x35 }, 0, 0)
   c.raw(b"\x0c\x01\x0b")
   c.with_index(0x23, T_SHARING)
   c.raw(b"\x41\x02\x47")
@@ -46,7 +46,7 @@ fn Code::t_math_read(c : Code, slow : Int32) -> Unit {
   c.get(3)
   c.lit(4095UL)
   c.raw(b"\x83\x7c")
-  c.mem(0x35, 0, 0)
+  c.mem(if wide { 0x29 } else { 0x35 }, 0, 0)
   c.end_sample(word=T_LOCK, generation=T_STAMP)
   c.op(0x45)
   c.with_index(0x0d, slow + 1)
@@ -61,7 +61,8 @@ fn Code::t_math_bit(c : Code, flag : Int32, shift~ : Int32 = 8) -> Unit {
 
 ///|
 /// Read both operands exactly. The memory arm already holds a
-/// validated binary32. A register arm holds the two raw 80-bit cells.
+/// validated binary32 or binary64. Register operands still need
+/// conversion from their raw 80-bit cells.
 fn Code::t_math_operands(c : Code, double : Bool) -> Unit {
   let x = c.slot(FP_VALUE)
   let y = c.slot(FP_VALUE + 1)
@@ -69,11 +70,21 @@ fn Code::t_math_operands(c : Code, double : Bool) -> Unit {
   c.set(x)
   c.t_math_bit(@tape.FP_MEMORY)
   c.raw(b"\x04\x40")
+  // The direct binary32 calculation needs an exact, normal input
+  // or signed zero. The nested checks exit the entire operation.
+  c.t_math_bit(8, shift=24)
   if double {
+    c.raw(b"\x45\x04\x40")
     c.fp_number(1)
     c.raw(b"\xbb\xbd")
     c.set(y)
+  } else {
+    c.raw(b"\x04\x40")
+    c.fp_convert(@fp.F64, FP_VALUE + 1, false, fail=2)
+    c.set(y)
+    c.fp_normal(1, None, fail=2)
   }
+  c.op(0x0b)
   c.op(0x05)
   c.fp_extended_source(1, double, 1)
   c.set(y)
@@ -81,9 +92,40 @@ fn Code::t_math_operands(c : Code, double : Bool) -> Unit {
 }
 
 ///|
+/// A normal binary32 number and a midpoint between neighbouring
+/// binary32 values both end in at least 28 zero bits in binary64.
+/// Between these points rounding once to binary64 can change neither
+/// the nearest binary32 nor the direction of the final increment.
+/// The precision exception is certain. Leave boundary ties, exact
+/// results and non-normal ranges to the full handler.
+fn Code::t_math_round24(c : Code, result : Int32) -> Unit {
+  c.get(result)
+  c.lit(0xfffffffUL)
+  c.raw(b"\x83\x50\x0d\x00")
+  c.get(result)
+  c.raw(b"\xbf\xb6\xbc\xad")
+  c.tee(T_LEFT)
+  c.lit(0x7fffffffUL)
+  c.op(0x83)
+  c.lit(0x00800001UL)
+  c.op(0x7d)
+  c.lit(0x7effffffUL)
+  c.raw(b"\x5a\x0d\x00")
+  c.get(T_LEFT)
+  c.raw(b"\xa7\xbe\x8b\xbb")
+  c.get(result)
+  c.raw(b"\xbf\x99\x64\xad\x42\x09\x86\x42\x20\x84")
+  c.get(T_TEMP)
+  c.op(0x84)
+  c.set(T_TEMP)
+  c.get(T_LEFT)
+  c.set(result)
+}
+
+///|
 /// Emit the operation selected by T_DATA. A guard can still leave
 /// the current arm. Nothing in the guest frame has changed yet.
-fn Code::t_math_compute(c : Code, double : Bool) -> Unit {
+fn Code::t_math_compute(c : Code, double : Bool, mixed~ : Bool = false) -> Unit {
   let x = c.slot(FP_VALUE)
   let y = c.slot(FP_VALUE + 1)
   let result = c.slot(FP_VALUE + 2)
@@ -100,7 +142,9 @@ fn Code::t_math_compute(c : Code, double : Bool) -> Unit {
     c.get(T_DATA)
     c.lit(kind.to_uint64())
     c.raw(b"\x51\x04\x40")
-    if double {
+    if mixed {
+      c.fp_calculate64(2, kind, 0, 1)
+    } else if double {
       c.fp_wide_result(2, kind, 0, 1, None)
     } else {
       c.fp_calculation(kind, 0, 1)
@@ -121,8 +165,11 @@ fn Code::t_math_compute(c : Code, double : Bool) -> Unit {
   // A failed result guard exits its if. Only a matching opcode can
   // reach the commit below, so all other paths take the retry.
   c.raw(b"\x0c\x01\x0b")
+  if mixed {
+    c.t_math_round24(result)
+  }
   // Expand into the two adjacent locals used by the stack helpers.
-  c.fp_expand(T_LEFT, result, double)
+  c.fp_expand(T_LEFT, result, double && !mixed)
 }
 
 ///|
@@ -184,9 +231,16 @@ fn tier0_x87_arithmetic() -> Code {
   }
   c.t_math_bit(@tape.FP_MEMORY)
   c.raw(b"\x04\x40")
-  c.t_math_read(1)
+  c.t_math_bit(8, shift=24)
+  c.raw(b"\x04\x40")
+  c.t_math_read(true, 2)
   c.set(y)
-  c.fp_normal(1, None, fail=1)
+  c.fp_double_input(1, fail=2)
+  c.op(0x05)
+  c.t_math_read(false, 2)
+  c.set(y)
+  c.fp_normal(1, None, fail=2)
+  c.op(0x0b)
   c.op(0x05)
   c.t_x87_peer()
   c.t_require_peer(1)
@@ -224,8 +278,19 @@ fn tier0_x87_arithmetic() -> Code {
   c.op(0x83)
   c.tee(T_NEXT)
   c.raw(b"\x50\x04\x40")
+  // An m64real with a nonzero tail cannot enter the binary32
+  // path. Preserve its bits through the first operation instead.
+  c.t_math_bit(8, shift=24)
+  c.op(0x45)
+  c.get(y)
+  c.lit(0x1fffffffUL)
+  c.raw(b"\x83\x50\x72\x04\x40")
   c.t_math_compute(false)
-  c.raw(b"\x0c\x01\x05")
+  c.raw(b"\x0c\x02\x05")
+  c.t_math_compute(true, mixed=true)
+  // Both success branches skip the retry. On a failed guard the
+  // extra branch leaves the precision selection for the retry.
+  c.raw(b"\x0c\x02\x0b\x0c\x00\x05")
   c.get(T_NEXT)
   c.lit(0x100UL)
   c.raw(b"\x51\x0d\x00")

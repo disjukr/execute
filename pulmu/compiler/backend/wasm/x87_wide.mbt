@@ -1,26 +1,24 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-/// Native binary64 has the right precision for the 53-bit mode. A sticky PE
-/// and a later store, compare or move hide all intermediate rounding
-/// state. Otherwise require an exact result, also valid at 64 bits.
-fn Code::fp_wide_result(
+fn Code::fp_number64(c : Code, id : Int32) -> Unit {
+  c.value(FP_VALUE + id)
+  c.op(0xbf)
+}
+
+///|
+fn Code::fp_calculate64(
   c : Code,
   i : Int32,
   op : Int32,
   left : Int32,
   right : Int32,
-  strict : Int32?,
 ) -> Unit {
-  fn num(id : Int32) -> Unit {
-    c.value(FP_VALUE + id)
-    c.op(0xbf)
-  }
-  num(left)
+  c.fp_number64(left)
   if op == @fp.SQRT {
     c.op(0x9f)
   } else {
-    num(right)
+    c.fp_number64(right)
     c.op(
       match op {
         @fp.ADD => 0xa0
@@ -32,6 +30,21 @@ fn Code::fp_wide_result(
   }
   c.op(0xbd)
   c.set(c.slot(FP_VALUE + i))
+}
+
+///|
+/// Native binary64 has the right precision for the 53-bit mode. A sticky PE
+/// and a later store, compare or move hide all intermediate rounding
+/// state. Otherwise require an exact result, also valid at 64 bits.
+fn Code::fp_wide_result(
+  c : Code,
+  i : Int32,
+  op : Int32,
+  left : Int32,
+  right : Int32,
+  strict : Int32?,
+) -> Unit {
+  c.fp_calculate64(i, op, left, right)
   if op is (@fp.MUL | @fp.DIV) {
     // Extended arithmetic has a wider exponent range than binary64.
     // Include rounding to the smallest normal in the slow path.
@@ -78,31 +91,31 @@ fn Code::fp_wide_result(
       c.lit(0x0010000000000000UL)
       c.op(0x51)
       c.with_index(0x0d, fail)
-      num(a)
-      num(b)
+      c.fp_number64(a)
+      c.fp_number64(b)
       c.op(0xa2)
-      num(left)
+      c.fp_number64(left)
       c.op(0x62)
       c.with_index(0x0d, fail)
     }
   } else {
     // Subtract the larger addend first so the difference is exact.
-    num(left)
+    c.fp_number64(left)
     c.op(0x99)
-    num(right)
+    c.fp_number64(right)
     c.raw(b"\x99\x66\x04\x7f")
-    num(i)
-    num(left)
+    c.fp_number64(i)
+    c.fp_number64(left)
     c.op(0xa1)
-    num(right)
+    c.fp_number64(right)
     if op == @fp.SUB {
       c.op(0x9a)
     }
     c.raw(b"\x62\x05")
-    num(i)
-    num(right)
+    c.fp_number64(i)
+    c.fp_number64(right)
     c.op(if op == @fp.SUB { 0xa0 } else { 0xa1 })
-    num(left)
+    c.fp_number64(left)
     c.raw(b"\x62\x0b")
     c.with_index(0x0d, fail)
   }

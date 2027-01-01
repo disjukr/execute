@@ -250,14 +250,16 @@ pub fn encode(
             0UL,
             0UL,
           )
-        Real(a, @fp.F32) if cached && prepared_address(a) =>
+        Real(a, fmt) if cached &&
+          fmt is (@fp.F32 | @fp.F64) &&
+          prepared_address(a) =>
           (
             @tape.encode(
               @tape.X87_ARITH,
               n,
               a=operation | @tape.FP_MEMORY,
               mode=mode(a),
-              width=4,
+              width=if fmt == @fp.F64 { 8 } else { 4 },
               detail=code,
             ),
             bias(a, next),
@@ -287,14 +289,18 @@ pub fn encode(
             0UL,
             0UL,
           )
-        Real(a, @fp.F32) if cached && dst == 0 && !pop && prepared_address(a) =>
+        Real(a, fmt) if cached &&
+          fmt is (@fp.F32 | @fp.F64) &&
+          dst == 0 &&
+          !pop &&
+          prepared_address(a) =>
           (
             @tape.encode(
               @tape.X87_ARITH,
               n,
               a=operation | @tape.FP_MEMORY,
               mode=mode(a),
-              width=4,
+              width=if fmt == @fp.F64 { 8 } else { 4 },
               detail=code,
             ),
             bias(a, next),

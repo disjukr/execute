@@ -46,6 +46,14 @@ FILD m32int takes the exact signed dword through binary64, even under
 before modifying memory or popping a cell. When packing would round,
 the original handler computes the result, exceptions and C1.
 
+[Arithmetic and comparisons](../compiler/backend/wasm/tier0_arithmetic.mbt)
+can read a resident binary32 or binary64 under a live lease or a
+stable generation. In 24-bit mode a binary64 operand may carry extra
+fraction bits. Keep them through the calculation and use a rounded
+binary64 result only when it lies strictly between a binary32 number
+and the next rounding midpoint. This determines the final value, PE
+and C1 without relying on double rounding at a tie.
+
 [Register-only x87 operations](../compiler/backend/wasm/tier0_registers.mbt)
 copy both halves of every 80-bit value, even for an unsupported encoding.
 The frame stores cells in logical order while tags refer to physical
