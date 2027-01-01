@@ -228,12 +228,26 @@ fn indexed_move(
   let size = index & 3
   c.raw(b"\x01\x01\x7e\x02\x40")
   c.private_span(tags, Some(1 << size))
-  // A failed field or group guard can skip a scalar probe. A missing
-  // entry can still be served by a full-address translation tag.
-  // An AMD64 helper consumes its own translation before returning.
-  // No later store can reuse a read-only entry, or vice versa.
-  let rights = if low { 3 } else if index < 4 { 1 } else { 2 }
-  c.private_frame(tags, 3, 0, low && retry_low, rights~)
+  // The helper returns a value, never a pointer. A later store has
+  // its own permission check, even for the same guest address.
+  let rights = if index < 4 { 1 } else if low { 3 } else { 2 }
+  if low && retry_low && index < 4 {
+    // A failed range proof can leave an individual read in the
+    // writable index. A miss there may still have a readable tag,
+    // including a read-only image or an address above 4 GiB.
+    c.raw(b"\x02\x7e\x02\x40")
+    c.with_index(0x23, tags + 1)
+    c.raw(b"\x50\x0d\x00")
+    c.get(1)
+    c.lit(0xffffffffUL)
+    c.raw(b"\x56\x0d\x00")
+    c.low_frame(tags + 1, 3, 0)
+    c.raw(b"\x0c\x01\x0b")
+    c.private_frame(tags, 3, 1, false, rights~)
+    c.op(0x0b)
+  } else {
+    c.private_frame(tags, 3, 0, low && retry_low, rights~)
+  }
   c.get(1)
   c.lit(4095UL)
   c.raw(b"\x83\x7c")

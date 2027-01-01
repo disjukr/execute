@@ -1128,6 +1128,12 @@ Compute the effective address with the guest's address size first.
 Keep any segment base in the full address. A crossing operand still
 needs validation of both pages before its first store.
 
+A private PE32 scalar load can use a readable frame tag on a miss in
+the writable index. The tag must certify the full effective address and
+the whole operand must fit on the page. The load returns only its value.
+A later store still checks its own permission. Reusable read/write spans
+and in-place updates still need both permissions.
+
 A PE32 floating-point path can also read an absolute constant that
 has no entry in this index. With an exclusive lease, the frame cache
 must match the full virtual page, include read permission and supply
