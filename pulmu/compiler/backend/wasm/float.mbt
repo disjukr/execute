@@ -65,7 +65,58 @@ fn Code::float_result(
 }
 
 ///|
-/// Require masked, sticky precision for potentially inexact results.
+fn sse_integer(code : Int32) -> Bool {
+  let op = code & 31
+  let kind = (code >> 5) & 7
+  (op == @fp.COPY || op == @fp.TRUNCATE) &&
+  (kind == @fp.F32 || kind == @fp.F64) &&
+  code == @fp.code(op, kind, kind, @fp.I32, sse=true)
+}
+
+///|
+/// The positive binary64 midpoint 2^31 - 0.5 rounds out of range.
+/// The adjacent binary32 value below 2^31 is already integral.
+/// Keep both signed zeros. Leave subnormals (including DAZ), the
+/// negative endpoint, NaNs and infinities to the full evaluator.
+fn Code::guard_integer(
+  self : Code,
+  a : Int32,
+  single : Bool,
+  fail : Int32,
+) -> Unit {
+  let (mask, normal, bound) = if single {
+    (0x7fffffffUL, 0x00800000UL, 0x4f000000UL)
+  } else {
+    (0x7fffffffffffffffUL, 0x0010000000000000UL, 0x41dfffffffe00000UL)
+  }
+  self.value(a)
+  self.lit(mask)
+  self.op(0x83)
+  self.tee(FP_PACKED)
+  self.lit(normal)
+  self.op(0x7d)
+  self.lit(bound - normal)
+  self.op(0x5a)
+  self.get(FP_PACKED)
+  self.raw(b"\x50\x45\x71")
+  self.with_index(0x0d, fail)
+}
+
+///|
+/// The caller has proved the range before this trapping conversion
+/// and has checked nearest mode unless truncation is explicit.
+fn Code::integer_lane(self : Code, code : Int32, a : Int32) -> Unit {
+  let single = ((code >> 5) & 7) == @fp.F32
+  self.as_float(if single { 32 } else { 64 }, a)
+  if (code & 31) == @fp.COPY {
+    self.op(if single { 0x90 } else { 0x9e })
+  }
+  self.op(if single { 0xa8 } else { 0xaa })
+  self.op(0xad)
+}
+
+///|
+/// For floating results, require masked, sticky precision for potentially inexact results.
 /// The result is speculative until all normal-range checks have passed.
 /// A rejected lane falls through to the complete SSE evaluator.
 fn Code::nearest_sse(
@@ -79,6 +130,32 @@ fn Code::nearest_sse(
 ) -> Bool {
   let op = code & 31
   let kind = (code >> 11) & 7
+  if kind == @fp.I32 {
+    let single = ((code >> 5) & 7) == @fp.F32
+    self.raw(b"\x02\x40\x02\x40")
+    if op == @fp.COPY {
+      self.value(ctrl)
+      self.lit(0x6000UL)
+      self.raw(b"\x83\x50\x45\x0d\x00")
+    }
+    self.guard_integer(a, single, 0)
+    // Converting the signed integer back is exact. Fractional
+    // inputs are small enough, larger inputs were already integral.
+    // Comparing with the source leaves both zeros exact. Return PE
+    // in the ordinary metadata so unmasked exceptions still trap.
+    self.as_float(if single { 32 } else { 64 }, a)
+    self.integer_lane(code, a)
+    self.tee(dest)
+    if single {
+      self.raw(b"\xa7\xb2\x5c")
+    } else {
+      self.raw(b"\xa7\xb7\x62")
+    }
+    self.raw(b"\xad\x42\x15\x86")
+    self.set(meta)
+    self.raw(b"\x0c\x01\x0b")
+    return true
+  }
   let signed = code == @fp.code(@fp.COPY, @fp.I32, @fp.I32, @fp.F32, sse=true) ||
     code == @fp.code(@fp.COPY, @fp.I64, @fp.I64, @fp.F32, sse=true)
   let narrow = code == @fp.code(@fp.COPY, @fp.F64, @fp.F64, @fp.F32, sse=true)
