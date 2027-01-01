@@ -1384,10 +1384,14 @@ fn Code::fp_expression(
   let window = if prune_stores {
     None
   } else {
-    c.fp_window(plan, pointer, copies)
+    c.fp_window(plan, pointer, copies, double)
   }
+  let staged = window is Some({ staged: true, .. })
   if window is Some(w) {
     shared_reads += w.saved_reads
+    if w.staged {
+      c.open_fp_arm(plan, w, checks, changed)
+    }
   }
   let mut first = 0
   let mut memory = None
@@ -1514,18 +1518,7 @@ fn Code::fp_expression(
         }
         memory = Some(FP_ADDRESS)
       }
-      Test(left, right, integer) => {
-        c.fp_compare(left, right, integer, double)
-        if plan.status_before_pop {
-          c.value(0)
-          c.lit(0xffffffffffff0000UL)
-          c.op(0x83)
-          c.fp_status_at(stage.height + 1)
-          c.op(0x84)
-          c.set(VALUE)
-        }
-      }
-      Finish | Rounded(_, _, _, _) => ()
+      Test(_, _, _) | Finish | Rounded(_, _, _, _) => ()
     }
     if @ir.x87_observation() {
       let begin = if k == 0 { 0 } else { plan.stages[k - 1].count }
@@ -1537,29 +1530,56 @@ fn Code::fp_expression(
     }
     if k != last {
       c.raw(b"\x02\x40")
-      c.value(FP_ADDRESS)
-      c.set(c.slot(saved))
+      if !staged {
+        c.value(FP_ADDRESS)
+        c.set(c.slot(saved))
+      }
       c.get(ALIAS)
       c.tee(c.slot(changed))
       c.raw(b"\x50\x45\x0d\x00")
     }
   }
   let final_stage = plan.stages[last]
-  // Only the successful arm can reach the next expression. Keep
-  // enough bits to restore every cell, including popped values.
-  c.remember_float(final_stage, double)
-  c.fp_commit(final_stage, memory, double)
-  // A typed value is private to a single expression. Later expressions
-  // reuse the physical local but have unrelated SSA numbers.
-  if c.product is Some((id, slot)) && id >= 0 {
-    c.product = Some((-1, slot))
+  fn success(level : Int32) -> Unit {
+    if final_stage.exit is Test(left, right, integer) {
+      c.fp_compare(left, right, integer, double)
+      if plan.status_before_pop {
+        c.value(0)
+        c.lit(0xffffffffffff0000UL)
+        c.op(0x83)
+        c.fp_status_at(final_stage.height + 1)
+        c.op(0x84)
+        c.set(VALUE)
+      }
+    }
+    // Only the successful arm can reach the next expression. Keep
+    // enough bits to restore every cell, including popped values.
+    c.remember_float(final_stage, double)
+    c.fp_commit(final_stage, memory, double)
+    // A typed value is private to a single expression. Later expressions
+    // reuse the physical local but have unrelated SSA numbers.
+    if c.product is Some((id, slot)) && id >= 0 {
+      c.product = Some((-1, slot))
+    }
+    if final_stage.exit is (Write(_, _, _) | WriteConstant(_, _, _)) {
+      c.check_alias(level)
+    }
   }
-  if final_stage.exit is (Write(_, _, _) | WriteConstant(_, _, _)) {
-    c.check_alias(depth + last + 2)
+  if staged {
+    c.close_fp_arm(plan.stages.length())
+    c.op(0x0b) // end if, followed by the common recovery labels
+  } else {
+    success(depth + last + 2)
+    c.with_index(0x0c, last + 1)
   }
-  c.with_index(0x0c, last + 1)
   for i = last - 1; i >= 0; i = i - 1 {
     c.op(0x0b)
+    if staged && plan.stages[i].exit is Write(addr, _, _) {
+      // No GPR has changed on either failure arm. Rebuild the
+      // preceding store's FDP only at the checkpoint that needs it.
+      c.fp_address(plan.stages[i].last, addr)
+      c.set(c.slot(saved))
+    }
     c.fp_commit(plan.stages[i], Some(saved), double)
     c.value(changed)
     c.set(ALIAS)
@@ -1575,5 +1595,8 @@ fn Code::fp_expression(
   }
   c.replay(depth + 1, expression=true)
   c.op(0x0b)
+  if staged {
+    success(depth)
+  }
   (shared_reads, dead)
 }

@@ -75,6 +75,8 @@ priv struct Code {
   move_calls : Array[(Int32, Int32, MoveProbe)]
   mut range_reads : Int32
   mut range_scans : Int32
+  mut x87_windows : Int32
+  mut x87_forwarded : Int32
   mut outline : Bool
   mut arm_steps : Array[Int32]
   mut count_aborts : Bool
@@ -165,6 +167,8 @@ fn Code::new(
     move_calls: [],
     range_reads: 0,
     range_scans: 0,
+    x87_windows: 0,
+    x87_forwarded: 0,
     outline: false,
     arm_steps: [],
     count_aborts: false,

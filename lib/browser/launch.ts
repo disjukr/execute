@@ -171,6 +171,9 @@ interface PulmuMetrics {
   deferredFlagSets?:number;
   lazyFlagInputs?:number;
   branchLoops?:number;
+  directCallChains?:number;
+  orderedX87Windows?:number;
+  forwardedX87Loads?:number;
   loopBodies?:number;
   loopPacks?:number;
   workerStarts?:number;

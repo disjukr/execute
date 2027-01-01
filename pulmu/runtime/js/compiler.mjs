@@ -102,7 +102,7 @@ export class Compiler {
       "regionExpressions","regionDeadNodes","regionBranches","loopBodies","loopPacks","floatLeaves","leafExits","leafChecks","flagHelpers","wordOps","wordLocals","realLoads","realOps","realBits","realStores","foldedWords","inlineWordOps","stackUses","savedLoads",
       "x87BoundInputs","x87Proven","x87Simple","x87Full","x87ProductLocals",
       "privateRecords","privateChecksSaved","privateSpanBlocks","wideX87Groups","wideX87Steps",
-      "deferredPCs","deferredFlagSets","lazyFlagInputs","branchLoops","directCallChains"];
+      "deferredPCs","deferredFlagSets","lazyFlagInputs","branchLoops","directCallChains","orderedX87Windows","forwardedX87Loads"];
     let last;
     if (this.#vm.measureCompile) {
       // (module (import "e" "t" (func (param i32 i32))) (export "t" (func 0)))

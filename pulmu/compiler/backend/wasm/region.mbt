@@ -3899,6 +3899,8 @@ pub fn emit(
     mark(139, lazy_inputs.to_int())
     mark(140, branches.length())
     mark(141, direct_calls.length())
+    mark(142, c.x87_windows)
+    mark(143, c.x87_forwarded)
     mark(106, c.range_reads)
     mark(107, c.range_scans)
     mark(93, single_groups)

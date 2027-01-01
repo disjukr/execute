@@ -10,6 +10,7 @@ priv struct FloatWindow {
   first : Int32
   offsets : Map[UInt64, (Int32, Int32)]
   saved_reads : Int32
+  staged : Bool
 }
 
 ///|
@@ -18,6 +19,7 @@ fn Code::fp_window(
   plan : @optimize.SingleExpression,
   pointer : Int32,
   copies : RegionValues?,
+  double : Bool,
 ) -> FloatWindow? {
   guard c.low_index() &&
     (c.outline || !c.short_access) &&
@@ -137,7 +139,15 @@ fn Code::fp_window(
   for (pc, g, d) in operands {
     offsets[pc] = (pointer + g, d - ranges[g].1)
   }
-  Some({ first: pointer, offsets, saved_reads, })
+  // Split only long single-precision groups with two or more
+  // intermediate stores. Keep small and wide expressions compact.
+  let staged = c.outline &&
+    !double &&
+    plan.stages.length() >= 3 &&
+    plan.stages.all(s => {
+      s.exit is (Write(_, @fp.F32, _) | Finish | Test(_, _, _))
+    })
+  Some({ first: pointer, offsets, saved_reads, staged, })
 }
 
 ///|
@@ -151,6 +161,15 @@ fn Code::fp_window_move(
   write : Bool,
   forwarded : Int32?,
 ) -> Unit {
+  if window.staged {
+    // The entire direct arm was emitted ahead of this sequence.
+    if write {
+      c.move_call(FP_ADDRESS, 4, Some(FP_BITS), ALIAS, 0, window_miss=true)
+    } else {
+      c.move_call(FP_ADDRESS, 4, None, FP_BITS, 0, window_miss=true)
+    }
+    return
+  }
   let (span, offset) = window.offsets[step.pc]
   c.value(window.first)
   c.raw(b"\x50\x04\x40")
@@ -175,4 +194,115 @@ fn Code::fp_window_move(
     c.set(c.slot(FP_BITS))
   }
   c.op(0x0b)
+}
+
+///|
+/// Both paths have one nested block per store checkpoint, followed
+/// by the same outer recovery blocks. In each arm:
+///
+///     block fail1 ... block failN
+///       stage N ... br success
+///     end br restoreN ... end br restore1
+///
+/// Closing a local block removes one level and targets the next
+/// outer recovery block. The depth of every failure jump is therefore
+/// constant. The extra level on both jumps belongs to the if.
+fn Code::close_fp_arm(c : Code, count : Int32) -> Unit {
+  c.with_index(0x0c, 2 * count + 1)
+  for _ in 0..<count {
+    c.op(0x0b)
+    c.with_index(0x0c, count)
+  }
+}
+
+///|
+/// Look back through writes with the same checked translation. Another
+/// base can be a physical alias, even when the guest pages differ.
+fn previous_float(
+  writes : Array[(Int32, Int32, Int32)],
+  ptr : Int32,
+  offset : Int32,
+) -> Int32? {
+  for j = writes.length() - 1; j >= 0; j = j - 1 {
+    let (p, d, value) = writes[j]
+    guard p == ptr else { break }
+    if d == offset {
+      return Some(value)
+    }
+    if d < offset + 4 && offset < d + 4 {
+      break
+    }
+  }
+  None
+}
+
+///|
+/// One test selects all direct accesses. No invocation of a memory
+/// service, code alias, observation or lease change can occur on this
+/// arm. Issue every store in guest order, never before its numeric
+/// guards. A later failing guard cannot roll back a completed store.
+fn Code::open_fp_arm(
+  c : Code,
+  plan : @optimize.SingleExpression,
+  w : FloatWindow,
+  checks : FixedArray[@optimize.SingleCheck]?,
+  changed : Int32,
+) -> Unit {
+  c.x87_windows += 1
+  // The original first-failure label is already open.
+  for _ in 1..<plan.stages.length() {
+    c.raw(b"\x02\x40")
+  }
+  c.value(w.first)
+  c.raw(b"\x50\x45\x04\x40")
+  c.lit(0UL)
+  c.set(c.slot(changed))
+  let writes = []
+  let mut address = None
+  let mut start = 0
+  for s in plan.stages {
+    c.raw(b"\x02\x40")
+    for i in start..<s.limit {
+      let v = plan.values[i]
+      if v is Memory(step, addr, _) {
+        let (ptr, offset) = w.offsets[step.pc]
+        address = Some((step, addr))
+        if previous_float(writes, ptr, offset) is Some(id) {
+          c.x87_forwarded += 1
+          c.value(FP_VALUE + id)
+          c.set(c.slot(FP_VALUE + i))
+          // The successful store already proved a finite normal or
+          // signed zero. Arithmetic can require a narrower interval.
+          if !(checks is Some(row) && row[i] is InputRange(_, _)) {
+            continue
+          }
+        } else {
+          c.scalar_load(ptr, offset, 4)
+          c.set(c.slot(FP_VALUE + i))
+        }
+      }
+      c.fp_result(i, v, true, false, None, None, checks, None)
+    }
+    start = s.limit
+    if s.exit is Write(a, _, id) {
+      let (ptr, offset) = w.offsets[s.last.pc]
+      c.value(ptr)
+      c.value(FP_VALUE + id)
+      c.mem(0x3e, 0, offset)
+      writes.push((ptr, offset, id))
+      address = Some((s.last, a))
+    }
+  }
+  // Capture the guest address before a comparison can replace AX.
+  if address is Some((step, addr)) {
+    c.fp_address(step, addr)
+    c.set(c.slot(FP_ADDRESS))
+  }
+  c.lit(0UL)
+  c.set(ALIAS)
+  c.close_fp_arm(plan.stages.length())
+  if c.product is Some((_, home)) {
+    c.product = Some((-1, home))
+  }
+  c.raw(b"\x05\x02\x40") // else: first checkpoint on the slow arm
 }

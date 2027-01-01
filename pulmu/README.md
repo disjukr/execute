@@ -692,9 +692,20 @@ precomputed destination words using the control word. The popped cell
 keeps the full 80-bit value, even for a binary32 store. This also records
 the store's rounding direction in C1 and sets the precision flag.
 Arithmetic additionally requires 24-bit precision, nearest rounding and
-a sticky precision flag. The first failed guard resumes the original
-instructions at the start of the expression. A store that changed code
-exits after committing the result and all popped register images.
+a sticky precision flag. A failed numeric guard resumes the original
+instructions just after the last committed store, or at the start of the
+expression if no store succeeded. A store that changed code exits after
+committing the result and all popped register images.
+
+A [PE32 x87 window](compiler/backend/wasm/x87_window.mbt) with at least
+two intermediate binary32 stores can select a direct arm once for the
+whole expression. All ranges must fit on private pages under one live
+lease. Both arms access memory in program order and share the recovery
+point after each store. The direct arm can reuse a stored word when no
+partial write or potentially aliased base intervenes. A narrower input
+bound is still checked. The compiler reports the number of these
+windows and reloads as `orderedX87Windows` and `forwardedX87Loads`.
+
 Dense PE32 self loops can keep popped images in fixed locals across
 batched stores. Every stage must own the cells it touches, and each
 block must return to the incoming stack height. Interrupting a trip
