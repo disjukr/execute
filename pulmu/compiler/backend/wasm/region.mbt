@@ -2345,7 +2345,7 @@ pub fn emit(
       failed_guards += failed.to_int()
     }
     c.op(0x0b)
-    if flag_inputs is Some(needs) && needs[index] {
+    if flag_inputs is Some(incoming) && incoming.load[index] {
       c.open_flags32()
     }
     if direct_calls.get(index) is Some(chain) {
@@ -3313,6 +3313,14 @@ pub fn emit(
             Some(plan)
           } else if private_flags is Some(plans) {
             plans.get((index, i))
+          } else if flag_inputs is Some(incoming) &&
+            order is None &&
+            i + 1 == parts.length() &&
+            !fragment.grouped_reads &&
+            !fragment.grouped_stores &&
+            !c.batch &&
+            repeated is None {
+            incoming.defer_at(fragment.step, block, blocks, labels)
           } else {
             None
           }

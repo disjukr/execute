@@ -313,41 +313,128 @@ pub fn prefixes32(parts : Array[Fragment]) -> Array[Prefix32]? {
 }
 
 ///|
-/// A block that reads or only partly defines arithmetic flags before
-/// its first complete replacement needs the incoming words. Barriers
-/// stay conservative even when the lifted outputs look independent.
-pub fn input_flags32(blocks : Array[@cfg.Block]) -> FixedArray[Bool]? {
+/// Per public label, keep the entry requirement separate from the set
+/// an incoming edge may defer. An ADC needs CF but replaces five other
+/// bits. A transparent block may only forward an unread bit.
+pub struct InputFlags32 {
+  load : FixedArray[Bool]
+  replace : FixedArray[Int32]
+  forward : FixedArray[Bool]
+}
+
+///|
+/// Scan each raw prefix once, including operands on the scalar retry
+/// path. PF is the flag bank's commit marker. Stop at the first write,
+/// even if that write cannot discard any incoming flags.
+pub fn input_flags32(blocks : Array[@cfg.Block]) -> InputFlags32? {
+  let count = @ir.OF - @ir.CF + 1
+  // Keep the existing entry heuristic independent of the exit plan.
   let mut writes = false
   let mut early = 0
-  let needs = FixedArray::make(blocks.length(), false)
+  let load = FixedArray::make(blocks.length(), false)
+  let replace = FixedArray::make(blocks.length(), 0)
+  let forward = FixedArray::make(blocks.length(), false)
   for i, b in blocks {
-    for s in b.steps {
-      let mut read = false
-      s.each_input(id => if arithmetic_flag(id) { read = true })
+    let mut used = 0
+    let mut blocked = false
+    for j, s in b.steps {
+      s.each_input(id => if arithmetic_flag(id) { used = used | (1 << id) })
       let mask = flag_mask(s)
-      if read ||
-        s.barrier ||
-        s.event is Some(_) ||
-        (mask != 0 && mask.popcnt() != @ir.OF - @ir.CF + 1) {
-        needs[i] = true
+      if !load[i] &&
+        (
+          used != 0 ||
+          s.barrier ||
+          s.event is Some(_) ||
+          (mask != 0 && mask.popcnt() != count)
+        ) {
+        load[i] = true
         early += 1
-        // Bound the extra entry code for mixed bodies.
+        // Cap the number of loads in mixed bodies.
         if early * 3 > blocks.length() {
           return None
         }
+      }
+      blocked = blocked ||
+        s.nodes.any(n => n is (CommitIf(_, _) | SkipIfZero(_)))
+      if s.barrier || s.event is Some(_) {
         break
       }
       if mask != 0 {
-        writes = true
+        writes = writes || !load[i]
+        // Accept a full assignment or a partial one such as INC.
+        // Carry then stays live across the entry and on every exit.
+        if !blocked && mask.popcnt() >= count - 1 && (mask & (1 << @ir.PF)) != 0 {
+          replace[i] = mask & used.lnot()
+        }
         break
+      }
+      if !blocked &&
+        j + 1 == b.steps.length() &&
+        b.successors is [to] &&
+        @cfg.fixed_target(s) == Some(to) {
+        forward[i] = true
+        replace[i] = used.lnot()
       }
     }
   }
   if writes {
-    Some(needs)
+    Some({ load, replace, forward, })
   } else {
     None
   }
+}
+
+///|
+/// Keep every flag read by either internal arm. An external target,
+/// budget cut, code write or fault reaches the common recovery code.
+/// A RET, indirect transfer or unknown label beyond a transparent
+/// jump can re-enter this body, so it is not a proof of replacement.
+pub fn InputFlags32::defer_at(
+  self : InputFlags32,
+  s : @ir.Step,
+  block : @cfg.Block,
+  blocks : Array[@cfg.Block],
+  labels : Map[UInt64, Int32],
+) -> DeferredFlags? {
+  guard s.writes.length() >= @ir.OF - @ir.CF &&
+    !s.barrier &&
+    s.event is None &&
+    s.stores.is_empty() else {
+    return None
+  }
+  let mut movable = flag_mask(s)
+  guard movable.popcnt() >= 3 &&
+    (movable & (1 << @ir.PF)) != 0 &&
+    !s.nodes.any(n => n is (CommitIf(_, _) | SkipIfZero(_))) else {
+    return None
+  }
+  if !@cfg.two_targets(block) {
+    guard block.successors is [to] &&
+      @cfg.fixed_target(block.steps[block.steps.length() - 1]) == Some(to) else {
+      return None
+    }
+  }
+  let mut internal = false
+  for pc in block.successors {
+    guard labels.get(pc) is Some(first) else { continue }
+    internal = true
+    let mut i = first
+    // A pair of simple jumps covers split arms joining a later writer.
+    // Bound the number of lookups per edge even on cyclic input.
+    for depth in 0..<3 {
+      movable = movable & self.replace[i]
+      guard movable.popcnt() >= 3 else { return None }
+      if !self.forward[i] {
+        break
+      }
+      guard depth < 2 && labels.get(blocks[i].successors[0]) is Some(next) else {
+        return None
+      }
+      i = next
+    }
+  }
+  guard internal else { return None }
+  split_flags(s, slot => (movable & (1 << slot)) != 0, covered=false)
 }
 
 ///|
