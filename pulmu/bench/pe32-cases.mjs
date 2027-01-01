@@ -104,6 +104,11 @@ const programs={
   fdwords:"c70300000080 c74304ffffff7f l: db03 db4304 db4308 db430c dd5b10 dd5b18 dd5b20 dd5b28 49 75 @l",
   // FLD m64real and FMULP with a signed integer and 0.5.
   fscaled:"c70300000000 c743040000e03f l: db4308 dd03 dec9 dd5b18 49 75 @l",
+  // Read binary64 operands for arithmetic and comparison. The
+  // last multiply rounds pi at PC=24, with PE and C1 observable.
+  foperand:"c70300000000 c743040000e03f c7430800000000 c7430c000000c0 l: dd03 dc4b08 dc03 dc7308 dd5b10 49 75 @l",
+  fdcmp:"c703182d4454 c74304fb210940 c7430800000000 c7430c000000c0 l: dd03 dc5308 dfe0 31c2 dc1b dfe0 31c2 49 75 @l",
+  fmixed:"c703182d4454 c74304fb210940 l: d9e8 dc0b dd5b10 49 75 @l",
   // FLD1, FLDZ, duplicate, change signs, exchange and drop three cells.
   fcells:"l: d9e8 d9ee d9c1 d9e0 d9c9 d9e1 ddd2 ddd9 ddd8 ddd8 dfe0 49 75 @l",
   // FLD / FST(P) retain logical stack order. Include exact signed
