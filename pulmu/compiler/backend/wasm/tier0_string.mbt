@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-const T_REPEAT32 = 19
+const T_REPEAT32 = 20
 
 ///|
-const T_LOCK_PAIR = 20
+const T_LOCK_PAIR = 21
 
 ///|
 const T_TRACE = 2

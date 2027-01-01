@@ -232,6 +232,12 @@ pub fn shuffle(
 let pending_status : Ref[UInt64] = Ref(0UL)
 
 ///|
+#export_name("handlerSingle")
+pub fn handler_single(packed : UInt64, op : Int32, control : UInt64) -> UInt64 {
+  @fp.single_directed(packed, op, control)
+}
+
+///|
 #export_name("frameSse")
 pub fn frame_sse(
   code : Int32,

@@ -94,7 +94,7 @@ pub fn engine_tier0(maximum : UInt64) -> Bytes {
   let m = Code::new()
   m.raw(b"\x00asm\x01\x00\x00\x00")
   let types = Code::new()
-  types.op(11)
+  types.op(12)
   types.entry_type()
   types.raw(b"\x60\x04\x7e\x7e\x7e\x7f\x01\x7e") // plan
   types.raw(b"\x60\x02\x7e\x7e\x01\x7e") // probe
@@ -106,10 +106,11 @@ pub fn engine_tier0(maximum : UInt64) -> Bytes {
   types.raw(b"\x60\x04\x7e\x7e\x7f\x7e\x01\x7e") // transfer
   types.raw(b"\x60\x03\x7e\x7e\x7f\x01\x7e") // bound handler
   types.raw(b"\x60\x04\x7e\x7e\x7e\x7e\x01\x7f") // x87 arithmetic
+  types.raw(b"\x60\x03\x7e\x7f\x7e\x01\x7e") // directed PC=24
   m.op(1)
   m.payload(types)
   let imports = Code::new()
-  imports.op(24)
+  imports.op(25)
   imports.raw(b"\x08dispatch\x09leaseTags\x03\x7f\x01")
   imports.raw(b"\x03env\x08lowPages\x03\x7e\x00")
   imports.raw(b"\x07adapter\x05trace\x03\x7f\x00")
@@ -127,12 +128,13 @@ pub fn engine_tier0(maximum : UInt64) -> Bytes {
   imports.raw(b"\x06engine\x09sseStatus\x00\x07")
   imports.raw(b"\x07adapter\x0dtransferFrame\x00\x08")
   imports.raw(b"\x07adapter\x08cpuProbe\x00\x02")
+  imports.raw(b"\x06engine\x0dhandlerSingle\x00\x0b")
   imports.memory(maximum, adapter=true)
   imports.raw(b"\x06engine\x05state\x02\x00\x01")
   m.op(2)
   m.payload(imports)
   // Entry, REP, sorted pair acquisition and x87 math. Export only the entry.
-  m.raw(b"\x03\x05\x04\x00\x09\x04\x0a\x07\x05\x01\x01f\x00\x12")
+  m.raw(b"\x03\x05\x04\x00\x09\x04\x0a\x07\x05\x01\x01f\x00\x13")
   let bodies = Code::new()
   bodies.op(4)
   bodies.payload(tier0_loop())

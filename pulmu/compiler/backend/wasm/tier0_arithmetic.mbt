@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-const T_X87_ARITH = 21
+const T_DIRECTED = 18
+
+///|
+const T_X87_ARITH = 22
 
 ///|
 /// Sample m32real or m64real only if it fits a resident page. The result may
@@ -97,9 +100,7 @@ fn Code::t_math_round24(c : Code, result : Int32) -> Unit {
   c.raw(b"\xa7\xbe\x8b\xbb")
   c.get(result)
   c.raw(b"\xbf\x99\x64\xad\x42\x09\x86\x42\x20\x84")
-  c.get(T_TEMP)
-  c.op(0x84)
-  c.set(T_TEMP)
+  c.set(T_RIGHT)
   c.get(T_LEFT)
   c.set(result)
 }
@@ -138,9 +139,7 @@ fn Code::t_math_compute(c : Code, double : Bool, mixed~ : Bool = false) -> Unit 
         _ => c.fp_normal(2, None)
       }
       c.fp_increment(2, kind, 0, 1, precision=true)
-      c.get(T_TEMP)
-      c.op(0x84)
-      c.set(T_TEMP)
+      c.set(T_RIGHT)
     }
     c.raw(b"\x0c\x01\x0b")
   }
@@ -149,6 +148,32 @@ fn Code::t_math_compute(c : Code, double : Bool, mixed~ : Bool = false) -> Unit 
   c.raw(b"\x0c\x01\x0b")
   if mixed {
     c.t_math_round24(result)
+  }
+  if !double || mixed {
+    // Only the current operation's flags tell us which endpoint
+    // nearest selected. Combine PE with the old FSW afterwards.
+    c.get(T_NEXT)
+    c.raw(b"\xa7\x04\x40")
+    c.get(result)
+    c.get(T_RIGHT)
+    c.raw(b"\x42\x20\x86\x84")
+    c.get(T_DATA)
+    c.op(0xa7)
+    c.get(T_NEXT)
+    c.with_index(0x10, T_DIRECTED)
+    c.tee(T_LEFT)
+    c.raw(b"\x42\x7f\x51\x0d\x01")
+    c.get(T_LEFT)
+    c.raw(b"\xa7\xad")
+    c.set(result)
+    c.get(T_LEFT)
+    c.raw(b"\x42\x20\x88")
+    c.set(T_RIGHT)
+    c.op(0x0b)
+    c.get(T_TEMP)
+    c.get(T_RIGHT)
+    c.op(0x84)
+    c.set(T_TEMP)
   }
   // Expand into the two adjacent locals used by the stack helpers.
   c.fp_expand(T_LEFT, result, double && !mixed)
@@ -246,20 +271,21 @@ fn tier0_x87_arithmetic() -> Code {
   c.t_math_operands(true)
   c.t_math_compare()
   c.raw(b"\x0c\x01\x05")
-  // Arithmetic needs masked exceptions and round-to-nearest.
-  // T_NEXT keeps the precision control for the width selection.
+  // Arithmetic needs masked exceptions. Keep RC alongside PC
+  // until we know whether single precision can apply it directly.
   c.t_read(@ir.FCW)
   c.tee(T_NEXT)
-  c.lit(0xc3fUL)
+  c.lit(0x3fUL)
   c.raw(b"\x83\x42\x3f\x52\x0d\x00")
   // At PC=24 guard single rounding. At PC=53 record PE and C1.
   // PC=64 still needs an exact operation.
   c.raw(b"\x02\x40")
   c.get(T_NEXT)
-  c.lit(0x300UL)
+  c.lit(0xf00UL)
   c.op(0x83)
   c.tee(T_NEXT)
-  c.raw(b"\x50\x04\x40")
+  c.lit(0x300UL)
+  c.raw(b"\x83\x50\x04\x40")
   // An m64real with a nonzero tail cannot enter the binary32
   // path. Preserve its bits through the first operation instead.
   c.t_math_bit(8, shift=24)
@@ -274,8 +300,11 @@ fn tier0_x87_arithmetic() -> Code {
   // extra branch leaves the precision selection for the retry.
   c.raw(b"\x0c\x02\x0b\x0c\x00\x05")
   c.get(T_NEXT)
+  // Only nearest PC=53 or PC=64 reaches the wide operation.
+  c.lit(0x200UL)
+  c.op(0x7d)
   c.lit(0x100UL)
-  c.raw(b"\x51\x0d\x00")
+  c.raw(b"\x56\x0d\x00")
   // T_NEXT holds the PC=64 bit through the operation. Publish
   // only PE and C1 after the last guard.
   c.get(T_NEXT)
