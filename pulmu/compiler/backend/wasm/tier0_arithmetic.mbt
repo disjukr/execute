@@ -4,9 +4,6 @@
 const T_X87_ARITH = 21
 
 ///|
-const T_SHARING = 3
-
-///|
 /// Sample m32real or m64real only if it fits a resident page. The result may
 /// still need the extended handler, so no service or store is allowed.
 /// Local 3 holds the complete address including the segment base.
@@ -25,22 +22,7 @@ fn Code::t_math_read(c : Code, wide : Bool, slow : Int32) -> Unit {
   c.raw(b"\x83\x7c")
   c.mem(if wide { 0x29 } else { 0x35 }, 0, 0)
   c.raw(b"\x0c\x01\x0b")
-  c.with_index(0x23, T_SHARING)
-  c.raw(b"\x41\x02\x47")
-  c.with_index(0x0d, slow + 1)
-  c.with_index(0x23, T_TRACE)
-  c.raw(b"\x41\x01\x71")
-  c.with_index(0x0d, slow + 1)
-  c.get(FRAME)
-  c.get(3)
-  c.lit(0xfffff000UL)
-  c.raw(b"\x83\x42\x01\x84")
-  c.with_index(0x10, T_PROBE)
-  c.tee(T_ADDR)
-  c.lit(4095UL)
-  c.raw(b"\x83\xa7")
-  c.with_index(0x0d, slow + 1)
-  c.stripe(FRAME, T_ADDR)
+  c.t_resident_stripe(3, T_ADDR, false, slow + 1)
   c.start_generation(T_LOCK, T_STAMP, fail=slow + 1)
   c.get(T_ADDR)
   c.get(3)

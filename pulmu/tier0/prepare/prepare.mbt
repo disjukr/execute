@@ -58,7 +58,18 @@ fn encode_integer(
   operation : Int32,
   lhs : @x86.Operand,
   rhs : @x86.Operand,
+  updates~ : Bool = false,
 ) -> (UInt64, UInt64, UInt64) {
+  let opcode = if updates &&
+    opcode == @tape.ALU &&
+    ins.bits == 32 &&
+    lhs is Mem(_) &&
+    rhs is (Imm(_) | Reg(_)) &&
+    (operation & @tape.FLAGS_ONLY) == 0 {
+    @tape.UPDATE32
+  } else {
+    opcode
+  }
   let mut detail = operation
   let mut base = 0
   let mut displacement = 0UL
@@ -70,7 +81,8 @@ fn encode_integer(
       detail = detail | @tape.HIGH_LEFT
       i
     }
-    Mem(addr) if prepared_address(addr) && (operation & @tape.FLAGS_ONLY) != 0 => {
+    Mem(addr) if prepared_address(addr) &&
+      (opcode == @tape.UPDATE32 || (operation & @tape.FLAGS_ONLY) != 0) => {
       detail = detail | @tape.MEMORY_LEFT
       base = mode(addr)
       displacement = bias(addr, next)
@@ -593,7 +605,15 @@ pub fn encode(
         Xor => @tape.XOR
         _ => return general
       }
-      encode_integer(ins, next, @tape.ALU, detail, lhs, rhs)
+      encode_integer(
+        ins,
+        next,
+        @tape.ALU,
+        detail,
+        lhs,
+        rhs,
+        updates=pe32 && cached,
+      )
     }
     Unary(op, dst) => {
       let detail = match op {
@@ -604,7 +624,15 @@ pub fn encode(
         _ => return general
       }
       let x = if op is Not { @ir.mask(ins.bits) } else { 1UL }
-      encode_integer(ins, next, @tape.ALU, detail, dst, Imm(x))
+      encode_integer(
+        ins,
+        next,
+        @tape.ALU,
+        detail,
+        dst,
+        Imm(x),
+        updates=pe32 && cached,
+      )
     }
     Shift(kind, dst, count, None) if kind is (Left | Right | Arithmetic) => {
       let detail = match kind {

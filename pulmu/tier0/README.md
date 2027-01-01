@@ -39,6 +39,14 @@ A service call can revoke the lease at any time between operations.
 Other accesses use the regular memory adapter. Full tracing disables
 the shortcut so that it can observe every access.
 
+[Dword updates](../compiler/backend/wasm/tier0_alu.mbt) without a LOCK
+prefix share the register ALU and flag calculations. Before the first
+load, a single-page memory destination needs the private index or a
+read/write tag and the physical page's stripe.
+Splits, watched writes and other misses retry through the checked
+handler before any flag or byte changes.
+A following JZ or JNZ still consumes its own instruction budget.
+
 [Prepared x87 transfers](../compiler/backend/wasm/tier0_x87.mbt)
 load normal binary32 and binary64 numbers and both signed zeros.
 FILD m32int takes the exact signed dword through binary64, even under

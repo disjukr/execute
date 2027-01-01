@@ -213,6 +213,40 @@ const T_LEASE_TAGS = 0
 const T_LOW_PAGES = 1
 
 ///|
+const T_SHARING = 3
+
+///|
+/// Leave a physical stripe on the stack for a checked read or
+/// update. The caller proved the whole operand fits one low page.
+/// Never speculate through page services or executable aliases.
+fn Code::t_resident_stripe(
+  c : Code,
+  address : Int32,
+  host : Int32,
+  update : Bool,
+  slow : Int32,
+) -> Unit {
+  c.with_index(0x23, T_SHARING)
+  c.raw(b"\x41\x02\x47")
+  c.with_index(0x0d, slow)
+  c.with_index(0x23, T_TRACE)
+  c.raw(b"\x41\x01\x71")
+  c.with_index(0x0d, slow)
+  c.get(FRAME)
+  c.get(address)
+  c.lit(0xfffff000UL)
+  c.op(0x83)
+  c.lit(if update { 3UL } else { 1UL })
+  c.op(0x84)
+  c.with_index(0x10, T_PROBE)
+  c.tee(host)
+  c.lit(4095UL)
+  c.raw(b"\x83\xa7")
+  c.with_index(0x0d, slow)
+  c.stripe(FRAME, host)
+}
+
+///|
 /// Only a live mapping lease can replace a single memory operation.
 /// A miss falls through to the adapter with the original operands.
 fn Code::t_direct_move(c : Code, write : Bool, wide : Bool) -> Unit {
@@ -529,6 +563,7 @@ fn Code::t_action(c : Code, op : Int32, slow : Int32) -> Unit {
     @tape.TRANSFER => c.t_transfer(slow)
     @tape.TRANSFER32 => c.t_transfer(slow, narrow=true)
     @tape.ALU => c.t_alu(slow)
+    @tape.UPDATE32 => c.t_update32(slow)
     @tape.TEST_REG => c.t_test_reg()
     @tape.SHIFT => c.t_shift()
     @tape.FIELD => c.t_field(slow)

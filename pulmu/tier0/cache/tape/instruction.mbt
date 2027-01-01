@@ -176,7 +176,12 @@ pub const FST64 = 55
 pub const FILD32 = 56
 
 ///|
-pub const COUNT = 57
+/// Non-LOCK dword arithmetic with a memory destination. A split,
+/// unavailable lease or missing read/write tag can retry before use.
+pub const UPDATE32 = 57
+
+///|
+pub const COUNT = 58
 
 ///|
 /// Low four bits are the arithmetic opcode. ST(0) is the first

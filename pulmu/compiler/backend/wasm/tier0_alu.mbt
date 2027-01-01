@@ -189,31 +189,7 @@ fn Code::t_arithmetic_flags(c : Code) -> Unit {
 }
 
 ///|
-fn Code::t_alu(c : Code, slow : Int32) -> Unit {
-  c.t_width(24)
-  c.t_word(44, 7UL)
-  c.set(T_KIND)
-  c.t_detail(@tape.MEMORY_LEFT | @tape.MEMORY_RIGHT)
-  c.raw(b"\x04\x40")
-  c.t_address()
-  c.t_access(false, slow + 1)
-  c.op(0x0b)
-  c.t_detail(@tape.MEMORY_LEFT)
-  c.raw(b"\x04\x7e")
-  c.get(T_DATA)
-  c.op(0x05)
-  c.t_reg(true)
-  c.get(T_MASK)
-  c.raw(b"\x83\x0b")
-  c.set(T_LEFT)
-  c.t_detail(@tape.MEMORY_RIGHT)
-  c.raw(b"\x04\x7e")
-  c.get(T_DATA)
-  c.op(0x05)
-  c.t_rhs()
-  c.get(T_MASK)
-  c.raw(b"\x83\x0b")
-  c.set(T_RIGHT)
+fn Code::t_alu_result(c : Code) -> Unit {
   c.get(T_KIND)
   c.raw(b"\x42\x02\x54\x04\x7e")
   c.t_detail(@tape.NEGATE)
@@ -261,6 +237,48 @@ fn Code::t_alu(c : Code, slow : Int32) -> Unit {
   }
   c.raw(b"\x0b\x0b\x0b")
   c.set(T_RESULT)
+}
+
+///|
+fn Code::t_alu_flags(c : Code) -> Unit {
+  c.t_szp()
+  c.get(T_KIND)
+  c.raw(b"\x42\x02\x54\x04\x40")
+  c.t_arithmetic_flags()
+  c.op(0x05)
+  c.t_clear(@ir.CF)
+  c.t_clear(@ir.AF)
+  c.t_clear(@ir.OF)
+  c.op(0x0b)
+}
+
+///|
+fn Code::t_alu(c : Code, slow : Int32) -> Unit {
+  c.t_width(24)
+  c.t_word(44, 7UL)
+  c.set(T_KIND)
+  c.t_detail(@tape.MEMORY_LEFT | @tape.MEMORY_RIGHT)
+  c.raw(b"\x04\x40")
+  c.t_address()
+  c.t_access(false, slow + 1)
+  c.op(0x0b)
+  c.t_detail(@tape.MEMORY_LEFT)
+  c.raw(b"\x04\x7e")
+  c.get(T_DATA)
+  c.op(0x05)
+  c.t_reg(true)
+  c.get(T_MASK)
+  c.raw(b"\x83\x0b")
+  c.set(T_LEFT)
+  c.t_detail(@tape.MEMORY_RIGHT)
+  c.raw(b"\x04\x7e")
+  c.get(T_DATA)
+  c.op(0x05)
+  c.t_rhs()
+  c.get(T_MASK)
+  c.raw(b"\x83\x0b")
+  c.set(T_RIGHT)
+  c.t_alu_result()
   c.t_detail(@tape.FLAGS_ONLY)
   c.raw(b"\x45\x04\x40")
   c.t_write()
@@ -301,16 +319,70 @@ fn Code::t_alu(c : Code, slow : Int32) -> Unit {
   c.raw(b"\x0b\x0b")
   c.with_index(0x0c, slow + 3)
   c.raw(b"\x0b\x0b")
-  c.t_szp()
-  c.get(T_KIND)
-  c.raw(b"\x42\x02\x54\x04\x40")
-  c.t_arithmetic_flags()
-  c.op(0x05)
-  c.t_clear(@ir.CF)
-  c.t_clear(@ir.AF)
-  c.t_clear(@ir.OF)
-  c.op(0x0b)
+  c.t_alu_flags()
   c.t_follow_zero()
+}
+
+///|
+/// Reserve one ordinary, non-executable dword. No guest memory
+/// service or failure edge is allowed after acquiring the stripe.
+/// An odd local denotes a private page, even when a valid lock can
+/// be at address zero. UPDATE32 cannot be part of a leased batch.
+fn Code::t_update_pointer(c : Code, slow : Int32) -> Unit {
+  c.t_address()
+  c.get(T_ADDR)
+  c.lit(0xffffffff00000fffUL)
+  c.op(0x83)
+  c.lit(4092UL)
+  c.op(0x56)
+  c.with_index(0x0d, slow)
+  c.raw(b"\x02\x40\x02\x40")
+  c.indexed_guard()
+  c.low_frame(T_LOW_PAGES, T_DATA, 0, address=T_ADDR)
+  c.set(T_DATA)
+  c.lit(1UL)
+  c.set(T_LOCK)
+  c.raw(b"\x0c\x01\x0b")
+  c.t_resident_stripe(T_ADDR, T_DATA, true, slow + 1)
+  c.set(T_LOCK)
+  c.spin(T_LOCK, stamp=T_STAMP)
+  c.op(0x0b)
+  c.get(T_DATA)
+  c.get(T_ADDR)
+  c.lit(4095UL)
+  c.raw(b"\x83\x7c")
+  c.set(T_DATA)
+}
+
+///|
+fn Code::t_update32(c : Code, slow : Int32) -> Unit {
+  c.t_update_pointer(slow)
+  c.get(T_DATA)
+  c.mem(0x35, 0, 0)
+  c.set(T_LEFT)
+  c.t_rhs()
+  c.raw(b"\xa7\xad")
+  c.set(T_RIGHT)
+  c.lit(31UL)
+  c.set(T_SIGN)
+  c.lit(0xffffffffUL)
+  c.set(T_MASK)
+  c.t_word(44, 7UL)
+  c.set(T_KIND)
+  c.t_alu_result()
+  c.get(T_DATA)
+  c.get(T_RESULT)
+  c.mem(0x3e, 0, 0)
+  c.get(T_LOCK)
+  c.raw(b"\xa7\x41\x01\x71\x45\x04\x40")
+  c.unlock(T_LOCK, scratch=T_STAMP, stamp=T_STAMP)
+  c.op(0x0b)
+  // NOT preserves every flag. Other forms use the same inputs,
+  // masked result and carry bit as the register path.
+  c.t_detail(@tape.KEEP_FLAGS)
+  c.raw(b"\x45\x04\x40")
+  c.t_alu_flags()
+  c.op(0x0b)
 }
 
 ///|
