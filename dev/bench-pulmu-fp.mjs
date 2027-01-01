@@ -46,7 +46,7 @@ const code=(op,left,right,dst,sse=false)=>op|(left<<5)|(right<<8)|(dst<<11)|(sse
 const copy=(from,to,sse=false)=>code(0,from,from,to,sse);
 const single=0x7fn,normal=0x1f80n;
 const modes=["load-store","arithmetic","memory","compare","integer","extended","x87-edge",
-  "sse32","sse64","convert","sse-edge","x87-mixed","x87-double","x87-product","x87-quotient"];
+  "sse32","sse64","convert","sse-edge","x87-mixed","x87-double","x87-product","x87-quotient","x87-directed"];
 if(o.help) {
   console.log("node dev/bench-pulmu-fp.mjs --before DIR_OR_WASM --after DIR_OR_WASM"+
     " [--rounds N --repeats N --checks N --seed N --out FILE] [CASE...]\n"+
@@ -79,6 +79,11 @@ function inputs(name,seed) {
         [copy(f32,ext),float(),0n,0n,0n,single],[copy(ext,f32),mantissa(),exponent(),0n,0n,single],
         [copy(f64,ext),double(),0n,0n,0n,single],[copy(ext,f64),mantissa(),exponent(),0n,0n,single]]);
       case "arithmetic": return [1+rand(5),mantissa(),exponent(),mantissa(),exponent(),single];
+      case "x87-directed": {
+        const op=1+rand(5),cw=pick([0x47fn,0x87fn,0xc7fn]);
+        const operand=rand(2)?mantissa:exact64;
+        return [op,operand(),exponent(),operand(),exponent(),cw];
+      }
       case "memory": return [code(1+rand(4),ext,f32,ext),mantissa(),exponent(),float(),0n,single];
       // The register holds all 53 bits of a normal binary64 input.
       // Exercise both orders of the m64real operand and keep the

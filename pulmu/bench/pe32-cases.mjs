@@ -115,6 +115,11 @@ const programs={
   foperand:"c70300000000 c743040000e03f c7430800000000 c7430c000000c0 l: dd03 dc4b08 dc03 dc7308 dd5b10 49 75 @l",
   fdcmp:"c703182d4454 c74304fb210940 c7430800000000 c7430c000000c0 l: dd03 dc5308 dfe0 31c2 dc1b dfe0 31c2 49 75 @l",
   fmixed:"c703182d4454 c74304fb210940 l: d9e8 dc0b dd5b10 49 75 @l",
+  // PC=24 with directed rounding. Vary both the sign and input
+  // format. Each loop retires the final pop before the next load.
+  fdown:"c7037f040000 d92b c7430455555555 c743085555d53f c7430cabaaaa3e l: d9430c dc4b04 dc4304 dc7304 d95b18 49 75 @l",
+  fup:"c7037f080000 d92b c74304abaaaa3e c74308cdcc4cbf l: d94304 d94308 d8c9 d8c1 def9 d95b18 49 75 @l",
+  ftruncate:"c7037f0c0000 d92b c74304abaaaa3e c74308cdcc4cbf l: d94304 d84b08 d84304 d87308 d95b18 49 75 @l",
   // Change rounding modes around arithmetic, wait for x87 exceptions
   // and restore the saved controls. SSE uses independent masks.
   fcontrol:"c7037f020000 l: d97b04 d92b 9b dd7b08 d96b04 49 75 @l",
