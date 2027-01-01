@@ -31,10 +31,11 @@ const T_TARGET = 15
 const T_CODE = 16
 
 ///|
-const T_INDEX = 17
+const T_CURSOR = 17
 
 ///|
-const T_LENGTH = 34
+/// Word count while reading a plan, exclusive end pointer on dispatch.
+const T_LIMIT = 34
 
 ///|
 const T_OPERANDS = 35
@@ -82,16 +83,10 @@ fn Code::t_word(c : Code, shift : Int32, mask : UInt64) -> Unit {
 
 ///|
 fn Code::t_operand(c : Code, offset : Int32) -> Unit {
-  c.get(T_CODE)
-  c.get(T_INDEX)
   // Memory 0 is the guest, memory 1 the CPU's private words.
-  c.raw(b"\x41\x03\x74\x6a\x29\x43\x01")
+  c.get(T_CURSOR)
+  c.raw(b"\x29\x43\x01")
   c.uint(8 * offset)
-}
-
-///|
-fn Code::t_length(c : Code) -> Unit {
-  c.get(T_LENGTH)
 }
 
 ///|
@@ -479,10 +474,10 @@ fn Code::t_transfer(c : Code, slow : Int32, narrow~ : Bool = false) -> Unit {
   c.get(T_LEFT)
   c.op(0x7d)
   c.set(FUEL)
-  c.get(T_INDEX)
+  c.get(T_CURSOR)
   c.get(T_LEFT)
-  c.raw(b"\xa7\x41\x03\x6c\x6a")
-  c.set(T_INDEX)
+  c.raw(b"\xa7\x41\x18\x6c\x6a")
+  c.set(T_CURSOR)
   c.t_word(32, 3UL)
   c.raw(b"\xa7\x04\x40")
   c.get(FRAME)
@@ -730,8 +725,8 @@ fn Code::t_action(c : Code, op : Int32, slow : Int32) -> Unit {
 ///|
 fn tier0_loop() -> Code {
   let c = Code::new(short_access=true, versioned=true)
-  // 5..15 i64, 16 stream, 17 index, 18..23 integer scratch,
-  // 24..26 vector operands, 27..33 leased loop state, 34 word count,
+  // 5..15 i64, 16 stream, 17 byte cursor, 18..23 integer scratch,
+  // 24..26 vector operands, 27..33 leased loop state, 34 end pointer,
   // 35 decoded arguments (zero for a checked single-instruction retry),
   // 36 carry forwarded inside a register-only stretch.
   c.raw(b"\x07\x0b\x7e\x02\x7f\x06\x7e\x03\x7b\x07\x7e\x02\x7f\x01\x7e")
@@ -760,7 +755,7 @@ fn tier0_loop() -> Code {
   c.set(T_CODE)
   c.get(T_RIGHT)
   c.raw(b"\x42\x20\x88\xa7")
-  c.tee(T_LENGTH)
+  c.tee(T_LIMIT)
   // With zero words the low half is a stop code, never a pointer.
   c.raw(b"\x45\x04\x40")
   c.get(T_CODE)
@@ -779,9 +774,17 @@ fn tier0_loop() -> Code {
   c.get(STOP)
   c.with_index(0x10, T_DONE)
   c.raw(b"\x42\x00\x0f\x0b")
-  c.raw(b"\x0c\x02\x0b\x41\x00")
-  c.set(T_INDEX)
+  c.raw(b"\x0c\x02\x0b")
+  c.get(T_CODE)
+  c.set(T_CURSOR)
   c.t_begin_loop()
+  // T_LIMIT holds the word count up to this point. Move the scale
+  // and base addition out of the inner loop for every operand.
+  c.get(T_LIMIT)
+  c.raw(b"\x41\x03\x74")
+  c.get(T_CODE)
+  c.op(0x6a)
+  c.set(T_LIMIT)
   c.raw(b"\x03\x40")
   c.t_operand(0)
   c.tee(T_WORD)
@@ -839,10 +842,10 @@ fn tier0_loop() -> Code {
   c.raw(b"\x0b\x0c\x03\x0b")
   c.get(STOP)
   c.raw(b"\x50\x45\x0d\x02")
-  c.get(T_INDEX)
-  c.raw(b"\x41\x03\x6a")
-  c.tee(T_INDEX)
-  c.t_length()
+  c.get(T_CURSOR)
+  c.raw(b"\x41\x18\x6a")
+  c.tee(T_CURSOR)
+  c.get(T_LIMIT)
   c.raw(b"\x49\x0d\x00")
   c.t_continue()
   c.op(0x0b)

@@ -14,6 +14,12 @@ on a miss. The [cache](cache/) holds handler IDs and operands. Repeated
 visits execute those handlers directly. The runtime does no IR lifting
 for interpreted instructions.
 
+Prepared instructions occupy three 64-bit words each. The inner loop
+advances a byte pointer through this stream. A grouped transfer or a
+fused zero branch advances it past each additional instruction it
+retires. When a batch repeats, execution resumes after its four-word
+header. The byte pointer stays local to the dispatch loop.
+
 **Handoff.** A matching installed body can take over at a block boundary.
 Heat and estimated cost drive [baseline compilation](../tier1/README.md).
 While a worker compiles, Tier 0 can keep executing. Faults and budget stops

@@ -28,10 +28,18 @@ const T_BEFORE = 33
 const T_PROBE = 17
 
 ///|
+/// Skip the four-word batch header on entry and on every back edge.
+fn Code::t_skip_header(c : Code) -> Unit {
+  c.get(T_CODE)
+  c.raw(b"\x41\x20\x6a")
+  c.set(T_CURSOR)
+}
+
+///|
 fn Code::t_begin_loop(c : Code) -> Unit {
   // A plain stream has exactly three words per instruction. A
   // repeatable one carries four extra words before the first triple.
-  c.t_length()
+  c.get(T_LIMIT)
   c.raw(b"\x41\x03\x70\x04\x40")
   c.t_operand(0)
   c.set(T_WORD)
@@ -84,8 +92,8 @@ fn Code::t_begin_loop(c : Code) -> Unit {
   c.get(T_TARGET)
   c.set(T_TRIPS)
   c.spin(T_LOCK, stamp=T_STAMP)
-  c.raw(b"\x0b\x0b\x41\x04")
-  c.set(T_INDEX)
+  c.raw(b"\x0b\x0b")
+  c.t_skip_header()
   c.op(0x0b)
 }
 
@@ -127,8 +135,7 @@ fn Code::t_continue(c : Code) -> Unit {
   c.get(T_TRIPS)
   c.raw(b"\x42\x01\x7d")
   c.set(T_TRIPS)
-  c.raw(b"\x41\x04")
-  c.set(T_INDEX)
+  c.t_skip_header()
   c.raw(b"\x0c\x02\x0b")
   c.t_release()
   c.op(0x0b)
