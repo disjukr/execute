@@ -1105,6 +1105,12 @@ Compute the effective address with the guest's address size first.
 Keep any segment base in the full address. A crossing operand still
 needs validation of both pages before its first store.
 
+A PE32 floating-point path can also read an absolute constant that
+has no entry in this index. With an exclusive lease, the frame cache
+must match the full virtual page, include read permission and supply
+an aligned physical frame. Otherwise the ordinary metadata probe runs.
+This shortcut grants no permission to write the page.
+
 The lease pins the mapping generation. A block may carry a translation
 across an edge only while the same exclusive lease remains live. At a
 join, check the incoming page and range on the edge actually taken.

@@ -738,6 +738,30 @@ fn Code::indexed_guard(c : Code) -> Unit {
 }
 
 ///|
+/// Accept only an aligned host frame for the exact readable page.
+/// The caller has checked both the exclusive lease and the span.
+fn Code::cached_read_frame(
+  c : Code,
+  scratch : Int32,
+  tags : Int32,
+  depth : Int32,
+) -> Unit {
+  c.cached_frame(
+    RUNTIME_TAGS,
+    scratch,
+    Some(1),
+    lease_tags=Some(tags),
+    address=MOVE_ADDRESS,
+    depth~,
+  )
+  c.tee(scratch)
+  c.lit(4095UL)
+  c.raw(b"\x83\x50\x45")
+  c.with_index(0x0d, depth)
+  c.get(scratch)
+}
+
+///|
 fn Code::indexed_pointer(
   c : Code,
   bytes : Int32,
@@ -759,18 +783,7 @@ fn Code::indexed_pointer(
   c.low_frame(tags + 1, scratch, 0, address=MOVE_ADDRESS)
   if read_cache {
     c.raw(b"\x0c\x01\x0b")
-    c.cached_frame(
-      RUNTIME_TAGS,
-      scratch,
-      Some(1),
-      lease_tags=Some(tags),
-      address=MOVE_ADDRESS,
-      depth=1,
-    )
-    c.tee(scratch)
-    c.lit(4095UL)
-    c.raw(b"\x83\x50\x45\x0d\x01")
-    c.get(scratch)
+    c.cached_read_frame(scratch, tags, 1)
     c.op(0x0b)
   }
   c.get(MOVE_ADDRESS)

@@ -83,6 +83,7 @@ fn Code::array_probe(
   cache~ : Int32 = -1,
   fail~ : Int32 = 0,
   resident~ : Bool = false,
+  literal~ : Bool = false,
 ) -> Unit {
   if width > 1 {
     c.get(MOVE_ADDRESS)
@@ -138,6 +139,17 @@ fn Code::array_probe(
       c.raw(b"\x0d\x02")
     }
     c.raw(b"\x0c\x01\x0b")
+    // An absolute read often names an image constant, absent from
+    // the RW index. Only the exclusive reader can use a tagged hit
+    // without a stripe. A miss must still reach the normal probe.
+    if direct && literal && rights == 1 {
+      let tags = c.epoch_global.to_int()
+      c.raw(b"\x02\x40")
+      c.with_index(0x23, tags)
+      c.raw(b"\x45\x0d\x00")
+      c.cached_read_frame(TARGET, tags, 0)
+      c.raw(b"\x0c\x02\x0b")
+    }
     if direct {
       page_tag()
       c.set(TARGET)

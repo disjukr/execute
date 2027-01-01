@@ -108,7 +108,15 @@ fn Code::span_probe(
     // also computes the stripe when the reader isn't exclusive.
     // A resident RW page covers a write-only output buffer. On a
     // miss the permission tag must still include the write bit.
-    c.array_probe(width, span.rights, word, cache~, fail~, resident=true)
+    c.array_probe(
+      width,
+      span.rights,
+      word,
+      cache~,
+      fail~,
+      resident=true,
+      literal=span.terms.is_empty(),
+    )
   } else if c.low_index() && span.narrow {
     c.raw(b"\x02\x7e\x02\x40")
     c.indexed_span(width, TARGET)
