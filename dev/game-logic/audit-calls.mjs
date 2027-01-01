@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {readFileSync,writeFileSync} from "node:fs";
-import {buildPulmuCompiler} from "../../pulmu/runtime/js/build.mjs";
+import {auditTarget} from "./audit-options.mjs";
 import {benchCalls} from "../../pulmu/bench/direct-calls.mjs";
 import {calculation} from "../../pulmu/bench/calculation.mjs";
 import {assemble,directMemory} from "../../pulmu/bench/cycle.mjs";
@@ -13,12 +13,9 @@ import {disassemble} from "../../pulmu/bench/costs.mjs";
 import {sameState} from "../../pulmu/bench/replay.mjs";
 import {a01Calls} from "./a01-cases.mjs";
 
-const mode=process.argv.includes("--shared")?"shared":"exclusive";
-const checkpoints=process.argv.includes("--checkpoints");
-const bytes=process.argv.includes("--cached")?readFileSync("build/wasm-compare/compiler.wasm"):buildPulmuCompiler();
+const {bytes,mode,checkpoints,prefix}=auditTarget("calls");
 const module=new WebAssembly.Module(bytes);
 const sha=b=>createHash("sha256").update(b).digest("hex");
-const prefix="build/a01-calls-"+mode;
 const timing={rounds:31,warmup:384,repeats:128};
 const timed=["groupCurrent","groupAdaptive"];
 const report={mode,compiler:sha(bytes),v8:process.versions.v8,timing,timed,entries:[]};

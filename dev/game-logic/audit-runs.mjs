@@ -4,32 +4,35 @@
 import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
 import {readFileSync,writeFileSync} from "node:fs";
+import {join} from "node:path";
+import {auditOptions} from "./audit-options.mjs";
 import {summary} from "../../pulmu/bench/gap.mjs";
 import {a01Loops,a01Calls} from "./a01-cases.mjs";
 
 const read=path=>JSON.parse(readFileSync(path));
 const modes=["exclusive","shared"];
-function measure() {
+function measure({compiler,out}) {
   const reports=[];
   for(let i=0;i<3;i++) {
     const order=i%2?modes:modes.toReversed();
     for(const kind of ["auto","calls"])for(const mode of order) {
-      const args=["dev/game-logic/audit-"+kind+".mjs","--cached"];
+      const args=[join(import.meta.dirname,"audit-"+kind+".mjs"),"--compiler",compiler,"--out",out];
       if(mode==="shared")args.push("--shared");
       if(i===0) {
         args.push("--checkpoints");
         if(kind==="auto")args.push("--slots");
       }
       execFileSync(process.execPath,args,{stdio:"inherit",windowsHide:true});
-      const report=read("build/a01-"+kind+"-"+mode+".json");
+      const report=read(join(out,"a01-"+kind+"-"+mode+".json"));
       assert.equal(report.mode,mode);
       reports.push(report);
     }
   }
-  writeFileSync("build/a01-runs.json",JSON.stringify(reports)+"\n");
+  writeFileSync(join(out,"a01-runs.json"),JSON.stringify(reports)+"\n");
   return reports;
 }
-const reports=process.argv[2]?read(process.argv[2]):measure();
+const options=auditOptions("runs");
+const reports=options.report?read(options.report):measure(options);
 const {compiler,v8,timing}=reports[0];
 console.log({compiler,v8,timing});
 const rows=[],baseline=[];

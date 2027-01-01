@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import {readFileSync,writeFileSync} from "node:fs";
 import {createHash} from "node:crypto";
-import {buildPulmuCompiler} from "../../pulmu/runtime/js/build.mjs";
+import {auditTarget} from "./audit-options.mjs";
 import assert from "node:assert/strict";
 import {sameState} from "../../pulmu/bench/replay.mjs";
 import {benchCycles,directMemory} from "../../pulmu/bench/cycle.mjs";
@@ -11,17 +11,12 @@ import {recordedLoop} from "../../pulmu/bench/call-loop.mjs";
 import {probeSlots} from "../../pulmu/bench/slots.mjs";
 import {a01Loops} from "./a01-cases.mjs";
 
-const bytes=process.argv.includes("--cached")?readFileSync("build/wasm-compare/compiler.wasm"):buildPulmuCompiler();
+const {bytes,mode,checkpoints,matrix=false,slots=false,prefix}=auditTarget("auto");
 const module=new WebAssembly.Module(bytes);
 const sha=b=>createHash("sha256").update(b).digest("hex");
 const load=f=>readFileSync("build/tiers/"+f+".json");
 const profile=load("a01-wide63tr/pulmu");
 const recorded=recordedLoop(JSON.parse(profile),0x9cc130n,0x9cec2bn);
-const mode=process.argv.includes("--shared")?"shared":"exclusive";
-const matrix=process.argv.includes("--matrix");
-const checkpoints=process.argv.includes("--checkpoints");
-const slots=process.argv.includes("--slots");
-const prefix="build/a01-auto-"+mode;
 function inspect({part,windows,other}){
   const [body]=other.variants.find(v=>v.name==="tier2").bindings;
   const mem=directMemory(module,part,false,mode);

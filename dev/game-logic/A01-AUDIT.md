@@ -174,7 +174,17 @@
 
 ### 재현
 
-게임에서 별도 수집한 녹화가 필요하다. `dump-wasm.mjs`는 [비교 화면](../../build/wasm-compare/index.html)에 사용하는 다른 게임의 녹화도 읽는다. 이미 빌드한 동일 컴파일러로 한 번씩만 실행하려면 `audit-auto.mjs --cached --checkpoints`, `audit-calls.mjs --cached --checkpoints`를 쓴다. 공유 모드는 각 명령에 `--shared`를 붙인다.
+로컬 녹화와 빌드한 런타임이 있으면 다음처럼 컴파일러와 결과 디렉터리를 지정한다.
+`--compiler`는 런타임 디렉터리의 `assets/process.wasm`에 들어 있는 컴파일러나
+별도 컴파일러 Wasm을 받는다. 각 빌드에 다른 `--out`을 쓰면 측정 JSON과 생성한
+Wasm이 섞이지 않는다. `audit-auto.mjs`와 `audit-calls.mjs`에도 같은 옵션을 쓸 수 있다.
+
+~~~powershell
+node dev/game-logic/audit-runs.mjs --compiler build/windows-tests --out build/a01-candidate
+node dev/game-logic/audit-runs.mjs build/a01-candidate/a01-runs.json
+~~~
+
+기본 경로를 사용할 때도 게임에서 별도 수집한 녹화가 필요하다. `dump-wasm.mjs`는 [비교 화면](../../build/wasm-compare/index.html)에 사용하는 다른 게임의 녹화도 읽는다. 이미 빌드한 동일 컴파일러로 한 번씩만 실행하려면 `audit-auto.mjs --cached --checkpoints`, `audit-calls.mjs --cached --checkpoints`를 쓴다. 공유 모드는 각 명령에 `--shared`를 붙인다.
 
 ~~~powershell
 node dev/game-logic/dump-wasm.mjs
