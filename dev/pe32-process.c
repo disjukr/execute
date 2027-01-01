@@ -404,6 +404,31 @@ NOINLINE static U layers(void) {
     return checksum;
 }
 
+/* Transpose two rows of four records. The i386 build can use either
+ * word moves or unaligned vectors for these structure assignments. */
+NOINLINE static void pack_rows(struct Item *dst, const struct Item *src) {
+    dst[0] = src[0]; dst[1] = src[4];
+    dst[2] = src[1]; dst[3] = src[5];
+    dst[4] = src[2]; dst[5] = src[6];
+    dst[6] = src[3]; dst[7] = src[7];
+}
+
+NOINLINE static U repack(void) {
+    U s = 0;
+    for (U pass = 0; pass < 384; pass++) {
+        for (U i = 0; i < N; i += 8) {
+            U start = (indices[i] + s) & (N - 8);
+            pack_rows(other + i, table + start);
+            s += other[i + (pass & 7)].weight;
+        }
+    }
+    for (U i = 0; i < N; i++) {
+        const struct Item *p = &other[i];
+        s = s * 31 + (p->key ^ p->value ^ p->weight ^ p->next);
+    }
+    return s;
+}
+
 /* Translate a stream of source IDs into both a record update and a
  * dependent scatter. Several source IDs may name the same record. */
 NOINLINE static U scatter(void) {

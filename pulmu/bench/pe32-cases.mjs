@@ -185,6 +185,14 @@ export function* pe32Cases(module) {
   yield record(module,"calibrate","c70300002041 c7430400002042 c743080000403f l: "+
     "d903 "+channel+" d91f d94304 "+channel+" d95f04 d94308 "+channel+" d95f08"+next,
     0x700000n,"000040bf00008040");
+  // One subroutine reads a pointer from the caller's stack, then
+  // copies discontiguous fields with MOV, MOVSD and MOVUPS. At +12 the
+  // stores change later inputs, so preloading every source is unsafe.
+  const copy="893424 l: e8 ^emit 49 75 @l eb @l emit: 8b742404 "+
+    "8b4600 894700 f20f104608 f20f114704 0f104610 0f11470c "+
+    "8b4630 89471c f20f104638 f20f114720 0f104640 0f114728 c3";
+  yield record(module,"project",copy);
+  yield record(module,"overprint","8d7e0c "+copy);
   // Pages 0x600 and 0x641 compete for the same tag. Both remain
   // resident in the private index. Alternate loads, stack or frame
   // transfers, then return to the first page.
