@@ -179,136 +179,153 @@
     (block $done
       (block $unresolved
         (loop $edge
-          (local.set $slot (call $hash (local.get $pc)))
-          (local.set $p (i32.add (local.get $base) (i32.mul (local.get $slot) (i32.const 48))))
-          (block $ready
-            (block $cold
-              (br_if $cold (i64.ne (i64.load $state (local.get $p)) (local.get $pc)))
-              (br_if $cold (i32.eqz (local.tee $id (i32.load $state offset=40 (local.get $p)))))
-              (br_if $ready (i64.eq (i64.load $state offset=8 (local.get $p)) (local.get $epoch)))
-              (br_if $cold (i64.eqz (local.get $mapping)))
-              (br_if $ready (i64.eq (i64.load $state offset=16 (local.get $p)) (local.get $mapping))))
-            (local.set $id (call $refill (local.get $pc) (local.get $epoch) (local.get $mapping)))
-            (br_if $unresolved (i32.eqz (local.get $id))))
-          (local.set $flags (i32.load8_u $state offset=45 (local.get $p)))
-          (block $retired
-            (if (i32.and (local.get $flags) (i32.const 32))
-              (then
-                (local.set $n (call_indirect $targets (type $entry)
-                  (local.get $frame) (i64.load $state offset=24 (local.get $p)) (local.get $epoch)
-                  (i64.load $state offset=32 (local.get $p)) (local.get $left) (local.get $id)))
-                (br $retired)))
-            ;; A version-checking JIT body can consume the full quantum
-            ;; without implying anything about the next code generation.
-            (local.set $slice (call $window (local.get $left)
-              (i64.or (i64.load $state offset=16 (local.get $p))
-                (i64.extend_i32_u (i32.and (local.get $flags) (i32.const 16))))))
-            (if (i32.ne (local.get $id) (i32.const -1))
-              (then
-                ;; One clock pair per uninterrupted span of linked calls.
-                ;; PC identity survives link table collisions. Returning
-                ;; from this chain always drops an unfinished interval.
-                (if (i32.and (local.get $flags) (i32.const 64))
-                  (then
-                    ;; Hundreds of tiny calls can fit after the last
-                    ;; complete window. None can reserve another one.
-                    (if (i32.and (i64.eqz (local.get $first))
-                          (i64.ge_u (local.get $left) (global.get $minWindow)))
-                      (then
-                        (if (local.tee $timing (call $beginWindow (local.get $slot)))
-                          (then
-                            (local.set $visits (i32.const 0))
-                            (local.set $head (local.get $pc))
-                            (local.set $first (local.get $left))
-                            (local.set $own (i64.const 0))))))))
-                (if (i32.and (local.get $flags) (i32.const 4))
-                  (then (call $begin (local.get $slot) (local.get $slice))))
-                (local.set $n (call_indirect $targets (type $entry)
-                  (local.get $frame) (i64.load $state offset=24 (local.get $p)) (local.get $epoch)
-                  (i64.load $state offset=32 (local.get $p)) (local.get $slice) (local.get $id)))
-                ;; A complete loop can return to its public head with
-                ;; too little of the artificial 64-instruction window
-                ;; to enter again. Refill only after progress at that PC.
-                ;; $next still checks the epoch before every re-entry.
-                (if (i32.and (local.get $flags) (i32.const 128))
-                  (then
-                    (if (i32.and (i64.ne (local.get $slice) (local.get $left))
-                          (i64.gt_u (local.get $n) (i64.const 0)))
-                      (then
-                        (if (i32.and
-                              (i64.eq (i64.load $guest offset=992 (local.get $frame)) (i64.const 24))
-                              (i64.eq (i64.load $guest offset=128 (local.get $frame)) (local.get $pc)))
-                          (then
-                            (i64.store $guest offset=992 (local.get $frame) (i64.const 1))
-                            (if (global.get $trace)
-                              (then (global.set $restarts
-                                (i64.add (global.get $restarts) (i64.const 1)))))))))))
-                (if (i32.and (local.get $flags) (i32.const 64))
-                  (then
-                    (if (i32.and (i64.ne (local.get $first) (i64.const 0))
-                          (i64.eq (local.get $head) (local.get $pc)))
-                      (then
-                        ;; One quote belongs to a single observed destination.
-                        ;; Only the short Tier 1 price trial reads the successor.
-                        (if (i32.eq (local.get $timing) (i32.const 2))
-                          (then
-                            (local.set $dest (i64.load $guest offset=128 (local.get $frame)))
-                            (local.set $peer (select (local.get $dest) (i64.const -1)
-                              (i32.and
-                                (i32.or (i32.eqz (local.get $visits))
-                                  (i64.eq (local.get $peer) (local.get $dest)))
-                                (i32.and (i64.ne (local.get $n) (i64.const 0))
-                                  (i64.eq (i64.load $guest offset=992 (local.get $frame)) (i64.const 1))))))
-                            (local.set $visits (i32.add (local.get $visits) (i32.const 1)))))
-                        (local.set $own (i64.add (local.get $own) (local.get $n)))
-                        (local.set $work (i64.add (local.get $n)
-                          (i64.sub (local.get $first) (local.get $left))))
-                        (if (i64.ge_u (local.get $work) (global.get $minWindow))
-                          (then
-                            (call $finishWindow (local.get $slot) (local.get $work)
-                              (local.get $own) (local.get $peer) (local.get $visits))
-                            (local.set $first (i64.const 0))))))))
-                (if (i32.and (local.get $flags) (i32.const 1))
-                  (then
-                    (block $charged
-                      ;; With no active trial or trace, a short call can
-                      ;; leave the promotion balance strictly positive.
-                      ;; All other cases go through full accounting.
-                      (if (i32.and (local.get $flags) (i32.const 8))
-                        (then (br_if $charged (call $charge (local.get $slot) (local.get $n)))))
-                      (call $account (local.get $slot) (local.get $n)
-                        (i32.load $guest offset=992 (local.get $frame)))))))
-              (else
-                (if (i32.load $state offset=32 (local.get $p))
-                  (then
-                    (local.set $n (call $retryWarm (local.get $slot) (local.get $slice))))
-                  (else
-                    (local.set $limit (call $selectWarm (local.get $slot)))
-                    (br_if $unresolved (i32.lt_s (local.get $limit) (i32.const 0)))
-                    (local.set $n (call $tier0 (local.get $frame) (i64.load $state offset=24 (local.get $p))
-                      (local.get $epoch) (i64.or (i64.extend_i32_u (local.get $limit)) (i64.const 0x100000000))
-                      (local.get $slice)))
-                    (br_if $unresolved (call $completeWarm (local.get $n)))))))
-            ;; Only an artificial budget stop becomes NEXT. A trap,
-            ;; promotion or guard on instruction 64 retains its exact exit.
-            (if (i64.ne (local.get $slice) (local.get $left))
-              (then
-                (if (i32.and (i64.eq (local.get $n) (local.get $slice))
-                      (i64.eqz (i64.load $guest offset=992 (local.get $frame))))
-                  (then (i64.store $guest offset=992 (local.get $frame) (i64.const 1)))))))
-          (br_if $done (i64.eqz (local.get $n)))
-          (br_if $done (i64.eqz (local.tee $left (i64.sub (local.get $left) (local.get $n)))))
-          (local.set $previous (local.get $pc))
-          (local.set $pc (call $next (local.get $frame) (local.get $epoch)))
-          (br_if $done (i64.eq (local.get $pc) (i64.const -1)))
-          (local.set $tick (i32.sub (local.get $tick) (i32.const 1)))
-          (if (i32.eqz (local.get $tick))
-            (then
-              (local.set $tick (i32.const 4093))
-              (if (i32.or (global.get $trace)
-                    (i32.and (i32.load8_u $state offset=45 (local.get $p)) (i32.const 2)))
-                (then (call $sample (local.get $slot) (local.get $previous) (local.get $pc)
-                  (i32.load8_u $state offset=44 (local.get $p)) (local.get $n))))))
+          ;; Keep successive full-budget calls in a small inner loop.
+          ;; A hit that needs accounting leaves it with the same slot
+          ;; and descriptor. No second lookup or speculative refill.
+          (block $observe
+            (block $retired
+              (block $slow
+                (loop $linked
+                  (local.set $slot (call $hash (local.get $pc)))
+                  (local.set $p (i32.add (local.get $base) (i32.mul (local.get $slot) (i32.const 48))))
+                  (block $ready
+                    (block $cold
+                      (br_if $cold (i64.ne (i64.load $state (local.get $p)) (local.get $pc)))
+                      (br_if $cold (i32.eqz (local.tee $id (i32.load $state offset=40 (local.get $p)))))
+                      (br_if $ready (i64.eq (i64.load $state offset=8 (local.get $p)) (local.get $epoch)))
+                      (br_if $cold (i64.eqz (local.get $mapping)))
+                      (br_if $ready (i64.eq (i64.load $state offset=16 (local.get $p)) (local.get $mapping))))
+                    (local.set $id (call $refill (local.get $pc) (local.get $epoch) (local.get $mapping)))
+                    (br_if $unresolved (i32.eqz (local.get $id))))
+                  (local.set $flags (i32.load8_u $state offset=45 (local.get $p)))
+                  (br_if $slow (i32.eqz (i32.and (local.get $flags) (i32.const 32))))
+                  (local.set $n (call_indirect $targets (type $entry)
+                    (local.get $frame) (i64.load $state offset=24 (local.get $p)) (local.get $epoch)
+                    (i64.load $state offset=32 (local.get $p)) (local.get $left) (local.get $id)))
+                  ;; Inline the shared-epoch case of $next here. Other
+                  ;; embeddings use the ordinary retirement path below.
+                  (br_if $retired (i32.eqz (global.get $chaining)))
+                  (br_if $retired (i64.eqz (global.get $epochAddress)))
+                  (br_if $done (i64.eqz (local.get $n)))
+                  (br_if $done (i64.eqz (local.tee $left (i64.sub (local.get $left) (local.get $n)))))
+                  (local.set $previous (local.get $pc))
+                  (br_if $done (i64.ne (i64.load $guest offset=992 (local.get $frame)) (i64.const 1)))
+                  (br_if $done (i64.ne (local.get $epoch) (i64.atomic.load (global.get $epochAddress))))
+                  (br_if $done (i64.eq (local.tee $pc (i64.load $guest offset=128 (local.get $frame))) (i64.const -1)))
+                  (local.set $tick (i32.sub (local.get $tick) (i32.const 1)))
+                  (br_if $linked (local.get $tick))
+                  (br $observe)))
+              ;; A version-checking JIT body can consume the full quantum
+              ;; without implying anything about the next code generation.
+              (local.set $slice (call $window (local.get $left)
+                (i64.or (i64.load $state offset=16 (local.get $p))
+                  (i64.extend_i32_u (i32.and (local.get $flags) (i32.const 16))))))
+              (if (i32.ne (local.get $id) (i32.const -1))
+                (then
+                  ;; One clock pair per uninterrupted span of linked calls.
+                  ;; PC identity survives link table collisions. Returning
+                  ;; from this chain always drops an unfinished interval.
+                  (if (i32.and (local.get $flags) (i32.const 64))
+                    (then
+                      ;; Hundreds of tiny calls can fit after the last
+                      ;; complete window. None can reserve another one.
+                      (if (i32.and (i64.eqz (local.get $first))
+                            (i64.ge_u (local.get $left) (global.get $minWindow)))
+                        (then
+                          (if (local.tee $timing (call $beginWindow (local.get $slot)))
+                            (then
+                              (local.set $visits (i32.const 0))
+                              (local.set $head (local.get $pc))
+                              (local.set $first (local.get $left))
+                              (local.set $own (i64.const 0))))))))
+                  (if (i32.and (local.get $flags) (i32.const 4))
+                    (then (call $begin (local.get $slot) (local.get $slice))))
+                  (local.set $n (call_indirect $targets (type $entry)
+                    (local.get $frame) (i64.load $state offset=24 (local.get $p)) (local.get $epoch)
+                    (i64.load $state offset=32 (local.get $p)) (local.get $slice) (local.get $id)))
+                  ;; A complete loop can return to its public head with
+                  ;; too little of the artificial 64-instruction window
+                  ;; to enter again. Refill only after progress at that PC.
+                  ;; $next still checks the epoch before every re-entry.
+                  (if (i32.and (local.get $flags) (i32.const 128))
+                    (then
+                      (if (i32.and (i64.ne (local.get $slice) (local.get $left))
+                            (i64.gt_u (local.get $n) (i64.const 0)))
+                        (then
+                          (if (i32.and
+                                (i64.eq (i64.load $guest offset=992 (local.get $frame)) (i64.const 24))
+                                (i64.eq (i64.load $guest offset=128 (local.get $frame)) (local.get $pc)))
+                            (then
+                              (i64.store $guest offset=992 (local.get $frame) (i64.const 1))
+                              (if (global.get $trace)
+                                (then (global.set $restarts
+                                  (i64.add (global.get $restarts) (i64.const 1)))))))))))
+                  (if (i32.and (local.get $flags) (i32.const 64))
+                    (then
+                      (if (i32.and (i64.ne (local.get $first) (i64.const 0))
+                            (i64.eq (local.get $head) (local.get $pc)))
+                        (then
+                          ;; One quote belongs to a single observed destination.
+                          ;; Only the short Tier 1 price trial reads the successor.
+                          (if (i32.eq (local.get $timing) (i32.const 2))
+                            (then
+                              (local.set $dest (i64.load $guest offset=128 (local.get $frame)))
+                              (local.set $peer (select (local.get $dest) (i64.const -1)
+                                (i32.and
+                                  (i32.or (i32.eqz (local.get $visits))
+                                    (i64.eq (local.get $peer) (local.get $dest)))
+                                  (i32.and (i64.ne (local.get $n) (i64.const 0))
+                                    (i64.eq (i64.load $guest offset=992 (local.get $frame)) (i64.const 1))))))
+                              (local.set $visits (i32.add (local.get $visits) (i32.const 1)))))
+                          (local.set $own (i64.add (local.get $own) (local.get $n)))
+                          (local.set $work (i64.add (local.get $n)
+                            (i64.sub (local.get $first) (local.get $left))))
+                          (if (i64.ge_u (local.get $work) (global.get $minWindow))
+                            (then
+                              (call $finishWindow (local.get $slot) (local.get $work)
+                                (local.get $own) (local.get $peer) (local.get $visits))
+                              (local.set $first (i64.const 0))))))))
+                  (if (i32.and (local.get $flags) (i32.const 1))
+                    (then
+                      (block $charged
+                        ;; With no active trial or trace, a short call can
+                        ;; leave the promotion balance strictly positive.
+                        ;; All other cases go through full accounting.
+                        (if (i32.and (local.get $flags) (i32.const 8))
+                          (then (br_if $charged (call $charge (local.get $slot) (local.get $n)))))
+                        (call $account (local.get $slot) (local.get $n)
+                          (i32.load $guest offset=992 (local.get $frame)))))))
+                (else
+                  (if (i32.load $state offset=32 (local.get $p))
+                    (then
+                      (local.set $n (call $retryWarm (local.get $slot) (local.get $slice))))
+                    (else
+                      (local.set $limit (call $selectWarm (local.get $slot)))
+                      (br_if $unresolved (i32.lt_s (local.get $limit) (i32.const 0)))
+                      (local.set $n (call $tier0 (local.get $frame) (i64.load $state offset=24 (local.get $p))
+                        (local.get $epoch) (i64.or (i64.extend_i32_u (local.get $limit)) (i64.const 0x100000000))
+                        (local.get $slice)))
+                      (br_if $unresolved (call $completeWarm (local.get $n)))))))
+              ;; Only an artificial budget stop becomes NEXT. A trap,
+              ;; promotion or guard on instruction 64 retains its exact exit.
+              (if (i64.ne (local.get $slice) (local.get $left))
+                (then
+                  (if (i32.and (i64.eq (local.get $n) (local.get $slice))
+                        (i64.eqz (i64.load $guest offset=992 (local.get $frame))))
+                    (then (i64.store $guest offset=992 (local.get $frame) (i64.const 1)))))))
+            (br_if $done (i64.eqz (local.get $n)))
+            (br_if $done (i64.eqz (local.tee $left (i64.sub (local.get $left) (local.get $n)))))
+            (local.set $previous (local.get $pc))
+            (local.set $pc (call $next (local.get $frame) (local.get $epoch)))
+            (br_if $done (i64.eq (local.get $pc) (i64.const -1)))
+            (local.set $tick (i32.sub (local.get $tick) (i32.const 1)))
+            (br_if $edge (local.get $tick)))
+          ;; Both loops sample only a completed, chainable transition.
+          (local.set $tick (i32.const 4093))
+          (if (i32.or (global.get $trace)
+                (i32.and (i32.load8_u $state offset=45 (local.get $p)) (i32.const 2)))
+            (then (call $sample (local.get $slot) (local.get $previous) (local.get $pc)
+              (i32.load8_u $state offset=44 (local.get $p)) (local.get $n))))
           (br $edge)))
       (call $miss (local.get $previous) (local.get $pc) (local.get $epoch)))
     (global.set $previousEntry (local.get $previous))
