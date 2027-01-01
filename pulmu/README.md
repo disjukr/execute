@@ -22,7 +22,9 @@ run separately for differential checks. The [benchmarks](bench) exercise
 the compiler and generated code.
 
 See the [roadmap](ROADMAP.md), [implementation and test coverage](VERIFICATION.md)
-and [benchmark results](PROGRESS.md) for all four tiers. These documents are in Korean.
+and [benchmark results](PROGRESS.md) for all four tiers. The
+[PE32 measurements](PE32.md) cover paired replays, i386 programs,
+hardware checks and browser runs. These documents are in Korean.
 
 Use MoonBit 1.0.0-rc2 (tested with `ca74ebe6d`) from this directory.
 
