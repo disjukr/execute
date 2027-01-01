@@ -135,7 +135,21 @@ fn operation(
     ADD | SUB | MUL | DIV | SQRT => basic_arithmetic(op, f, a, b)
     LOG | LOG1P => log_product({ ..f, precision: 64, }, a, b, op == LOG1P)
     EXP2M1 => exp2m1({ ..f, precision: 64, }, a)
-    REM | REM_NEAREST => remainder(a, b, op == REM_NEAREST)
+    REM | REM_NEAREST => {
+      let result = remainder(a, b, op == REM_NEAREST)
+      // The remainder is exact, but an unmasked tiny result still
+      // needs a biased exponent. Quotient bits survive this exception.
+      // An infinite divisor passes through ST(0) without arithmetic.
+      if b.exp != SPECIAL &&
+        result.value.exp != ZERO &&
+        result.value.exp < 1 - f.limit &&
+        (f.traps & UNDERFLOW) != 0 {
+        let wrapped = convert({ ..f, precision: 64, }, result.value)
+        Evaluated::new(wrapped.value, result.flags | wrapped.flags)
+      } else {
+        result
+      }
+    }
     SIN | COS | TAN => trig({ ..f, precision: 64, }, op, a)
     SCALE => scale({ ..f, precision: 64, }, a, b)
     ATAN => atan2({ ..f, precision: 64, }, a, b)
@@ -380,6 +394,7 @@ fn precise(
     return FPWords::new(lo, hi | (invalid.to_uint64() << 16))
   }
   let priority = (op == DIV && b.exp == ZERO) ||
+    ((op == REM || op == REM_NEAREST) && (a.exp == SPECIAL || b.exp == ZERO)) ||
     (op == SQRT && a.neg && a.exp != ZERO)
   if !sse &&
     !priority &&
@@ -408,8 +423,8 @@ fn precise(
       flags
     }
   } else if priority || (sse && (a.nan() || b.nan())) {
-    // An invalid square root, division by zero, or NaN selection
-    // takes precedence over a denormal operand in the same lane.
+    // These invalid operations, division by zero and NaN selection
+    // take precedence over a denormal operand in the same lane.
     flags
   } else if !sse && dst != EXT {
     // FST and the integer stores do not signal a denormal operand.
@@ -430,7 +445,10 @@ fn precise(
       }
       let flush = sse &&
         (ctrl & 0x8000) != 0 &&
-        ((raised & UNDERFLOW) != 0 || (result.exp != ZERO && result.exp < 1 - f.limit))
+        (
+          (raised & UNDERFLOW) != 0 ||
+          (result.exp != ZERO && result.exp < 1 - f.limit)
+        )
       if flush {
         raised = raised | UNDERFLOW | INEXACT
       }

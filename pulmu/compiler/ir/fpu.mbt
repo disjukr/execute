@@ -197,10 +197,25 @@ fn Step::fpu(
       let (x, y) = if reverse { (b, a) } else { (a, b) }
       let (lo, hi, status) = s.fp_calculate(kind, x, y, @fp.EXT)
       let missing = s.st_missing(dst, src)
-      s.fp_status(
-        s.node(Select(missing, s.lit(0x41UL), status)),
-        compare=kind == @fp.REM || kind == @fp.REM_NEAREST,
-      )
+      let bits = s.node(Select(missing, s.lit(0x41UL), status))
+      if kind == @fp.REM || kind == @fp.REM_NEAREST {
+        // Without a quotient (stack fault, NaN or unmasked input
+        // exception), the observed x87 clears C1/C2 and keeps C0/C3.
+        let nan = s.bin(Eq, s.trim(hi, 15), s.lit(0x7fffUL))
+        let de = s.bin(
+          And,
+          s.bit(bits, 1),
+          s.bin(Xor, s.bit(FCW, 1), s.lit(1UL)),
+        )
+        let absent = s.bin(Or, s.bin(Or, missing, nan), de)
+        let keep = s.bin(And, FSW, s.lit(0x4100UL))
+        s.fp_status(
+          s.bin(Or, bits, s.node(Select(absent, keep, s.lit(0UL)))),
+          compare=true,
+        )
+      } else {
+        s.fp_status(bits)
+      }
       s.st_result(dst, missing, lo, hi)
       if pop {
         s.st_pop(1)
