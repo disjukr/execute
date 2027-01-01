@@ -113,6 +113,9 @@ fn Snapshot::build(
       is (@tape.HANDLER
       | @tape.FLD32
       | @tape.FST32
+      | @tape.FLD64
+      | @tape.FST64
+      | @tape.FILD32
       | @tape.X87_REG
       | @tape.X87_ARITH) {
       complex = true

@@ -215,7 +215,7 @@ const T_LOW_PAGES = 1
 ///|
 /// Only a live mapping lease can replace a single memory operation.
 /// A miss falls through to the adapter with the original operands.
-fn Code::t_dword(c : Code, write : Bool) -> Unit {
+fn Code::t_direct_move(c : Code, write : Bool, wide : Bool) -> Unit {
   c.raw(b"\x02\x40")
   c.with_index(0x23, T_LEASE_TAGS)
   c.raw(b"\x45\x0d\x00")
@@ -224,7 +224,7 @@ fn Code::t_dword(c : Code, write : Bool) -> Unit {
   c.get(T_ADDR)
   c.lit(0xffffffff00000fffUL)
   c.op(0x83)
-  c.lit(4092UL)
+  c.lit(if wide { 4088UL } else { 4092UL })
   c.raw(b"\x56\x0d\x00")
   // Both exits overwrite STOP with the result of this operation.
   c.low_frame(T_LOW_PAGES, STOP, 0, address=T_ADDR)
@@ -233,10 +233,10 @@ fn Code::t_dword(c : Code, write : Bool) -> Unit {
   c.raw(b"\x83\x7c")
   if write {
     c.get(T_DATA)
-    c.mem(0x3e, 0, 0)
+    c.mem(if wide { 0x37 } else { 0x3e }, 0, 0)
     c.lit(0UL)
   } else {
-    c.mem(0x35, 0, 0)
+    c.mem(if wide { 0x29 } else { 0x35 }, 0, 0)
   }
   c.set(T_DATA)
   c.lit(0UL)
@@ -252,11 +252,13 @@ fn Code::t_access(
   write : Bool,
   slow : Int32,
   fixed~ : Int32 = 0,
+  direct64~ : Bool = false,
 ) -> Unit {
   fn call(index : Int32) -> Unit {
-    if index == 2 {
+    let direct = index == 2 || (index == 3 && direct64)
+    if direct {
       c.raw(b"\x02\x40")
-      c.t_dword(write)
+      c.t_direct_move(write, index == 3)
     }
     c.get(FRAME)
     c.get(T_ADDR)
@@ -268,7 +270,7 @@ fn Code::t_access(
     c.with_index(0x10, T_MOVE + (if write { 4 } else { 0 }) + index)
     c.set(STOP)
     c.set(T_DATA)
-    if index == 2 {
+    if direct {
       c.op(0x0b)
     }
   }
@@ -518,11 +520,11 @@ fn Code::t_action(c : Code, op : Int32, slow : Int32) -> Unit {
         c.op(0x45)
         c.with_index(0x0d, slow)
       }
-    @tape.FLD32 | @tape.FST32 =>
+    @tape.FLD32 | @tape.FST32 | @tape.FLD64 | @tape.FST64 | @tape.FILD32 =>
       if @ir.x87_observation() {
         c.with_index(0x0c, slow)
       } else {
-        c.t_x87_memory(op == @tape.FLD32, slow)
+        c.t_x87_memory(op, slow)
       }
     @tape.TRANSFER => c.t_transfer(slow)
     @tape.TRANSFER32 => c.t_transfer(slow, narrow=true)

@@ -167,7 +167,16 @@ pub const X87_REG = 52
 pub const X87_ARITH = 53
 
 ///|
-pub const COUNT = 54
+pub const FLD64 = 54
+
+///|
+pub const FST64 = 55
+
+///|
+pub const FILD32 = 56
+
+///|
+pub const COUNT = 57
 
 ///|
 /// Low four bits are the arithmetic opcode. ST(0) is the first

@@ -306,21 +306,40 @@ pub fn encode(
     // Keep the original 11 FOP bits even when a different ModR/M
     // byte selects the same memory operation. The low slot indicates
     // a pop after a successful store.
-    X87(Load(Real(a, @fp.F32)), code) if pe32 && prepared_address(a) =>
+    X87(Load(Real(a, fmt)), code) if pe32 &&
+      fmt is (@fp.F32 | @fp.F64 | @fp.I32) &&
+      prepared_address(a) => {
+      let op = match fmt {
+        @fp.F32 => @tape.FLD32
+        @fp.F64 => @tape.FLD64
+        _ => @tape.FILD32
+      }
       (
-        @tape.encode(@tape.FLD32, n, mode=mode(a), width=4, detail=code),
+        @tape.encode(
+          op,
+          n,
+          mode=mode(a),
+          width=if fmt == @fp.F64 { 8 } else { 4 },
+          detail=code,
+        ),
         bias(a, next),
         0UL,
       )
-    X87(Store(Real(a, @fp.F32), pop, false), code) if pe32 &&
+    }
+    X87(Store(Real(a, fmt), pop, false), code) if pe32 &&
+      fmt is (@fp.F32 | @fp.F64) &&
       prepared_address(a) =>
       (
         @tape.encode(
-          @tape.FST32,
+          if fmt == @fp.F64 {
+            @tape.FST64
+          } else {
+            @tape.FST32
+          },
           n,
           a=pop.to_int(),
           mode=mode(a),
-          width=4,
+          width=if fmt == @fp.F64 { 8 } else { 4 },
           detail=code,
         ),
         bias(a, next),

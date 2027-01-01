@@ -599,37 +599,49 @@ fn Code::fp_extended_source(
   if c.cells is Some(homes) {
     homes.inputs = homes.inputs | (1 << i)
   }
-  let sig = @ir.ST + 2 * i
-  c.value(sig + 1)
+  c.fp_pack_exact(c.slot(@ir.ST + 2 * i), c.slot(FP_TEMP), double, depth)
+}
+
+///|
+/// Pack a pair of adjacent raw x87 locals. Both the interpreter
+/// and the JIT retry if the target format loses any payload bits.
+fn Code::fp_pack_exact(
+  c : Code,
+  sig : Int32,
+  temp : Int32,
+  double : Bool,
+  depth : Int32,
+) -> Unit {
+  c.get(sig + 1)
   c.lit(32767UL)
   c.op(0x83)
-  c.tee(c.slot(FP_TEMP))
-  c.value(sig)
+  c.tee(temp)
+  c.get(sig)
   c.raw(b"\x84\x50\x04\x7e") // both fields zero
   c.lit(0UL)
   c.op(0x05)
-  c.value(sig)
+  c.get(sig)
   c.lit(if double { 0x80000000000007ffUL } else { 0x800000ffffffffffUL })
   c.op(0x83)
   c.lit(0x8000000000000000UL)
   c.op(0x52)
-  c.value(FP_TEMP)
+  c.get(temp)
   c.lit(if double { 15361UL } else { 16257UL })
   c.op(0x7d)
   c.lit(if double { 2046UL } else { 254UL })
   c.raw(b"\x5a\x72")
   c.with_index(0x0d, depth + 1)
-  c.value(FP_TEMP)
+  c.get(temp)
   c.lit(if double { 15360UL } else { 16256UL })
   c.op(0x7d)
   c.lit(if double { 52UL } else { 23UL })
   c.op(0x86)
-  c.value(sig)
+  c.get(sig)
   c.lit(if double { 11UL } else { 40UL })
   c.op(0x88)
   c.lit(if double { 0xfffffffffffffUL } else { 0x7fffffUL })
   c.raw(b"\x83\x84\x0b")
-  c.value(sig + 1)
+  c.get(sig + 1)
   c.lit(32768UL)
   c.op(0x83)
   c.lit(if double { 48UL } else { 16UL })
@@ -902,29 +914,42 @@ fn Code::fp_guard(
 /// Restore a normal number or either signed zero from its exact bits.
 /// The input resides outside the destination and scratch slots.
 fn Code::fp_expand(c : Code, slot : Int32, bits : Int32, double : Bool) -> Unit {
+  c.fp_expand_bits(slot, bits, c.slot(FP_TEMP), double)
+}
+
+///|
+/// Expand a normal binary32/64 or signed zero. Leave the absolute
+/// encoding in the scratch local for the physical tag update.
+fn Code::fp_expand_bits(
+  c : Code,
+  slot : Int32,
+  bits : Int32,
+  scratch : Int32,
+  double : Bool,
+) -> Unit {
   // The low word is the entire masked magnitude for binary32. Use it
   // as select's condition directly, preserving the sign separately.
   let nonzero = if double { b"\x50\x45\x1b" } else { b"\xa7\x1b" }
   c.get(bits)
   c.lit(if double { 0x7fffffffffffffffUL } else { 0x7fffffffUL })
   c.op(0x83)
-  c.set(c.slot(FP_TEMP))
+  c.set(scratch)
   c.get(bits)
   c.lit(if double { 0x10000000000000UL } else { 0x800000UL })
   c.op(0x84)
   c.lit(if double { 11UL } else { 40UL })
   c.op(0x86)
   c.lit(0UL)
-  c.get(c.slot(FP_TEMP))
+  c.get(scratch)
   c.raw(nonzero)
   c.set(slot)
-  c.get(c.slot(FP_TEMP))
+  c.get(scratch)
   c.lit(if double { 52UL } else { 23UL })
   c.op(0x88)
   c.lit(if double { 15360UL } else { 16256UL })
   c.op(0x7c)
   c.lit(0UL)
-  c.get(c.slot(FP_TEMP))
+  c.get(scratch)
   c.raw(nonzero)
   c.get(bits)
   c.lit(if double { 48UL } else { 16UL })

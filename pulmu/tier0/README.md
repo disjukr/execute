@@ -32,12 +32,19 @@ accumulator moves use the decoded address width. A memory PUSH or CALL
 reads its source using the old ESP, which matters when it aliases the
 destination. CALL checks the target before changing the stack.
 
-A single dword transfer can use the private page index directly when
-the CPU still owns the exclusive mapping lease. The loop checks the
+A dword transfer or a binary64 x87 load or store can use the private
+page index under the exclusive mapping lease. The loop checks the
 lease, all high address bits and the last byte on every operation.
 A service call can revoke the lease at any time between operations.
 Other accesses use the regular memory adapter. Full tracing disables
 the shortcut so that it can observe every access.
+
+[Prepared x87 transfers](../compiler/backend/wasm/tier0_x87.mbt)
+load normal binary32 and binary64 numbers and both signed zeros.
+FILD m32int takes the exact signed dword through binary64, even under
+24-bit precision control. Stores use the JIT's exact packing checks
+before modifying memory or popping a cell. When packing would round,
+the original handler computes the result, exceptions and C1.
 
 [Register-only x87 operations](../compiler/backend/wasm/tier0_registers.mbt)
 copy both halves of every 80-bit value, even for an unsupported encoding.

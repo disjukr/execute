@@ -27,7 +27,7 @@ fn Code::t_x87_rotate(c : Code, push : Bool, classify~ : Bool = false) -> Unit {
   if push && classify {
     c.t_classify(T_LEFT, T_RIGHT)
   } else if push {
-    // A zero exponent denotes either sign of zero after validation.
+    // Only signed zero has a zero magnitude after validation.
     c.get(T_KIND)
     c.raw(b"\x50\xad")
   } else {
@@ -49,83 +49,44 @@ fn Code::t_x87_rotate(c : Code, push : Bool, classify~ : Bool = false) -> Unit {
 }
 
 ///|
-/// Load a normal binary32 number or signed zero exactly. Keep the
-/// raw sign in the exponent word and make the integer bit explicit.
-fn Code::t_fld32(c : Code, slow : Int32) -> Unit {
-  c.t_access(false, slow, fixed=4)
-  c.get(T_DATA)
-  c.raw(b"\x42\x17\x88")
-  c.lit(255UL)
-  c.raw(b"\x83")
-  c.tee(T_KIND)
-  c.raw(b"\x42\x01\x7d")
-  c.lit(253UL)
-  c.raw(b"\x56\x04\x40")
-  c.get(T_DATA)
-  c.lit(0x7fffffffUL)
-  c.raw(b"\x83\x50\x45")
-  c.with_index(0x0d, slow + 1)
-  c.op(0x0b)
-  c.get(T_DATA)
-  c.raw(b"\x42\x28\x86")
-  c.lit(0x8000000000000000UL)
-  c.raw(b"\x84\x42\x00")
-  c.get(T_KIND)
-  c.raw(b"\xa7\x1b")
-  c.set(T_LEFT)
-  c.get(T_DATA)
-  c.raw(b"\x42\x10\x88")
-  c.lit(32768UL)
-  c.op(0x83)
-  c.get(T_KIND)
-  c.lit(16256UL)
-  c.raw(b"\x7c\x42\x00")
-  c.get(T_KIND)
-  c.raw(b"\xa7\x1b\x84")
-  c.set(T_RIGHT)
+/// All signed dwords are exactly representable in binary64. A
+/// floating load can only bypass the handler for a normal value
+/// or signed zero, independently of precision and rounding modes.
+fn Code::t_fld(c : Code, op : Int32, slow : Int32) -> Unit {
+  let wide = op == @tape.FLD64
+  c.t_access(false, slow, fixed=if wide { 8 } else { 4 }, direct64=wide)
+  if op == @tape.FILD32 {
+    c.get(T_DATA)
+    c.raw(b"\xa7\xb7\xbd")
+    c.set(T_DATA)
+  } else {
+    c.get(T_DATA)
+    c.lit(if wide { 0x7fffffffffffffffUL } else { 0x7fffffffUL })
+    c.op(0x83)
+    c.tee(T_KIND)
+    c.lit(if wide { 0x0010000000000000UL } else { 0x00800000UL })
+    c.op(0x7d)
+    c.lit(if wide { 0x7fe0000000000000UL } else { 0x7f000000UL })
+    c.op(0x5a)
+    c.get(T_KIND)
+    c.raw(b"\x50\x45\x71")
+    c.with_index(0x0d, slow)
+  }
+  c.fp_expand_bits(T_LEFT, T_DATA, T_KIND, op != @tape.FLD32)
   c.t_x87_rotate(true)
 }
 
 ///|
-/// Store only an exact normal binary32 number or signed zero. Leave
-/// rounding, range exceptions and unsupported encodings to the handler.
-/// No decision to retry is allowed after the memory store commits.
-fn Code::t_fst32(c : Code, slow : Int32) -> Unit {
+/// Check the entire significand and exponent before committing.
+/// No decision to retry is allowed after the memory store.
+fn Code::t_fst(c : Code, wide : Bool, slow : Int32) -> Unit {
   c.t_read(@ir.ST)
   c.set(T_LEFT)
   c.t_read(@ir.ST + 1)
-  c.tee(T_RIGHT)
-  c.lit(32767UL)
-  c.op(0x83)
-  c.tee(T_KIND)
-  c.raw(b"\x50\x04\x7e")
-  c.get(T_LEFT)
-  c.raw(b"\x50\x45")
-  c.with_index(0x0d, slow + 1)
-  c.lit(0UL)
-  c.op(0x05)
-  c.get(T_KIND)
-  c.lit(16257UL)
-  c.op(0x7d)
-  c.lit(253UL)
-  c.op(0x56)
-  c.with_index(0x0d, slow + 1)
-  c.get(T_LEFT)
-  c.lit(0x800000ffffffffffUL)
-  c.op(0x83)
-  c.lit(0x8000000000000000UL)
-  c.op(0x52)
-  c.with_index(0x0d, slow + 1)
-  c.get(T_LEFT)
-  c.raw(b"\x42\x01\x86\x42\x29\x88")
-  c.get(T_KIND)
-  c.lit(16256UL)
-  c.raw(b"\x7d\x42\x17\x86\x84\x0b")
-  c.get(T_RIGHT)
-  c.lit(32768UL)
-  c.raw(b"\x83\x42\x10\x86\x84")
+  c.set(T_RIGHT)
+  c.fp_pack_exact(T_LEFT, T_KIND, wide, slow)
   c.set(T_DATA)
-  c.t_access(true, slow, fixed=4)
+  c.t_access(true, slow, fixed=if wide { 8 } else { 4 }, direct64=wide)
   c.t_word(8, 1UL)
   c.raw(b"\xa7\x04\x40")
   c.t_x87_rotate(false)
@@ -162,13 +123,14 @@ fn Code::t_x87_start(c : Code, load : Bool, slow : Int32) -> Unit {
 }
 
 ///|
-fn Code::t_x87_memory(c : Code, load : Bool, slow : Int32) -> Unit {
+fn Code::t_x87_memory(c : Code, op : Int32, slow : Int32) -> Unit {
+  let load = op is (@tape.FLD32 | @tape.FLD64 | @tape.FILD32)
   c.t_x87_start(load, slow)
   c.t_address()
   if load {
-    c.t_fld32(slow)
+    c.t_fld(op, slow)
   } else {
-    c.t_fst32(slow)
+    c.t_fst(op == @tape.FST64, slow)
   }
   c.save(@ir.FDP, T_ADDR)
   c.t_x87_commit()
