@@ -9,6 +9,15 @@ const FRACTION = 224
 let pi : @bigint.BigInt = 0x3243f6a8885a308d313198a2e03707344a4093822299f31d0082efa98N
 
 ///|
+/// Some transcendental approximations report precision even when
+/// the final multiply or divide is exact. An exact subnormal at that
+/// step still counts as an inexact tiny result for the instruction.
+fn inexact_approximation(f : Format, r : Evaluated) -> Evaluated {
+  let tiny = if r.value.exp < 1 - f.limit { UNDERFLOW } else { 0 }
+  Evaluated::new(r.value, r.flags | INEXACT | tiny)
+}
+
+///|
 fn round_fixed(
   f : Format,
   neg : Bool,

@@ -54,7 +54,20 @@ fn log_product(f : Format, y : Value, x : Value, plus_one : Bool) -> Evaluated {
   }
   if !plus_one && x.sig == TOP {
     let exponent = if x.exp < 0 { -x.exp } else { x.exp }
-    return multiply(f, y, normalized(x.exp < 0, 63, exponent.to_uint64()))
+    let integral = normalized(x.exp < 0, 63, exponent.to_uint64())
+    if x.exp == 0 || y.exp == ZERO || y.exp == SPECIAL {
+      return multiply(f, y, integral)
+    }
+    // FYL2X reports precision even for nonzero integer logarithms.
+    // For powers below one the measured magnitude approaches the
+    // integer from below. Keep that direction through the product,
+    // including ties and a possible carry back into a normal result.
+    if x.exp < 0 {
+      let p = @bigint.BigInt::from_int(exponent) *
+        @bigint.BigInt::from_uint64(y.sig)
+      return round_fixed(f, !y.neg, (p << FRACTION) - 1N, exponent=y.exp - 63)
+    }
+    return inexact_approximation(f, multiply(f, y, integral))
   }
   let sign = if plus_one { x.neg } else { x.exp < 0 }
   let neg = sign != y.neg
@@ -96,10 +109,13 @@ fn exp2m1(f : Format, x : Value) -> Evaluated {
     return Evaluated::new(if x.neg { normalized(true, 63, 1UL) } else { x }, 0)
   }
   if x.exp == 0 && x.sig == TOP {
-    return Evaluated::new({ ..x, exp: if x.neg { -1 } else { 0 }, }, 0)
+    // The endpoints are exact in value but still set the x87 PE bit.
+    return Evaluated::new({ ..x, exp: if x.neg { -1 } else { 0 }, }, INEXACT)
   }
   if x.exp >= 0 {
-    return Evaluated::new(x, 0)
+    // The result outside [-1, 1] is undefined. Retain the operand
+    // and match the same precision indication as the endpoints.
+    return Evaluated::new(x, INEXACT)
   }
   let z = (@bigint.BigInt::from_uint64(x.sig) * ln2) >> 63
   if x.exp < -96 {

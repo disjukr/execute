@@ -393,7 +393,10 @@ fn precise(
     let invalid = unsupported || a.signaling() || b.signaling()
     return FPWords::new(lo, hi | (invalid.to_uint64() << 16))
   }
+  // For FYL2X and FYL2XP1 the logarithm input is b, the factor a.
   let priority = (op == DIV && b.exp == ZERO) ||
+    (op == LOG && (b.exp == ZERO || b.neg)) ||
+    (op == LOG1P && b.exp == SPECIAL && b.neg) ||
     ((op == REM || op == REM_NEAREST) && (a.exp == SPECIAL || b.exp == ZERO)) ||
     (op == SQRT && a.neg && a.exp != ZERO)
   if !sse &&
