@@ -514,6 +514,30 @@ NOINLINE static U quantize(void) {
     return s;
 }
 
+/* For every offset, accumulate one dot product in a live register.
+ * Terms and all partial sums are nonnegative integers below 2^24, so
+ * an x87 accumulator and a wasm32 f32 must produce the same checksum. */
+static float taps[N];
+
+NOINLINE static float correlate(const float *input, const float *weights) {
+    float sum = 0;
+    for (U i = 0; i < N / 2; i++) sum += input[i] * weights[i];
+    return sum;
+}
+
+NOINLINE static U correlation(void) {
+    for (U i = 0; i < N; i++) {
+        samples[i] = (float)(a[i] & 63);
+        taps[i] = (float)((a[i] >> 9) & 63);
+    }
+    U check = 0;
+    for (U offset = 0; offset < 256; offset++) {
+        float dot = correlate(&samples[offset], taps);
+        check = mix(check + (U)dot);
+    }
+    return check;
+}
+
 /* Look up a key in a two-choice table. Only matching tags can
  * consume a value. Keep misses and hits in the checksum. */
 NOINLINE static U lookup_pair(const struct Item *entry, U key) {
