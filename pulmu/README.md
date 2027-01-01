@@ -23,8 +23,10 @@ the compiler and generated code.
 
 See the [roadmap](ROADMAP.md), [implementation and test coverage](VERIFICATION.md)
 and [benchmark results](PROGRESS.md) for all four tiers. The
-[PE32 measurements](PE32.md) cover paired replays, i386 programs,
-hardware checks and browser runs. These documents are in Korean.
+[stability checks](STABILITY.md) distinguish failures, Windows build exclusions
+and hardware rounding differences. The [PE32 measurements](PE32.md) cover
+paired replays, i386 programs, hardware checks and browser runs. These
+documents are in Korean.
 
 Use MoonBit 1.0.0-rc2 (tested with `ca74ebe6d`) from this directory.
 
@@ -84,8 +86,9 @@ zig cc -O2 -mno-red-zone lib/tests/fixtures/x87-store-faults-native.c -o build/x
 
 Run `node --test lib/tests/pulmu-sse.mjs` from the repository root.
 The test covers packed single and double addition, subtraction,
-multiplication, division and square root, plus COMI and UCOMI at both
-precisions. It checks destination lanes, the unchanged source, MXCSR,
+multiplication, division and square root, COMI and UCOMI at both
+precisions, and scalar and packed conversions from double to single
+precision. It checks destination lanes, the unchanged source, MXCSR,
 the six comparison flags and instruction completion in i386
 and AMD64 mode. The digest includes each input and its expected output.
 Cases cover all four rounding modes, both states of the precision flag,
@@ -93,7 +96,7 @@ denormals-are-zero, flush-to-zero and competing exceptions within a lane.
 
 For a record-by-record comparison, compile the optional
 [SSE helper](../lib/tests/fixtures/sse-native.c) on x86-64. It selects
-one of fourteen fixed instructions, masks hardware traps and restores MXCSR
+one of sixteen fixed instructions, masks hardware traps and restores MXCSR
 before writing each response. The normal test uses the saved digests.
 
 ```powershell
@@ -156,7 +159,13 @@ and instruction bytes.
 Run `pnpm test:pulmu:browser` against the same build to exercise real
 browser workers with a private Chrome profile on loopback. The suite
 checks x64 and x86 Windows controls, multi-threaded execution,
-synchronization, branches and UCRT math.
+synchronization, branches and UCRT math. In both guest modes two readers
+load a word across a page boundary while a third thread repeatedly changes
+the second page between read-only and writable. Each reader acknowledges
+every new value before the writer can publish the next one.
+The process memory tests also queue a protection change on another
+worker while the CPU is running a split instruction. The next slice
+must see the replacement bytes or the new execute fault in every tier.
 Set `EXECUTE_TEST_CHROME` if the browser is outside the usual location.
 The process tests also run i386 programs through the shipped WoW64 host.
 Run `node lib/tests/check.mjs build/pulmu-process` for the full common
@@ -1120,6 +1129,15 @@ continue without IndexedDB. The [page cache](runtime/memory/page-cache.mjs)
 retains up to 1,024 modules (256 KiB each) and 2,048 page histories. It
 evicts older records in batches. A Tier 1-only benchmark bypasses this
 learning path.
+
+A compiler worker returns code to the guest immediately and sends a
+separate acknowledgement when its cache write settles. The [profile
+writer](runtime/profile/writer.mjs) tracks active batches and submits
+any remaining observations when the last process exits. The browser
+[broker](../lib/browser/server-worker.js) waits up to two seconds in
+total for these writes before reporting the exit. It can lose hints
+or cached code if storage stalls. The broker does not wait for
+unfinished compilations.
 
 ### Parking idle workers
 

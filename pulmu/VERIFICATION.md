@@ -4,9 +4,17 @@
 
 이관 전 기준은 kwemu ABI 10(`81da182`), Execute의 패치 41개와 Zig 풀무, [이전 MoonBit 실행기](reference/interpreter)다. 패치 설명과 Zig 구현은 이관 전 커밋에서 `git show 9a26bdb0:lib/kwemu/README.md`와 `git show 9a26bdb0:lib/pulmu/README.md`로 확인할 수 있다. 원본에 흡수된 패치는 원본 표에 번호를 적었다. 현재 빌드는 `vendor/unkernel`의 Vulkan 구현을 사용한다.
 
+[안정화 결과](STABILITY.md)는 `108d6476`에서 시작한 재현 사례, 수정 후 전체 검사와 A01 반복 주행을 기록한다. 기본 Windows 빌드의 제외 항목과 네이티브 x87 대조의 허용 범위도 구분했다.
+
 ## 검사 위치
 
 본문의 검사명은 해당 파일에서 검색할 수 있는 이름 또는 일부 문자열이다.
+
+- [Tier 0](../lib/tests/pulmu-engine.mjs)의 `a ready PE32 branch`와 `PE32 resumes pending`은 JIT 대기·취소, 짧은 예산, 분기 목적지 읽기와 CALL의 스택 쓰기 오류를 검사한다. 원래 진입점과 중간 PC에서 같은 관측 이력을 읽고, 실제로 완료한 분기만 남는지 확인한다.
+- [프로세스의 실제 매핑](../lib/tests/guest-memory.mjs)의 `checkLiveTranslations`는 네 티어에서 PE32의 단독·공유 경로와 AMD64 공유 경로를 실행한다. RX 읽기와 쓰기 거부, 4 GiB 간격의 주소 충돌, 해제와 재할당, RWX 쓰기, 두 페이지에 걸친 명령 인출과 데이터 접근을 확인한다. `raceCodePage`는 다른 워커가 명령 뒷부분의 실행 권한을 바꾸거나 바이트를 교체하는 동안 기존 실행 구간과 다음 구간에서 각각 어떤 결과가 나오는지 확인한다.
+- [컴파일 워커](../lib/tests/pulmu-workers.mjs)의 `the compiler delivers code`, `cache writes`, `profile shutdown`, `profiles and delivered code`, `an unavailable disk cache`는 코드 전달과 저장 완료 순서, 중복 통지, 워커 오류, 진행 중이거나 예약된 프로필 저장과 공통 종료 시간 제한을 검사한다. [브라우저](../lib/tests/pulmu-browser-fixtures.mjs)에서는 같은 진입점과 페이지의 코드를 디스크에서 복원해 실제로 명령을 완료해야 한다. `slower` 판정이 있으면 일시적으로 복원을 막는지 확인하고 임시 프로필에서 그 판정만 만료시킨 뒤 다시 실행한다.
+- [x87](../lib/tests/pulmu-x87.mjs)의 `C1 across EFLAGS`, `underflow after precision`, `missing operands`, `x87 split store permissions`, `FWAIT retry`와 명령별 경계값 검사는 두 ISA의 참조 실행기와 네 티어에 같은 입력을 준다. `trigonometric reduction`과 [저장값 검사](../lib/tests/pulmu-moonbit.mjs)의 `x87 sine, cosine and tangent`는 큰 각도와 축 근처에서 x87로 저장한 binary64 값을 대조한다.
+- [승급 검사](../lib/tests/pulmu-moonbit.mjs)는 `pathAnalysisClock`으로 분석 비용을 제어한다. `a private worker`, `expensive foreground analysis`, `adaptive links drop spent jobs`는 컴파일이 끝날 때까지 게스트가 처리한 작업량과 경로·호출을 분석한 비용을 각각 바꿔 본다. 두 조건이 허용할 때만 설치해야 하고 기각해도 레지스터와 저장 결과가 같아야 한다.
 
 - [공통 실행 모듈](../lib/tests/pulmu-engine.mjs)에서 디코딩과 예산, 캐시, 분기 및 소유권을 검사한다.
 - [컴파일러와 JIT](../lib/tests/pulmu-moonbit.mjs)에서 같은 CPU 프레임으로 실행 전후를 대조한다. [별도 명령·블록 생성기](../lib/tests/pulmu-differential.mjs)와 [워커 검사](../lib/tests/pulmu-workers.mjs)도 사용한다.
