@@ -4,7 +4,7 @@
 /// FSW and FTW refer to physical cells, but the frame keeps ST(i)
 /// in logical order. Move both halves of every slot, including the
 /// unused cells exposed by FXSAVE. The popped image remains in ST(7).
-fn Code::t_x87_rotate(c : Code, push : Bool) -> Unit {
+fn Code::t_x87_rotate(c : Code, push : Bool, classify~ : Bool = false) -> Unit {
   for i in 0..<7 {
     let src = @ir.ST + 2 * (if push { 6 - i } else { i + 1 })
     let dst = src + (if push { 2 } else { -2 })
@@ -24,7 +24,9 @@ fn Code::t_x87_rotate(c : Code, push : Bool) -> Unit {
   c.lit(3UL)
   c.get(T_RESULT)
   c.raw(b"\x86\x85\x83")
-  if push {
+  if push && classify {
+    c.t_classify(T_LEFT, T_RIGHT)
+  } else if push {
     // A zero exponent denotes either sign of zero after validation.
     c.get(T_KIND)
     c.raw(b"\x50\xad")
@@ -135,7 +137,7 @@ fn Code::t_fst32(c : Code, slow : Int32) -> Unit {
 /// before any translation and defer all stack writes until success.
 /// T_TEMP holds the new status with C1 cleared, T_RESULT the tag
 /// offset and T_MASK the old physical tag word.
-fn Code::t_x87_memory(c : Code, load : Bool, slow : Int32) -> Unit {
+fn Code::t_x87_start(c : Code, load : Bool, slow : Int32) -> Unit {
   c.t_read(@ir.FSW)
   c.tee(T_TEMP)
   c.t_read(@ir.FCW)
@@ -157,14 +159,24 @@ fn Code::t_x87_memory(c : Code, load : Bool, slow : Int32) -> Unit {
   c.raw(b"\x88\x42\x03\x83\x42\x03")
   c.op(if load { 0x52 } else { 0x51 })
   c.with_index(0x0d, slow)
+}
+
+///|
+fn Code::t_x87_memory(c : Code, load : Bool, slow : Int32) -> Unit {
+  c.t_x87_start(load, slow)
   c.t_address()
   if load {
     c.t_fld32(slow)
   } else {
     c.t_fst32(slow)
   }
-  c.save(@ir.FIP, T_PC)
   c.save(@ir.FDP, T_ADDR)
+  c.t_x87_commit()
+}
+
+///|
+fn Code::t_x87_commit(c : Code) -> Unit {
+  c.save(@ir.FIP, T_PC)
   c.save(@ir.FSW, T_TEMP)
   c.get(FRAME)
   c.t_word(44, 2047UL)

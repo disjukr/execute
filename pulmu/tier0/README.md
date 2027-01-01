@@ -39,6 +39,13 @@ A service call can revoke the lease at any time between operations.
 Other accesses use the regular memory adapter. Full tracing disables
 the shortcut so that it can observe every access.
 
+[Register-only x87 operations](../compiler/backend/wasm/tier0_registers.mbt)
+copy both halves of every 80-bit value, even for an unsupported encoding.
+The frame stores cells in logical order while tags refer to physical
+registers. A store or exchange reclassifies its result from the bits.
+A stack or waiting fault goes back to the original handler before the
+first write. FNSTSW AX reads just the status and does not wait.
+
 Three operations amortize memory checks while keeping instruction boundaries.
 
 * [Consecutive transfers](prepare/batch.mbt) can move up to 16 adjacent

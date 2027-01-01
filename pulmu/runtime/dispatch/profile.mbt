@@ -121,7 +121,7 @@ fn Block::sample(b : Block) -> Unit {
       | @tape.PUSH_IMM32
       | @tape.PUSH_MEM32
       | @tape.POP32 => 35
-      @tape.COPY | @tape.SET | @tape.FIELD => 36
+      @tape.COPY | @tape.SET | @tape.FIELD | @tape.X87_REG => 36
       @tape.ADDR => 37
       @tape.WIDE_LOAD
       | @tape.WIDE_STORE

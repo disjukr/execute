@@ -496,6 +496,12 @@ fn Code::t_action(c : Code, op : Int32, slow : Int32) -> Unit {
       c.set(T_OPERANDS)
       c.with_index(0x0c, slow)
     }
+    @tape.X87_REG =>
+      if @ir.x87_observation() {
+        c.with_index(0x0c, slow)
+      } else {
+        c.t_x87_register(slow)
+      }
     @tape.FLD32 | @tape.FST32 =>
       if @ir.x87_observation() {
         c.with_index(0x0c, slow)

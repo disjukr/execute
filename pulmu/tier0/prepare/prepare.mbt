@@ -170,6 +170,54 @@ pub fn encode(
         (if kind == Movs { @tape.REP_COPY } else { 0 })
       (@tape.encode(@tape.HANDLER, n, width=descriptor), 0UL, 0UL)
     }
+    X87(Status(Reg(0)), code) if pe32 =>
+      (@tape.encode(@tape.X87_REG, n, a=@tape.FP_STATUS, detail=code), 0UL, 0UL)
+    X87(Load(Stack(i)), code) if pe32 =>
+      (
+        @tape.encode(@tape.X87_REG, n, a=@tape.FP_DUP, b=i * 2, detail=code),
+        0UL,
+        0UL,
+      )
+    X87(Load(Constant(i)), code) if pe32 && i is (0 | 6) =>
+      (
+        @tape.encode(
+          @tape.X87_REG,
+          n,
+          a=if i == 0 { @tape.FP_ONE } else { @tape.FP_ZERO },
+          detail=code,
+        ),
+        0UL,
+        0UL,
+      )
+    X87(Sign(abs), code) if pe32 =>
+      (
+        @tape.encode(
+          @tape.X87_REG,
+          n,
+          a=if abs { @tape.FP_ABS } else { @tape.FP_SIGN },
+          detail=code,
+        ),
+        0UL,
+        0UL,
+      )
+    X87(Exchange(i), code) if pe32 =>
+      (
+        @tape.encode(@tape.X87_REG, n, a=@tape.FP_SWAP, b=i * 2, detail=code),
+        0UL,
+        0UL,
+      )
+    X87(Store(Stack(i), pop, false), code) if pe32 =>
+      (
+        @tape.encode(
+          @tape.X87_REG,
+          n,
+          a=if pop { @tape.FP_POP } else { @tape.FP_PUT },
+          b=i * 2,
+          detail=code,
+        ),
+        0UL,
+        0UL,
+      )
     // Keep the original 11 FOP bits even when a different ModR/M
     // byte selects the same memory operation. The low slot indicates
     // a pop after a successful store.

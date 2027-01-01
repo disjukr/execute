@@ -161,7 +161,40 @@ pub const FLD32 = 50
 pub const FST32 = 51
 
 ///|
-pub const COUNT = 52
+pub const X87_REG = 52
+
+///|
+pub const COUNT = 53
+
+///|
+/// X87_REG stores an action in a and twice the logical ST index in b.
+/// Zero reads the status word. The push actions precede the peer copies,
+/// followed by the two sign operations.
+pub const FP_STATUS = 0
+
+///|
+pub const FP_DUP = 1
+
+///|
+pub const FP_ONE = 2
+
+///|
+pub const FP_ZERO = 3
+
+///|
+pub const FP_SWAP = 4
+
+///|
+pub const FP_PUT = 5
+
+///|
+pub const FP_POP = 6
+
+///|
+pub const FP_SIGN = 7
+
+///|
+pub const FP_ABS = 8
 
 ///|
 /// Integer detail bits. The low three select the calculation independently

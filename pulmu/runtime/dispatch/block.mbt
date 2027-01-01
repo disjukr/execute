@@ -105,7 +105,7 @@ fn Snapshot::build(
     let mut terminal = false
     // The same x87 observations and heat credit must reach a later
     // baseline even when the tape can complete the common case.
-    if op is (@tape.HANDLER | @tape.FLD32 | @tape.FST32) {
+    if op is (@tape.HANDLER | @tape.FLD32 | @tape.FST32 | @tape.X87_REG) {
       complex = true
       if sample {
         match ins.op {
