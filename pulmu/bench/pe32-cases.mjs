@@ -173,6 +173,13 @@ function record(module,name,asm,stack=0x700000n,constants) {
 
 export function* pe32Cases(module) {
   for(const [name,asm] of Object.entries(programs)) yield record(module,name,asm);
+  // Identical filtered calls with rare, alternating and frequent
+  // early returns. The unfiltered arm tests a second stack argument.
+  const filter="l: 6a40 51 e8 ^filter 01c2 49 75 @l eb @l filter: 8b442404 ";
+  const body=" @zero 8b442408 3b442404 77 @small 33442404 c20800 zero: 31c0 c20800 small: 8b442404 c20800";
+  yield record(module,"filterRare",filter+"a81f 74"+body);
+  yield record(module,"filterHalf",filter+"a801 74"+body);
+  yield record(module,"filterOften",filter+"a81f 75"+body);
   // Sample an image constant page with no entry in the writable index.
   // The two successors vary the register inputs to the next trip.
   const next=" eb @tail tail: 49 f6c101 74 @odd 40 eb @both odd: 42 eb @both both: 31c2 eb @l";
