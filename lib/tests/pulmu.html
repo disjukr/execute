@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: MIT -->
-<!doctype html><meta charset="utf-8"><title>Pulmu AMD64 function test</title>
+<!doctype html><meta charset="utf-8"><title>Pulmu function test</title>
 <output id="status">Running</output>
 <script type="module">
 import { runProcessGroup } from "../process-group.js";
@@ -8,7 +8,7 @@ const collect = collectPulmu(window);
 const result = document.querySelector("#status");
 const baseURL = new URL("../assets/", location.href);
 const args = new URLSearchParams(location.search);
-const fixture = ["heap", "leaf", "accessors", "threads", "waits", "locks", "cycle", "crt", "pack", "link", "branch", "math", "thunk", "alloc", "hot", "inline", "retarget", "pages", "dispatch", "guards", "vary"].find(key => args.has(key));
+const fixture = ["heap", "leaf", "accessors", "threads", "waits", "locks", "mappings", "mappings32", "cycle", "crt", "pack", "link", "branch", "math", "thunk", "alloc", "hot", "inline", "retarget", "pages", "dispatch", "guards", "vary"].find(key => args.has(key));
 const name = fixture ? `pulmu-${fixture}.exe` : "pulmu.exe";
 try {
   const [module, file] = await Promise.all([
@@ -18,15 +18,16 @@ try {
   const path = "C:\\Programs\\" + name;
   const files = {[path]:file};
   const crt = ["crt","pack","math","thunk","alloc"].includes(fixture);
-  if (fixture === "threads" || fixture === "waits" || fixture === "locks" || fixture === "link" || fixture === "branch" || crt) {
-    files["kernelbase.dll"] =
-      new Uint8Array(await (await fetch(new URL("kernelbase.dll", baseURL))).arrayBuffer());
-  }
-  if (fixture === "branch") await Promise.all(["shlwapi.dll","version.dll","user32.dll","gdi32.dll"].map(async name => {
+  const libraries = [];
+  if (crt || ["threads","waits","locks","mappings","mappings32","link","branch"].includes(fixture))
+    libraries.push("kernelbase.dll");
+  if (fixture === "branch") libraries.push("shlwapi.dll","version.dll","user32.dll","gdi32.dll");
+  if (fixture === "mappings32")
+    libraries.push("user32.dll","gdi32.dll","wow64host.exe","i386-kernel32.dll","i386-ntdll.dll");
+  if (crt) libraries.push("ucrtbase.dll");
+  await Promise.all(libraries.map(async name => {
     files[name] = new Uint8Array(await (await fetch(new URL(name, baseURL))).arrayBuffer());
   }));
-  if (crt)
-    files["ucrtbase.dll"] = new Uint8Array(await (await fetch(new URL("ucrtbase.dll", baseURL))).arrayBuffer());
   const start = performance.now();
   const launch = () => runProcessGroup(module, files, path, () => {}, {
     baseURL,
