@@ -18,7 +18,7 @@ priv struct Snapshot {
   wide : Bool
   history : @ir.Observations
   groups : FixedArray[FixedArray[Block?]?]
-  // Only single-trip streams whose exits need no further samples.
+  // Single-trip streams. A hit can still require exit feedback.
   // Snapshot ownership bounds the references and keeps them acyclic.
   ready : FixedArray[Block?]
   mut retained : Int32

@@ -145,16 +145,26 @@ pub fn plan_block(
     image.ready[ready_slot(pc.to_int())] is Some(block) &&
     block.pc == pc {
     let tries = block.count.val
-    if tries == COMPILING {
-      return block.stream
-    }
-    if tries >= 2 &&
+    if tries == COMPILING ||
       (
-        threshold == 0 ||
-        (tries < threshold && (!plan.shared_heat || tries < block.check_at))
+        tries >= 2 &&
+        (
+          threshold == 0 ||
+          (tries < threshold && (!plan.shared_heat || tries < block.check_at))
+        )
       ) {
-      if threshold > 0 || tries < PREPARE_AFTER {
+      if tries != COMPILING && (threshold > 0 || tries < PREPARE_AFTER) {
         block.count.val = tries + 1
+      }
+      // Mirror replay's observation rule here to keep the hot hit
+      // free of calls. Pending compilations freeze the visit counter,
+      // but still need branch and indirect target feedback.
+      if block.exit is (Return | Indirect(_)) ||
+        (block.samples < 255 && block.exit is Branch(_, _)) {
+        plan.current = Some(block)
+        plan.tracked = true
+        plan.remaining = left
+        plan.visits = tries
       }
       return block.stream
     }
@@ -208,11 +218,12 @@ fn Snapshot::replay(
     plan.tracked = true
     plan.remaining = left
     plan.visits = count
-  } else {
-    let slot = ready_slot(offset)
-    if image.ready[slot] is None {
-      image.ready[slot] = Some(b)
-    }
+  }
+  // Leave the incumbent in place on a hash collision. The stream
+  // is reusable even when the exit still needs observation.
+  let slot = ready_slot(offset)
+  if image.ready[slot] is None {
+    image.ready[slot] = Some(b)
   }
   b.stream
 }
