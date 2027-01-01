@@ -450,6 +450,9 @@ fn Block::extra_work(self : Block) -> Int32 {
         continue i + n * 3
       }
       @tape.HANDLER
+      | @tape.CONTROL_LOAD
+      | @tape.CONTROL_STORE
+      | @tape.FWAIT
       | @tape.UPDATE32
       | @tape.FLD32
       | @tape.FST32

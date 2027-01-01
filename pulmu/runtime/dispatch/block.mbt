@@ -111,6 +111,9 @@ fn Snapshot::build(
     // baseline even when the tape can complete the common case.
     if op
       is (@tape.HANDLER
+      | @tape.CONTROL_LOAD
+      | @tape.CONTROL_STORE
+      | @tape.FWAIT
       | @tape.UPDATE32
       | @tape.FLD32
       | @tape.FST32

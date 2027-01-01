@@ -183,6 +183,29 @@ pub fn encode(
         (if kind == Movs { @tape.REP_COPY } else { 0 })
       (@tape.encode(@tape.HANDLER, n, width=descriptor), 0UL, 0UL)
     }
+    WaitFpu if pe32 => (@tape.encode(@tape.FWAIT, n), 0UL, 0UL)
+    FloatControl(Mem(a), load, simd) if pe32 && prepared_address(a) =>
+      (
+        @tape.encode(
+          if load {
+            @tape.CONTROL_LOAD
+          } else {
+            @tape.CONTROL_STORE
+          },
+          n,
+          a=if simd { @ir.MXCSR } else { @ir.FCW },
+          mode=mode(a),
+          width=if simd { 4 } else { 2 },
+        ),
+        bias(a, next),
+        0UL,
+      )
+    X87(Status(Mem(a)), _) if pe32 && prepared_address(a) =>
+      (
+        @tape.encode(@tape.CONTROL_STORE, n, a=@ir.FSW, mode=mode(a), width=2),
+        bias(a, next),
+        0UL,
+      )
     X87(Status(Reg(0)), code) if pe32 =>
       (@tape.encode(@tape.X87_REG, n, a=@tape.FP_STATUS, detail=code), 0UL, 0UL)
     X87(Load(Stack(i)), code) if pe32 =>

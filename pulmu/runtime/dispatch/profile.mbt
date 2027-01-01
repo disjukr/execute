@@ -107,8 +107,13 @@ fn Block::sample(b : Block) -> Unit {
       counters[if mem { 42 } else { 41 }] += 1UL
     }
     let index = match op {
-      @tape.LOAD | @tape.FLD32 | @tape.FLD64 | @tape.FILD32 => 32
-      @tape.UPDATE32
+      @tape.CONTROL_LOAD
+      | @tape.LOAD
+      | @tape.FLD32
+      | @tape.FLD64
+      | @tape.FILD32 => 32
+      @tape.CONTROL_STORE
+      | @tape.UPDATE32
       | @tape.STORE
       | @tape.STORE_IMM
       | @tape.FST32

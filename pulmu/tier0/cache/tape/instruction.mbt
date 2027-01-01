@@ -181,7 +181,18 @@ pub const FILD32 = 56
 pub const UPDATE32 = 57
 
 ///|
-pub const COUNT = 58
+/// Word-sized x87 transfers and dword MXCSR transfers share
+/// the ordinary address and slot fields. Only FLDCW waits.
+pub const CONTROL_LOAD = 58
+
+///|
+pub const CONTROL_STORE = 59
+
+///|
+pub const FWAIT = 60
+
+///|
+pub const COUNT = 61
 
 ///|
 /// Low four bits are the arithmetic opcode. ST(0) is the first

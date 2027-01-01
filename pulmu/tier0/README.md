@@ -53,6 +53,13 @@ Splits, watched writes and other misses retry through the checked
 handler before any flag or byte changes.
 A following JZ or JNZ still consumes its own instruction budget.
 
+The [floating-point controls](../compiler/backend/wasm/tier0_x87.mbt)
+check pending x87 exceptions before FWAIT or FLDCW. Reloading FCW
+can unmask a pending exception for the next waiting instruction.
+FNSTCW, FNSTSW and MXCSR transfers do not wait. LDMXCSR checks for
+reserved bits after the read, before replacing the old value. These
+instructions preserve the last x87 instruction and operand pointers.
+
 [Prepared x87 transfers](../compiler/backend/wasm/tier0_x87.mbt)
 load normal binary32 and binary64 numbers and both signed zeros.
 FILD m32int takes the exact signed dword through binary64, even under

@@ -94,16 +94,61 @@ fn Code::t_fst(c : Code, wide : Bool, slow : Int32) -> Unit {
 }
 
 ///|
+/// Test the current masks before an x87 operation waits. The
+/// caller may need the old status after a successful check.
+fn Code::t_fp_wait(c : Code, slow : Int32, keep~ : Bool = false) -> Unit {
+  c.t_read(@ir.FSW)
+  if keep {
+    c.tee(T_TEMP)
+  }
+  c.t_read(@ir.FCW)
+  c.raw(b"\x42\x7f\x85\x83\x42\x3f\x83\x50\x45")
+  c.with_index(0x0d, slow)
+}
+
+///|
+/// Control and status transfers leave FIP, FOP, FDP and C1 intact.
+/// FWAIT and FLDCW check pending exceptions before any address
+/// translation. The nonwaiting stores also work with a pending #MF.
+fn Code::t_control(c : Code, op : Int32, slow : Int32) -> Unit {
+  if op == @tape.FWAIT {
+    return c.t_fp_wait(slow)
+  }
+  if op == @tape.CONTROL_STORE {
+    c.t_address()
+    c.t_get(8)
+    c.set(T_DATA)
+    return c.t_access(true, slow)
+  }
+  c.t_word(24, 2UL)
+  c.raw(b"\xa7\x04\x40")
+  c.t_fp_wait(slow + 1)
+  c.op(0x0b)
+  c.t_address()
+  c.t_access(false, slow)
+  // LDMXCSR rejects reserved high bits after the read. Report
+  // the original PC without touching the register or rereading
+  // memory. A zero-extended FLDCW operand always passes.
+  c.get(T_DATA)
+  c.raw(b"\x42\x10\x88\x50\x45\x04\x40")
+  c.lit(18UL)
+  c.set(STOP)
+  c.get(T_PC)
+  c.set(FAULT)
+  c.with_index(0x0c, slow + 5)
+  c.op(0x0b)
+  c.t_slot(8)
+  c.get(T_DATA)
+  c.mem(0x37, 3, 0)
+}
+
+///|
 /// Both forms wait for pending exceptions. Check the physical tag
 /// before any translation and defer all stack writes until success.
 /// T_TEMP holds the new status with C1 cleared, T_RESULT the tag
 /// offset and T_MASK the old physical tag word.
 fn Code::t_x87_start(c : Code, load : Bool, slow : Int32) -> Unit {
-  c.t_read(@ir.FSW)
-  c.tee(T_TEMP)
-  c.t_read(@ir.FCW)
-  c.raw(b"\x42\x7f\x85\x83\x42\x3f\x83\x50\x45")
-  c.with_index(0x0d, slow)
+  c.t_fp_wait(slow, keep=true)
   c.get(T_TEMP)
   c.lit(0xfdffUL)
   c.op(0x83)

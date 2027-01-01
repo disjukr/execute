@@ -544,6 +544,12 @@ fn Code::t_action(c : Code, op : Int32, slow : Int32) -> Unit {
         c.op(0x45)
         c.with_index(0x0d, slow)
       }
+    @tape.CONTROL_LOAD | @tape.CONTROL_STORE | @tape.FWAIT =>
+      if @ir.x87_observation() {
+        c.with_index(0x0c, slow)
+      } else {
+        c.t_control(op, slow)
+      }
     @tape.FLD32 | @tape.FST32 | @tape.FLD64 | @tape.FST64 | @tape.FILD32 =>
       if @ir.x87_observation() {
         c.with_index(0x0c, slow)
