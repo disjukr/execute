@@ -61,9 +61,17 @@ fn rounded(
   let mut flags = 0
   if exp < min {
     exp += 24576
+    // FSCALE can exceed even the biased exponent range. An unmasked
+    // second underflow stores signed zero in every rounding mode.
+    if exp < min {
+      return Evaluated::new(zero(neg), UNDERFLOW | INEXACT)
+    }
     flags = flags | UNDERFLOW
   } else if exp > f.limit && (f.traps & OVERFLOW) != 0 {
     exp -= 24576
+    if exp > f.limit {
+      return Evaluated::new(infinity(neg), OVERFLOW | INEXACT | INCREMENT)
+    }
     flags = flags | OVERFLOW
   } else if exp > f.limit {
     let inf = f.mode == 0 || (f.mode == 1 && neg) || (f.mode == 2 && !neg)

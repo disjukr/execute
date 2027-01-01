@@ -123,8 +123,13 @@ fn scale(f : Format, x : Value, y : Value) -> Evaluated {
     }
     return Evaluated::new(if y.neg { zero(x.neg) } else { infinity(x.neg) }, 0)
   }
-  if x.exp == ZERO || x.exp == SPECIAL || y.exp < 0 {
+  if x.exp == ZERO || x.exp == SPECIAL || y.exp == ZERO {
     return Evaluated::new(x, 0)
+  }
+  // A nonzero fraction truncates to zero but still performs an
+  // arithmetic operation. This matters for unmasked tiny results.
+  if y.exp < 0 {
+    return convert(f, x)
   }
   // A shift >= 2^16 exceeds the full x87 exponent range in either
   // direction. Let rounded handle overflow, underflow and directed modes.
