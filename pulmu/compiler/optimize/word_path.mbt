@@ -134,6 +134,7 @@ fn WordBuilder::transfer(g : WordBuilder, target : Int32) -> Int32? {
 priv enum WordRoute {
   Profiled(Int32)
   Calls
+  Continuation
 }
 
 ///|
@@ -152,7 +153,7 @@ fn word_path32(
     edges[n - 1].transfer is Exit &&
     edges[n - 1].retired >= 9 &&
     edges[n - 1].retired <= 68 &&
-    edges.any(e => e.transfer is Return) else {
+    (route is Continuation || edges.any(e => e.transfer is Return)) else {
     return None
   }
   let v : Values = {
@@ -190,6 +191,7 @@ fn word_path32(
     // branch outside the selected blocks.
     let side_exit = match route {
       Calls => edge.transfer is Conditional
+      Continuation => false
       Profiled(suffix) =>
         i + 1 <= suffix &&
         (
@@ -361,6 +363,75 @@ fn call_chain(
 }
 
 ///|
+/// An external CALL often ends a loop whose next trip begins at the
+/// return address. Follow a bounded path from there to that very CALL.
+/// Its callee and the eventual RET stay outside the plan.
+fn call_continuation(
+  blocks : Array[@cfg.Block],
+  labels : Map[UInt64, Int32],
+  used : FixedArray[Bool],
+  head : Int32,
+  stop : Int32,
+) -> CallChain? {
+  let chain = []
+  let route : Array[@ir.LoopEdge] = []
+  let order = []
+  let mut index = head
+  let mut count = 0
+  let mut conditional = false
+  while order.length() < 8 {
+    guard !used[index] && !order.contains(index) else { return None }
+    let b = blocks[index]
+    count += b.steps.length()
+    guard count <= 40 &&
+      !b.successors.contains(b.pc) &&
+      b.steps.last() is Some(last) else {
+      return None
+    }
+    order.push(index)
+    chain.push(b)
+    if index == stop {
+      guard conditional else { return None }
+      route.push({ transfer: Exit, expected: 0UL, retired: count, })
+      guard word_path32(chain, route, Continuation) is Some(path) else {
+        return None
+      }
+      return Some({ path, order, repeat: false, })
+    }
+    let branch = @cfg.two_targets(b)
+    guard !@cfg.call(last) && (branch || @cfg.fixed_target(last) is Some(_)) else {
+      return None
+    }
+    let mut next = -1
+    for dest in b.successors {
+      if labels.get(dest) is Some(i) &&
+        !used[i] &&
+        !blocks[i].steps.any(s => {
+          s.x87 is Some(_) || s.barrier || s.event is Some(_)
+        }) {
+        next = i
+        if dest == last.next {
+          break
+        }
+      }
+    }
+    guard next >= 0 else { return None }
+    conditional = conditional || branch
+    route.push({
+      transfer: if branch {
+        Conditional
+      } else {
+        Direct
+      },
+      expected: blocks[next].pc,
+      retired: count,
+    })
+    index = next
+  }
+  None
+}
+
+///|
 /// A hot helper is often the first public entry in the page. Prefer the
 /// enclosing loop before spending the same blocks on an inner chain.
 /// Limit code growth to one selected chain per source block.
@@ -398,6 +469,22 @@ pub fn private_calls32(
       for j in plan.order {
         used[j] = true
       }
+    }
+  }
+  for j, b in blocks {
+    guard !used[j] &&
+      b.steps.last() is Some(last) &&
+      @cfg.call(last) &&
+      @cfg.fixed_target(last) is Some(dest) &&
+      !labels.contains(dest) &&
+      labels.get(last.next) is Some(i) &&
+      !used[i] &&
+      call_continuation(blocks, labels, used, i, j) is Some(plan) else {
+      continue
+    }
+    result[i] = plan
+    for k in plan.order {
+      used[k] = true
     }
   }
   result

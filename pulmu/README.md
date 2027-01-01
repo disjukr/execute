@@ -1212,8 +1212,16 @@ when both targets are present. At up to four tests a different result
 can commit the prefix through the branch, including its stack writes,
 flags, budget and transfer counts, then dispatch to the actual target.
 All other misses use the original blocks. A loop can reuse invariant
-translations while reloading mutable data. The
-`directCallChains` compile metric counts the selected chains per module.
+translations while reloading mutable data.
+
+A call to a fixed target outside the compiled graph can leave a useful
+loop in the caller. A second pass considers up to eight blocks and 40
+instructions from its return address to the same CALL. The path must
+contain a conditional and must use blocks still available after local
+chains have been selected. The CALL pushes its actual return address and
+leaves for the callee. The optimization assumes nothing about its RET.
+A different branch retries the original caller blocks before any state
+is committed. The `directCallChains` metric counts both kinds of chain.
 
 A straight PE32 block can group scalar and packed integer work over
 two to five independently translated spans, including the return stack.

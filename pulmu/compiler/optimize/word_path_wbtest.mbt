@@ -97,6 +97,34 @@ test "PE32 helper branches save two distinct prefixes through a forward jump" {
 }
 
 ///|
+test "PE32 external call plans must end at the call that owns the continuation" {
+  let blocks = [
+    ssa_block(0UL, b"\x8b\x16\x01\xd0\x50\xe8\xf6\x0f\x00\x00", [4096UL, 10UL]),
+    ssa_block(10UL, b"\x8b\x03\x85\xc0\x74\x10", [32UL, 16UL]),
+    ssa_block(16UL, b"\x40\x89\x03\x49\xeb\xea", [0UL]),
+    ssa_block(32UL, b"\x31\xc0\xeb\x7c", [160UL]),
+  ]
+  let labels = Map([])
+  for i, b in blocks {
+    labels[b.pc] = i
+  }
+  let plans = private_calls32(blocks, labels)
+  assert_eq(plans.length(), 1)
+  let chain = plans[1]
+  assert_eq(chain.order, [1, 2, 0])
+  assert_eq(chain.path.last, 0UL)
+  assert_eq(chain.path.count, 11)
+  assert_false(chain.repeat)
+  assert_true(chain.path.exits.is_empty())
+  // A path into another arm or an indirect CALL is insufficient.
+  blocks[2] = ssa_block(16UL, b"\x40\x89\x03\x49\xeb\x0a", [32UL])
+  assert_true(private_calls32(blocks, labels).is_empty())
+  blocks[2] = ssa_block(16UL, b"\x40\x89\x03\x49\xeb\xea", [0UL])
+  blocks[0] = ssa_block(0UL, b"\x8b\x16\x01\xd0\x50\xff\xd0", [])
+  assert_true(private_calls32(blocks, labels).is_empty())
+}
+
+///|
 test "PE32 call chains prefer a complete loop and permit repeated sibling callees" {
   let head = ssa_block(0UL, b"\xff\x76\x04\xe8\x18\x00\x00\x00", [32UL, 8UL])
   let end = ssa_block(8UL, b"\x01\xc3\x49\x75\xf3", [0UL, 13UL])
