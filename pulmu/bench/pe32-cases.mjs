@@ -98,6 +98,12 @@ const programs={
   fquad:"c7030000c03f c743040000003f c74308000080bf c7430c00000040 l: d903 d8c8 d94304 d8c8 dec1 d94308 d8c8 dec1 d9430c d8c8 dec1 d9fa d95b10 49 75 @l",
   // Fold status into EDX after FCOM, FCOMPP, FTST and FCOMP m32real.
   fcompare:"c7030000c03f c743040000003f c74308000080bf l: d903 d94304 d8d1 dfe0 31c2 ded9 dfe0 31c2 d94308 d9e4 dfe0 31c2 d85b04 dfe0 31c2 49 75 @l",
+  // Preserve the last bits of pi and negative zero across binary64
+  // transfers. Widen four signed dwords, including INT_MIN/MAX.
+  fwide:"c703182d4454 c74304fb210940 c7430800000000 c7430c00000080 l: dd03 dd4308 dd5310 dd5b18 dd5b20 49 75 @l",
+  fdwords:"c70300000080 c74304ffffff7f l: db03 db4304 db4308 db430c dd5b10 dd5b18 dd5b20 dd5b28 49 75 @l",
+  // FLD m64real and FMULP with a signed integer and 0.5.
+  fscaled:"c70300000000 c743040000e03f l: db4308 dd03 dec9 dd5b18 49 75 @l",
   // FLD1, FLDZ, duplicate, change signs, exchange and drop three cells.
   fcells:"l: d9e8 d9ee d9c1 d9e0 d9c9 d9e1 ddd2 ddd9 ddd8 ddd8 dfe0 49 75 @l",
   // FLD / FST(P) retain logical stack order. Include exact signed
