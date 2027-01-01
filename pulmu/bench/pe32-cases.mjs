@@ -9,6 +9,12 @@ import {ABI,PC,MXCSR,FCW,FSW,FTW,LOCK,LOCK_MASK,FRAME_BYTES} from "../runtime/js
 
 const start=0x401000n;
 const programs={
+  // In-place dword updates with a carried flag, disjoint masks,
+  // a moving base and a memory countdown at the loop head.
+  carrying:"l: 0103 115304 831308 835b0401 1b5308 11430c 49 75 @l",
+  toggles:"l: 8323f0 834b0401 315308 81330f00ffff 09530c 215310 49 75 @l",
+  updateStream:"again: be00006000 b980020000 l: 830601 3116 83c604 49 75 @l eb @again",
+  countMemory:"l: c70310000000 a: ff0b 75 @a 49 75 @l",
   // Stack traffic, one call with callee cleanup, and two-sided branches.
   spill:"l: 89442404 03542404 89542408 33442408 8944240c 0354240c 49 75 @l",
   nested:"l: 52 50 e8 ^fn 01c2 49 75 @l eb @l fn: 55 8bec 53 8b4508 8b5d0c 0fafc3 01d8 5b 5d c20800",
