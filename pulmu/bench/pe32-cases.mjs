@@ -50,6 +50,14 @@ const programs={
   // Copy up to the smaller of available bytes and output capacity.
   // Advance the in-memory cursor and checksum after each copied byte.
   consume:"again: c70600000000 c74604c0000000 bf00086000 b900010000 l: 8b06 3b4604 73 @again 0fb6540610 8817 ff06 015608 47 49 75 @l eb @again",
+  // A short update spanning two independent records, followed by
+  // a separate block that advances both cursors.
+  layers:"l: 8b06 03460c 014704 034608 314708 8b5704 335708 eb @next next: 03da 46 47 81e6ff030000 81ce00006000 81e7ff030000 81cf00086000 49 75 @l",
+  // Load the output base from a descriptor, then copy four words in
+  // order. Change the source by a byte between rows.
+  tiles:"c7430400086000 again: 31d2 b980000000 l: 8b4304 8b3e 01d0 8938 8b7e04 897804 8b7e08 897808 8b7e0c 83c210 49 89780c 75 @l 46 81fe00046000 72 @again be00006000 eb @again",
+  // Choose a destination with an input byte before updating its fields.
+  scatter:"again: be00006000 b900040000 l: 0fb606 83e07f c1e004 011407 014c0704 31540708 46 49 75 @l eb @again",
   // The sum and sentinel scan each read one dword per trip. The final
   // dword ends on a page boundary.
   sum:"l: 0316 83c604 81fe00106000 72 @l be00006000 eb @l",

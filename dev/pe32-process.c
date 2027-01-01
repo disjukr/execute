@@ -333,6 +333,46 @@ NOINLINE static U consume(void) {
     return result;
 }
 
+/* Change a short group of fields across two records. The caller also
+ * consumes the return value, so both register and memory results count. */
+NOINLINE static U accumulate(struct Item *out, const struct Item *in) {
+    U tint = in->key + in->next;
+    out->value += tint;
+    if (in->weight & 32) out->weight ^= tint;
+    return out->value ^ out->weight;
+}
+
+NOINLINE static U layers(void) {
+    U checksum = 0;
+    for (U j = 0; j < 144; j++) {
+        for (U i = 0; i < N; i++) {
+            checksum += accumulate(&other[i], &table[(i + j) & (N - 1)]);
+        }
+    }
+    for (U i = 0; i < N; i++) checksum ^= other[i].weight + 3 * other[i].value;
+    return checksum;
+}
+
+/* Translate a stream of source IDs into both a record update and a
+ * dependent scatter. Several source IDs may name the same record. */
+NOINLINE static U scatter(void) {
+    U s = 0;
+    for (U j = 0; j < 224; j++) {
+        for (U i = 0; i < N; i++) {
+            struct Item *dst = &other[indices[i]];
+            dst->key += a[i] ^ j;
+            dst->value += i;
+            dst->weight ^= dst->key + b[i];
+            dst->next += dst->weight;
+        }
+    }
+    for (U i = 0; i < N; i++) {
+        const struct Item *p = &other[i];
+        s = s * 31 + (p->key ^ p->value ^ p->weight ^ p->next);
+    }
+    return s;
+}
+
 /* Two consecutive calls to the same helper, with independent weights.
  * Each product stays within a 16-bit lane, including the sum. */
 NOINLINE static U scale_pair(U rg, U weight) {
