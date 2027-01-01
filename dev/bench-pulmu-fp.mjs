@@ -46,7 +46,7 @@ const code=(op,left,right,dst,sse=false)=>op|(left<<5)|(right<<8)|(dst<<11)|(sse
 const copy=(from,to,sse=false)=>code(0,from,from,to,sse);
 const single=0x7fn,normal=0x1f80n;
 const modes=["load-store","arithmetic","memory","compare","integer","extended","x87-edge",
-  "sse32","sse64","convert","sse-edge"];
+  "sse32","sse64","convert","sse-edge","x87-mixed","x87-double","x87-product","x87-quotient"];
 if(o.help) {
   console.log("node dev/bench-pulmu-fp.mjs --before DIR_OR_WASM --after DIR_OR_WASM"+
     " [--rounds N --repeats N --checks N --seed N --out FILE] [CASE...]\n"+
@@ -66,6 +66,7 @@ function inputs(name,seed) {
   const pick=xs=>xs[rand(xs.length)];
   const word=()=>BigInt(rand())<<32n|BigInt(rand());
   const mantissa=()=>top|BigInt(rand(1<<23))<<40n;
+  const exact64=()=>top|((word()<<11n)&all);
   const exponent=()=>BigInt(16383+rand(31)-15+rand(2)*32768);
   const float=()=>BigInt(rand(2)*2**31+(rand(31)+112)*2**23+rand(1<<23));
   const double=()=>(word()&0x800fffffffffffffn)|(BigInt(rand(61)+993)<<52n);
@@ -79,6 +80,17 @@ function inputs(name,seed) {
         [copy(f64,ext),double(),0n,0n,0n,single],[copy(ext,f64),mantissa(),exponent(),0n,0n,single]]);
       case "arithmetic": return [1+rand(5),mantissa(),exponent(),mantissa(),exponent(),single];
       case "memory": return [code(1+rand(4),ext,f32,ext),mantissa(),exponent(),float(),0n,single];
+      // The register holds all 53 bits of a normal binary64 input.
+      // Exercise both orders of the m64real operand and keep the
+      // inverse-product cases separate from the arithmetic mix.
+      case "x87-mixed": case "x87-double": {
+        const op=1+rand(5),cw=name==="x87-mixed"?single:0x27fn;
+        if(op===5||rand(3)===0)return [op,exact64(),exponent(),exact64(),exponent(),cw];
+        if(rand(2))return [code(op,ext,f64,ext),exact64(),exponent(),double(),0n,cw];
+        return [code(op,f64,ext,ext),double(),0n,exact64(),exponent(),cw];
+      }
+      case "x87-product": return [3,exact64(),exponent(),exact64(),exponent(),0x27fn];
+      case "x87-quotient": return [rand(2)?4:5,exact64(),exponent()&0x7fffn,exact64(),exponent(),0x27fn];
       case "compare": return [6+rand(2),mantissa(),exponent(),mantissa(),exponent(),single];
       case "integer": return [code(rand(2)*8,ext,ext,i32),mantissa(),exponent(),0n,0n,single|BigInt(rand(4)<<10)];
       case "extended": return [1+rand(5),top|word(),exponent(),top|word(),exponent(),pick([0x37fn,0x27fn])];
