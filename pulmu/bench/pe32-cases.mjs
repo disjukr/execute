@@ -128,17 +128,17 @@ function code(asm) {
   return out;
 }
 
-function record(module,name,asm) {
+function record(module,name,asm,stack=0x700000n) {
   const budget=6144n;
   const memory=new WebAssembly.Memory({initial:2n,maximum:2n,shared:true,address:"i64"});
   const space=new PageSpace(module,memory);
   space.map(start,65536n,5);
   space.map(0x600000n,0x15000n,3);
-  space.map(0x700000n,0x18000n,3);
+  space.map(stack,0x18000n,3);
   const data=Buffer.from(memory.buffer); code(asm).copy(data,65536);
   for(let i=0;i<4096;i++) data[0x15000+i]=(i*71+(i>>4)+0x23)&255;
   const frame=new BigUint64Array(memory.buffer,0,FRAME_BYTES/8);
-  frame.set([0x27n,0x10000n,0x5d1n,0x600400n,0x700800n,0x700800n,0x600000n,0x600800n]);
+  frame.set([0x27n,0x10000n,0x5d1n,0x600400n,stack+2048n,stack+2048n,0x600000n,0x600800n]);
   frame[PC]=start;frame[MXCSR]=0x1f80n;frame[FCW]=0x7fn;frame[FSW]=0x20n;frame[FTW]=0xffffn;
   frame[LOCK]=4096n;frame[LOCK_MASK]=255n*64n;
   const res=recordSlice(module,{space,maximum:2n,longMode:false,versionedLocks:true,lock:frame[LOCK],lockMask:frame[LOCK_MASK]},budget);
@@ -147,7 +147,7 @@ function record(module,name,asm) {
   // mappings we own. Code and data have distinct physical pages.
   for(const row of res.slice.mappings) {
     if(row[0]===start.toString(16)) row[4]=true;
-    else if(row[0]==="600000" || row[0]==="700000") row[3]=7;
+    else if(row[0]==="600000" || row[0]===stack.toString(16)) row[3]=7;
     else throw Error("Unexpected fixture mapping");
   }
   return {version:1,abi:ABI,image:"bench.exe",rva:0,wide:false,stage:name,parts:[res.slice]};
@@ -155,4 +155,9 @@ function record(module,name,asm) {
 
 export function* pe32Cases(module) {
   for(const [name,asm] of Object.entries(programs)) yield record(module,name,asm);
+  // Pages 0x600 and 0x641 compete for the same tag. Both remain
+  // resident in the private index. Alternate loads, stack or frame
+  // transfers, then return to the first page.
+  yield record(module,"tagcopy","l: 8b06 8b4e04 894500 894d04 8b5500 8b5d04 895608 895e0c 01ca eb @l",0x641000n);
+  yield record(module,"tagpush","l: 8b06 8b5604 8b5e08 8b7e0c 50 52 53 57 5a 58 5b 5f 49 75 @l",0x641000n);
 }
