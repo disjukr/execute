@@ -44,6 +44,12 @@ const programs={
   // dword fields, including a carry into the next arithmetic operation.
   bins:"l: 0fb606 46 3c40 72 @small 66ff0447 eb @next small: fe0447 next: 49 75 @l",
   votes:"l: 0fb606 46 a801 74 @down 011487 eb @next down: 311487 next: 11c2 49 75 @l",
+  // Select a field using a chain of unsigned thresholds. The next
+  // comparison may need another page, even after a taken branch.
+  thresholds:"l: 8b06 3b4704 72 @aa 3b4708 72 @bb 3b470c 72 @cc 035714 eb @go aa: 035718 eb @go bb: 03571c eb @go cc: 035720 eb @go go: 83c604 81fe00086000 72 @more be00006000 more: 49 75 @l",
+  // Several tests reach the same checksum update with different
+  // pending flag definitions. The update can also fault.
+  filters:"l: 035704 83fa03 74 @a 03570c 83fa06 74 @a 035714 83fa0a 74 @a 03571c 83fa0d 74 @a 8b07 01c2 eb @a a: 3316 49 75 @l",
   // The same page is eligible for private reads, but an explicit LOCK
   // and an implicit one on XCHG must keep the ordered path.
   atomic:"l: 0fb606 46 a801 74 @swap f0011487 eb @next swap: 871487 next: 49 75 @l",
