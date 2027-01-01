@@ -333,12 +333,19 @@ fn Step::trig(s : Step, kind : Int32, push : Bool) -> Unit {
   s.fp_status(status)
   s.st_result(0, fault, lo, hi)
   if push {
-    let (next, high, extra) = if kind == @fp.TAN {
-      (s.lit(0x8000000000000000UL), s.lit(16383UL), s.lit(0UL))
+    let (next, high) = if kind == @fp.TAN {
+      // A NaN result occupies both slots. Pushing the usual +1
+      // must not discard the tangent's own rounding direction.
+      let nan = s.bin(Eq, s.trim(hi, 15), s.lit(0x7fffUL))
+      (
+        s.node(Select(nan, lo, s.lit(0x8000000000000000UL))),
+        s.node(Select(nan, hi, s.lit(16383UL))),
+      )
     } else {
-      s.fp_calculate(@fp.COS, x, x, @fp.EXT)
+      let (next, high, extra) = s.fp_calculate(@fp.COS, x, x, @fp.EXT)
+      s.fp_status(s.node(Select(fault, failure, extra)), observe=false)
+      (next, high)
     }
-    s.fp_status(s.node(Select(fault, failure, extra)), observe=false)
     s.rotate_stack(-1)
     s.st_result(0, fault, next, high)
     let out = s.bit(status, 10)
@@ -347,9 +354,11 @@ fn Step::trig(s : Step, kind : Int32, push : Bool) -> Unit {
       s.put(slot, s.node(Select(out, slot, s.current(slot))))
     }
     s.put(FTW, s.node(Select(out, FTW, s.current(FTW))))
+    // Reduction failed. Retain TOP, clear C1 and report C2.
+    let unchanged = s.bin(And, FSW, s.lit(0xfdffUL))
     s.put(
       FSW,
-      s.node(Select(out, s.bin(Or, FSW, s.lit(1024UL)), s.current(FSW))),
+      s.node(Select(out, s.bin(Or, unchanged, s.lit(1024UL)), s.current(FSW))),
     )
   }
 }
