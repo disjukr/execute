@@ -221,8 +221,8 @@ export function bind(module, part, wide, id, desc, trace, mode="checked", observ
     }
     let tape;
     if(tier===0 && trace) {
-      const {directRetired,directCalls,handlerAttempts,replays}=cpu.transfers();
-      tape={directRetired,directCalls,handlerAttempts,replays};
+      const {directRetired,directCalls,handlerAttempts,replays,batched,leaseRetired}=cpu.transfers();
+      tape={directRetired,directCalls,handlerAttempts,replays,batched,leaseRetired};
     }
     return {...tape,...(worker && {mode:id.name,worker:{...worker.counters}}),
       installed, compiled, emittedBytes, calls:Number(calls), jit:Number(retired), tier2:Number(tier2Retired),

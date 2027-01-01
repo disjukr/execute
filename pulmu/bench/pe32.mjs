@@ -121,10 +121,22 @@ export function comparePe32(sources,part,{mode="exclusive",warmup=32,rounds=15,r
     }
   }
   const stops=cuts?checkpoints(sources[0].module,part,desc,mode,rows):0;
-  const results=rows.map(({id,run,pages,ms})=>{
+  const results=rows.map(({id,run,pages,ms},i)=>{
     const trace=run(id,true);
     trace.pass();
-    const counters=trace.metrics();
+    const first=trace.metrics();
+    if(sources[i].tier0) {
+      // The first pass may still be building the dispatch links that
+      // admit a lease. Price one complete warm pass, never the sum of
+      // the warmup runs. Keep first-use counts for cold-start analysis.
+      for(let n=1;n<warmup;n++) trace.pass();
+      const before=trace.metrics();
+      trace.pass();
+      const counters=trace.metrics();
+      for(const key of Object.keys(counters)) counters[key]-=before[key];
+      return {name:id.name,pages,counters,cold:first,ms};
+    }
+    const counters=first;
     // The diagnostic trace counts every adapter call. Probe actual
     // operations separately, keeping private mappings eligible.
     const probe=slots && counters.jit && probeSlots([id],run,null,null)[0];

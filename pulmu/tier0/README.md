@@ -70,7 +70,10 @@ node dev/bench-pe32.mjs --before build/old --after build/new --tier0 --synthetic
 
 Repeat with `--mode shared` and `--mode checked` to separate use of a
 private mapping from shared or fully checked memory. Each engine warms
-its own prepared records. An independent trace counts handler attempts
-outside the timed repetitions. A single retired instruction can involve
+its own prepared records. An independent execution trace records the
+first pass under `cold`, warms up just like the timed CPU, then reports
+`counters` for a single further pass. This keeps first-use handler calls
+separate from the cost after links and leases become available.
+A single retired instruction can involve
 both inline work and a handler attempt. The JIT-only options `--slots`
 and `--split-repair` are incompatible with `--tier0`.

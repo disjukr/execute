@@ -19,7 +19,7 @@ if(values.help) {
   console.log("node dev/bench-pe32.mjs --before DIR --after DIR [--mode exclusive|shared|checked]"+
     " [--rounds N --repeats N --warmup N] [--cuts --out FILE] [--tier0 | --slots --split-repair] [--synthetic] [RECORDING_OR_DIRECTORY ...]\n"+
     "Use --synthetic for deterministic i386 code without external recordings.\n"+
-    "--tier0 compares prepared execution and counts handler calls separately from timing.\n"+
+    "--tier0 reports handler calls for one warm pass and keeps first-pass counts separately.\n"+
     "--split-repair compiles two-page Tier 1 repairs for the recorded entries on both builds.\n"+
     "--slots counts CPU frame accesses and executed Wasm operations in a separate untraced replay.\n"+
     "Supply process runtime directories or standalone Pulmu Wasm images. Keep recorded data private.");
@@ -65,7 +65,9 @@ const totals=sources.map(({name},i)=>{
     bytes:sum(pages,p=>p.wasmBytes??0),jit:sum(rows,r=>r.counters.jit),
     calls:sum(rows,r=>r.counters.calls),repairs:sum(rows,r=>r.counters.repairs),
     ...(config.tier0 && {directRetired:sum(rows,r=>r.counters.directRetired),
-      handlerAttempts:sum(rows,r=>r.counters.handlerAttempts),replays:sum(rows,r=>r.counters.replays)}),
+      handlerAttempts:sum(rows,r=>r.counters.handlerAttempts),replays:sum(rows,r=>r.counters.replays),
+      batched:sum(rows,r=>r.counters.batched),leaseRetired:sum(rows,r=>r.counters.leaseRetired),
+      coldHandlerAttempts:sum(rows,r=>r.cold.handlerAttempts)}),
     ...(config.slots && {loads:sum(rows,r=>r.probe?.loads??0),stores:sum(rows,r=>r.probe?.stores??0)})};
 });
 report.aggregate={parts:report.runs.length,retired:sum(report.runs,r=>r.retired),
