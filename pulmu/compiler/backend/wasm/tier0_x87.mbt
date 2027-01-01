@@ -77,6 +77,56 @@ fn Code::t_fld(c : Code, op : Int32, slow : Int32) -> Unit {
 }
 
 ///|
+/// Round the truncated magnitude with all 64 significand bits.
+/// Keep PE and C1 private until the memory access succeeds.
+fn Code::t_fst_round(c : Code, wide : Bool, slow : Int32) -> Unit {
+  c.get(T_LEFT)
+  c.lit(if wide { 53UL } else { 24UL })
+  c.op(0x86)
+  c.tee(T_CARRY)
+  c.raw(b"\x50\x45\x04\x40")
+  // A carry out of the largest normal exponent can overflow.
+  // Let the handler deliver unmasked precision exceptions as well.
+  c.get(T_KIND)
+  c.lit(if wide { 17406UL } else { 16510UL })
+  c.op(0x51)
+  c.t_read(@ir.FCW)
+  c.tee(T_SIGN)
+  c.raw(b"\x42\x20\x83\x50\x72")
+  c.with_index(0x0d, slow + 1)
+  c.get(T_TEMP)
+  c.raw(b"\x42\x20\x84")
+  c.set(T_TEMP)
+  c.get(T_SIGN)
+  c.lit(0xc00UL)
+  c.op(0x83)
+  c.tee(T_SIGN)
+  c.raw(b"\x50\x04\x7f")
+  // Nearest even. The aligned tail always has at least 24 low
+  // zero bits, so adding the retained low bit cannot overflow.
+  c.get(T_CARRY)
+  c.get(T_DATA)
+  c.raw(b"\x42\x01\x83\x7c")
+  c.lit(0x8000000000000000UL)
+  c.raw(b"\x56\x05")
+  // Toward -infinity for negatives, +infinity for positives.
+  c.get(T_SIGN)
+  c.lit(0x800UL)
+  c.get(T_RIGHT)
+  c.raw(b"\x42\x05\x88")
+  c.lit(0x400UL)
+  c.raw(b"\x83\x7d\x51\x0b\x04\x40")
+  c.get(T_DATA)
+  c.raw(b"\x42\x01\x7c")
+  c.set(T_DATA)
+  c.get(T_TEMP)
+  c.lit(0x200UL)
+  c.op(0x84)
+  c.set(T_TEMP)
+  c.raw(b"\x0b\x0b")
+}
+
+///|
 /// Check the entire significand and exponent before committing.
 /// No decision to retry is allowed after the memory store.
 fn Code::t_fst(c : Code, wide : Bool, slow : Int32) -> Unit {
@@ -84,8 +134,9 @@ fn Code::t_fst(c : Code, wide : Bool, slow : Int32) -> Unit {
   c.set(T_LEFT)
   c.t_read(@ir.ST + 1)
   c.set(T_RIGHT)
-  c.fp_pack_exact(T_LEFT, T_KIND, wide, slow)
+  c.fp_pack(T_LEFT, T_KIND, wide, slow, exact=false)
   c.set(T_DATA)
+  c.t_fst_round(wide, slow)
   c.t_access(true, slow, fixed=if wide { 8 } else { 4 }, direct64=wide)
   c.t_word(8, 1UL)
   c.raw(b"\xa7\x04\x40")

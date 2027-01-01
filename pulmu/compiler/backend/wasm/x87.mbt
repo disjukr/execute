@@ -600,18 +600,20 @@ fn Code::fp_extended_source(
   if c.cells is Some(homes) {
     homes.inputs = homes.inputs | (1 << i)
   }
-  c.fp_pack_exact(c.slot(@ir.ST + 2 * i), c.slot(FP_TEMP), double, depth)
+  c.fp_pack(c.slot(@ir.ST + 2 * i), c.slot(FP_TEMP), double, depth, exact=true)
 }
 
 ///|
-/// Pack a pair of adjacent raw x87 locals. Both the interpreter
-/// and the JIT retry if the target format loses any payload bits.
-fn Code::fp_pack_exact(
+/// Pack adjacent x87 locals into a normal binary32/64 or signed
+/// zero. A caller accepting truncation must round the tail itself.
+/// The raw exponent remains in temp for the overflow check.
+fn Code::fp_pack(
   c : Code,
   sig : Int32,
   temp : Int32,
   double : Bool,
   depth : Int32,
+  exact~ : Bool,
 ) -> Unit {
   c.get(sig + 1)
   c.lit(32767UL)
@@ -622,10 +624,14 @@ fn Code::fp_pack_exact(
   c.lit(0UL)
   c.op(0x05)
   c.get(sig)
-  c.lit(if double { 0x80000000000007ffUL } else { 0x800000ffffffffffUL })
-  c.op(0x83)
-  c.lit(0x8000000000000000UL)
-  c.op(0x52)
+  if exact {
+    c.lit(if double { 0x80000000000007ffUL } else { 0x800000ffffffffffUL })
+    c.op(0x83)
+    c.lit(0x8000000000000000UL)
+    c.op(0x52)
+  } else {
+    c.raw(b"\x42\x00\x59")
+  }
   c.get(temp)
   c.lit(if double { 15361UL } else { 16257UL })
   c.op(0x7d)

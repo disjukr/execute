@@ -63,9 +63,12 @@ instructions preserve the last x87 instruction and operand pointers.
 [Prepared x87 transfers](../compiler/backend/wasm/tier0_x87.mbt)
 load normal binary32 and binary64 numbers and both signed zeros.
 FILD m32int takes the exact signed dword through binary64, even under
-24-bit precision control. Stores use the JIT's exact packing checks
-before modifying memory or popping a cell. When packing would round,
-the original handler computes the result, exceptions and C1.
+24-bit precision control. Stores round directly from the 64-bit
+significand using the current rounding mode. The discarded bits
+determine PE and C1, including ties and carries into the next exponent.
+An inexact conversion at the largest exponent or with unmasked
+precision retries in the original handler. A failed memory access
+publishes neither the new flags nor a pop.
 
 [Arithmetic and comparisons](../compiler/backend/wasm/tier0_arithmetic.mbt)
 can read a resident binary32 or binary64 under a live lease or a
